@@ -25,12 +25,14 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/sim`: the state of a game and its rules, without any dependencies. Fixed tick of 20 per second, fixed-point numbers, and
   every order is a command, so that a replay gives the same state on every machine. The expected hashes in
   `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
+- `src/ai`: the computer player. It only sees `sim::World` and only gives commands, so replays don't need it.
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
-- `src/app`: the executable; options, main loop, a viewer for models (`--game <directory> --model <name>`) and the game on a
-  scenario's map (`--game <directory> --map <part of a scenario's name>`), where units can be selected and moved. `--record`,
-  `--replay` and `--check-replay` write, play and verify a game's commands.
+- `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
+  `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
+  skirmish:<numbers>` with a certain skirmish, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
+  write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
 Add a library (own directory, own CMake target) when its first code exists, not before. The simulation stays
@@ -61,6 +63,12 @@ and `--gpu Intel` on the laptop, `--gpu NVIDIA` and `--gpu AMD` on the Windows P
 
 On Windows, run the CMake commands from a Visual Studio developer shell (x64), which provides `cl` and `ninja`. The debug preset has
 no sanitizers with MSVC. Without the Vulkan SDK, `VK_ADD_LAYER_PATH` must point to a directory with the validation layer.
+
+To see how the computer plays without watching, let it play against itself; the last number makes it a demo:
+
+```sh
+./build/release/src/app/engine --simulate 1800 --map skirmish:1,0,70,2,0,0,1,1
+```
 
 Always run the app with a timeout (`timeout -k 5 40 ...`). Present with mailbox, not FIFO: on Wayland a FIFO present blocks
 for as long as the window isn't visible, which freezes the whole process.

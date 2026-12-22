@@ -1,0 +1,617 @@
+#include "app/game_view.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <numbers>
+#include <utility>
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <imgui.h>
+
+#include "app/replay_file.hpp"
+
+namespace app
+{
+namespace
+{
+// in parts of the distance to the ground
+constexpr float move_per_second = 0.8f;
+constexpr float move_per_pixel = 0.0007f;
+constexpr float animation_frames_per_second = 15.0f;
+constexpr float animation_frames_per_cell = 24.0f;
+constexpr float seconds_per_tick = 1.0f / float(sim::ticks_per_second);
+constexpr int max_speed = 8;
+// if the machine is too slow, the game slows down instead of falling behind more and more
+constexpr int max_ticks_per_frame = 16;
+// how far away from a unit a click still selects it, in window coordinates
+constexpr float click_radius = 24.0f;
+constexpr float min_box_size = 6.0f;
+constexpr float start_distance = 34.0f;
+// relative to how many cells they are wide
+constexpr float building_ring_size = 0.6f;
+// how much of a building is there at the start of its construction
+constexpr float min_built_height = 0.15f;
+
+float to_float(sim::Fixed value)
+{
+	return float(double(value.get_raw()) / double(int64_t(1) << sim::Fixed::fraction_bits));
+}
+
+glm::vec2 to_vec2(sim::Vec2 value)
+{
+	return {to_float(value.x), to_float(value.y)};
+}
+
+sim::Vec2 to_sim(glm::vec2 value)
+{
+	const auto convert = [](float v) { return sim::Fixed::from_raw(std::llround(double(v) * double(int64_t(1) << sim::Fixed::fraction_bits))); };
+	return {convert(value.x), convert(value.y)};
+}
+
+// a flat ring with a radius of 1 that takes on the player's color
+render::ModelAsset make_ring()
+{
+	constexpr uint32_t segment_count = 32;
+	constexpr float inner_radius = 0.86f;
+	formats::CemFrame frame{};
+	std::vector<uint32_t> indices;
+	for (uint32_t i = 0; i < segment_count; i++)
+	{
+		const float angle = 2.0f * std::numbers::pi_v<float> * float(i) / float(segment_count);
+		for (const float radius : {inner_radius, 1.0f}) frame.vertices.push_back({.position = {std::cos(angle) * radius, std::sin(angle) * radius, 0.0f}, .normal = {0.0f, 0.0f, 0.0f}, .texture_coordinates = {}});
+		const uint32_t first = 2 * i;
+		const uint32_t next = 2 * ((i + 1) % segment_count);
+		indices.insert(indices.end(), {first, first + 1, next + 1, first, next + 1, next});
+	}
+	render::ModelAsset ring;
+	ring.model.materials.push_back({.name = "player color", .texture_index = 0, .ranges = {{.first = 0, .count = 2 * segment_count}}, .first_vertex = 0, .vertex_count = 2 * segment_count, .texture_name = {}});
+	ring.model.levels.push_back(std::move(indices));
+	ring.model.frames.push_back(std::move(frame));
+	ring.texture = formats::SstTexture{};
+	ring.texture->levels.push_back({formats::PixelImage{.width = 1, .height = 1, .has_alpha = false, .pixels = std::vector<std::byte>(4, std::byte(255))}});
+	return ring;
+}
+
+// The mouse uses window coordinates, whose unit is not always a pixel.
+glm::vec2 get_window_size()
+{
+	const ImVec2 size = ImGui::GetIO().DisplaySize;
+	return {std::max(size.x, 1.0f), std::max(size.y, 1.0f)};
+}
+
+glm::mat4 get_window_view_projection(const RtsCamera& camera)
+{
+	const glm::vec2 size = get_window_size();
+	return camera.get_view_projection(size.x / size.y);
+}
+
+glm::vec2 to_window(const glm::mat4& view_projection, glm::vec3 position)
+{
+	const glm::vec4 clip = view_projection * glm::vec4(position, 1.0f);
+	return glm::vec2(clip.x / clip.w + 1.0f, 1.0f - clip.y / clip.w) / 2.0f * get_window_size();
+}
+} // namespace
+
+// the map's first corner touches the side of the square that it is stored in
+GameView::GameView(render::Renderer& renderer, Ui& ui, const GameRules& rules, Match new_match, Start new_start) :
+	ui(ui),
+	rules(rules),
+	match(std::move(new_match)),
+	start(std::move(new_start)),
+	terrain(match.scenario.terrain),
+	camera(glm::vec2(float(terrain.height), 0.0f), glm::vec2(terrain.width, terrain.height)),
+	game(make_setup(match, rules), match.name),
+	models(ui.get_data(), renderer),
+	hud(ui, rules, terrain, renderer),
+	speed(start.speed),
+	selection_model_index(renderer.add_model(make_ring()))
+{
+	renderer.set_terrain(load_terrain(ui.get_data(), terrain));
+	camera.show_all();
+	const std::span<const sim::Entity> entities = get_world().get_entities();
+	if (match.human)
+	{
+		const auto home = std::ranges::find_if(entities, [&](const sim::Entity& entity) { return entity.player == *match.human && get_world().get_type(entity).is_building; });
+		camera.set_distance(start_distance);
+		if (home != entities.end()) camera.look_at(to_vec2(home->position));
+	}
+	if (start.distance) camera.set_distance(*start.distance);
+	if (start.target) camera.look_at(*start.target);
+	update_instances();
+}
+
+GameView::~GameView()
+{
+	if (!start.record_path) return;
+	try
+	{
+		save_replay(game.get_replay(), *start.record_path);
+	}
+	catch (const std::exception& e)
+	{
+		std::fprintf(stderr, "%s\n", e.what());
+	}
+}
+
+void GameView::handle_input(const vkte::EventHandler& event_handler, float seconds)
+{
+	const vkte::MouseVector mouse = event_handler.get_mouse_position();
+	mouse_position = {mouse.x, mouse.y};
+	elapsed_seconds += seconds;
+	remove_dead_from_selection();
+	if (event_handler.was_key_pressed(vkte::Key::Escape))
+	{
+		if (building_tech) building_tech.reset();
+		else is_menu_open = !is_menu_open;
+	}
+	if (!is_menu_open)
+	{
+		move_camera(event_handler, seconds);
+		give_commands(event_handler);
+	}
+	run_ticks(seconds);
+	update_instances();
+}
+
+sim::PlayerId GameView::get_player() const
+{
+	if (match.human) return *match.human;
+	return selection.empty() ? sim::PlayerId(std::min<std::size_t>(1, get_world().get_players().size() - 1)) : get_world().get_entities()[selection[0]].player;
+}
+
+bool GameView::can_command() const
+{
+	return !selection.empty() && get_world().get_entities()[selection[0]].player == get_player();
+}
+
+void GameView::move_camera(const vkte::EventHandler& event_handler, float seconds)
+{
+	const auto get_direction = [&](vkte::Key positive, vkte::Key other_positive, vkte::Key negative, vkte::Key other_negative)
+	{
+		const bool is_positive = event_handler.is_key_down(positive) || event_handler.is_key_down(other_positive);
+		const bool is_negative = event_handler.is_key_down(negative) || event_handler.is_key_down(other_negative);
+		return float(is_positive) - float(is_negative);
+	};
+	const glm::vec2 direction(get_direction(vkte::Key::Right, vkte::Key::D, vkte::Key::Left, vkte::Key::A), get_direction(vkte::Key::Up, vkte::Key::W, vkte::Key::Down, vkte::Key::S));
+	camera.move(direction * (seconds * move_per_second));
+	if (event_handler.is_key_down(vkte::Key::MouseMiddle))
+	{
+		const vkte::MouseVector motion = event_handler.get_mouse_motion();
+		camera.move(glm::vec2(-motion.x, motion.y) * move_per_pixel);
+	}
+	camera.zoom(event_handler.get_mouse_wheel_motion().y);
+	if (event_handler.was_key_pressed(vkte::Key::Space)) camera.show_all();
+}
+
+void GameView::give_commands(const vkte::EventHandler& event_handler)
+{
+	if (event_handler.was_key_pressed(vkte::Key::P)) is_paused = !is_paused;
+	if (event_handler.was_key_pressed(vkte::Key::Plus)) speed = std::min(speed * 2, max_speed);
+	if (event_handler.was_key_pressed(vkte::Key::Minus)) speed = std::max(speed / 2, 1);
+
+	const bool is_shift_down = event_handler.is_key_down(vkte::Key::Shift);
+	for (std::size_t i = 0; i < groups.size(); i++)
+	{
+		if (!event_handler.was_key_pressed(vkte::Key(uint32_t(vkte::Key::Zero) + uint32_t(i)))) continue;
+		if (event_handler.is_key_down(vkte::Key::Control)) groups[i] = selection;
+		else if (!groups[i].empty()) selection = groups[i];
+		remove_dead_from_selection();
+	}
+
+	if (building_tech)
+	{
+		if (event_handler.was_key_pressed(vkte::Key::MouseRight)) building_tech.reset();
+		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) place_building(is_shift_down);
+		return;
+	}
+	if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) selection_start = mouse_position;
+	if (event_handler.was_key_released(vkte::Key::MouseLeft) && selection_start)
+	{
+		select(*selection_start, mouse_position, is_shift_down);
+		selection_start.reset();
+	}
+	if (!can_command()) return;
+	if (event_handler.was_key_pressed(vkte::Key::MouseRight)) give_order(mouse_position, is_shift_down);
+	if (event_handler.was_key_pressed(vkte::Key::X)) pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
+}
+
+void GameView::give_order(glm::vec2 window_position, bool attacks)
+{
+	const std::optional<glm::vec2> ground = find_ground(window_position);
+	if (!ground) return;
+	const sim::World& world = get_world();
+	const sim::PlayerId player = get_player();
+	const std::span<const sim::Entity> entities = world.get_entities();
+	if (world.get_type(entities[selection[0]]).is_building)
+	{
+		for (const sim::EntityId id : selection) pending_commands.push_back(sim::RallyCommand{.player = player, .building = id, .target = to_sim(*ground)});
+		return;
+	}
+	if (const std::optional<sim::EntityId> target_id = find_entity_at(window_position))
+	{
+		const sim::Entity& target = entities[*target_id];
+		const sim::EntityType& type = world.get_type(target);
+		const bool has_worker = std::ranges::any_of(selection, [&](sim::EntityId id) { return world.get_type(entities[id]).is_worker; });
+		const bool is_own = target.player == player;
+		const bool is_useful = world.are_enemies(player, target.player) || (has_worker && ((type.resource && (is_own || target.player == 0)) || (is_own && type.is_building)));
+		if (is_useful)
+		{
+			pending_commands.push_back(sim::InteractCommand{.player = player, .entities = selection, .target = *target_id});
+			return;
+		}
+	}
+	pending_commands.push_back(sim::MoveCommand{.player = player, .entities = selection, .target = to_sim(*ground), .attacks = attacks});
+}
+
+std::optional<sim::Vec2> GameView::find_building_place() const
+{
+	const std::optional<glm::vec2> ground = find_ground(mouse_position);
+	if (!ground || !building_tech) return std::nullopt;
+	return sim::World::align_building(rules.rules.types[*rules.rules.techs[*building_tech].type], to_sim(*ground));
+}
+
+void GameView::place_building(bool keeps_going)
+{
+	const std::optional<sim::Vec2> place = find_building_place();
+	if (!place || !can_command()) return;
+	if (!get_world().can_build_at(rules.rules.types[*rules.rules.techs[*building_tech].type], *place)) return;
+	pending_commands.push_back(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place});
+	if (!keeps_going) building_tech.reset();
+}
+
+void GameView::run_ticks(float seconds)
+{
+	if (is_paused || (is_menu_open && match.human)) return;
+	tick_seconds = std::min(tick_seconds + seconds * float(speed), seconds_per_tick * float(max_ticks_per_frame));
+	for (; tick_seconds >= seconds_per_tick; tick_seconds -= seconds_per_tick)
+	{
+		std::vector<sim::Command> commands = std::exchange(pending_commands, {});
+		if (start.replay)
+		{
+			if (next_replay_tick < start.replay->ticks.size() && start.replay->ticks[next_replay_tick].index == get_world().get_tick_count())
+			{
+				const sim::Replay::Tick& tick = start.replay->ticks[next_replay_tick++];
+				commands.insert(commands.begin(), tick.commands.begin(), tick.commands.end());
+			}
+		}
+		else
+		{
+			for (ai::ComputerPlayer& computer : match.computers)
+			{
+				for (sim::Command& command : computer.play(get_world())) commands.push_back(std::move(command));
+			}
+		}
+		game.tick(std::move(commands));
+		const std::span<const sim::Entity> entities = get_world().get_entities();
+		walked_distances.resize(entities.size());
+		for (std::size_t i = 0; i < entities.size(); i++)
+		{
+			if (entities[i].is_moving) walked_distances[i] += to_float(sim::get_length(entities[i].position - entities[i].previous_position));
+		}
+	}
+}
+
+// Workers look like what they do; the numbers are the places in GraphicsEntry::alternative_looks.
+uint32_t GameView::get_look(const sim::Entity& entity, std::size_t id) const
+{
+	constexpr uint32_t building_look = 1;
+	constexpr uint32_t carrying_look = 2;
+	constexpr uint32_t chopping_look = 3;
+	constexpr uint32_t farming_look = 6;
+	constexpr uint32_t mining_look = 9;
+	constexpr uint32_t usual_look = UINT32_MAX;
+	const sim::EntityType& type = get_world().get_type(entity);
+	if (type.is_worker && type.medium == sim::Medium::Land)
+	{
+		if (entity.order == sim::Order::Build && !entity.is_moving) return building_look;
+		if (entity.order != sim::Order::Gather) return usual_look;
+		if (entity.is_returning) return carrying_look;
+		if (entity.is_moving || !entity.carried_resource) return usual_look;
+		if (*entity.carried_resource == sim::Resource::Wood) return chopping_look;
+		return *entity.carried_resource == sim::Resource::Food ? farming_look : mining_look;
+	}
+	return id < match.scenario.objects.size() ? match.scenario.objects[id].look_index : usual_look;
+}
+
+void GameView::update_instances()
+{
+	instances.clear();
+	const sim::World& world = get_world();
+	const std::span<const sim::Entity> entities = world.get_entities();
+	walked_distances.resize(entities.size());
+	const float blend = tick_seconds / seconds_per_tick;
+	for (std::size_t i = 0; i < entities.size(); i++)
+	{
+		const sim::Entity& entity = entities[i];
+		if (!entity.is_alive) continue;
+		const std::optional<uint32_t> model = models.find(entity.type, get_look(entity, i));
+		if (!model) continue;
+		const sim::EntityType& type = world.get_type(entity);
+		render::ModelInstance instance{
+			.model_index = *model,
+			.transform = glm::mat4(1.0f),
+			.player_color = get_player_color(ui.get_data(), entity.player),
+			// different ones shouldn't move in step
+			.animation_position = elapsed_seconds * animation_frames_per_second + float(i % 64)
+		};
+		if (type.speed > sim::Fixed())
+		{
+			const glm::vec2 facing = glm::normalize(glm::mix(to_vec2(entity.previous_facing), to_vec2(entity.facing), blend) + glm::vec2(1e-6f, 0.0f));
+			instance.transform = glm::mat4(glm::vec4(facing, 0.0f, 0.0f), glm::vec4(-facing.y, facing.x, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(get_position(entity), 1.0f));
+			// workers swing their tools and soldiers their weapons while they stand
+			const bool is_busy = !entity.is_moving && (entity.order == sim::Order::Gather || entity.order == sim::Order::Build || entity.order == sim::Order::Attack);
+			if (!is_busy) instance.animation_position = walked_distances[i] * animation_frames_per_cell + float(i % 64);
+		}
+		else if (i < match.scenario.objects.size()) instance.transform = get_transform(match.scenario.objects[i], terrain);
+		else instance.transform = glm::translate(glm::mat4(1.0f), get_position(entity));
+		if (entity.ticks_to_build > 0)
+		{
+			const float built = 1.0f - float(entity.ticks_to_build) / float(entity.total_ticks_to_build);
+			instance.transform = glm::scale(instance.transform, glm::vec3(1.0f, 1.0f, glm::mix(min_built_height, 1.0f, built)));
+		}
+		instances.push_back(instance);
+	}
+	const auto add_ring = [&](glm::vec3 position, float radius)
+	{
+		const glm::mat4 transform = glm::translate(glm::mat4(1.0f), position + glm::vec3(0.0f, 0.0f, 0.08f));
+		instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(radius)), .player_color = glm::vec3(1.0f), .animation_position = 0.0f});
+	};
+	for (const sim::EntityId id : selection)
+	{
+		const sim::EntityType& type = world.get_type(entities[id]);
+		add_ring(get_position(entities[id]), type.size > 0 ? float(type.size) * building_ring_size : to_float(type.radius) * 1.3f + 0.1f);
+		if (entities[id].rally_point && entities[id].player == get_player()) add_ring(glm::vec3(to_vec2(*entities[id].rally_point), std::max(get_height(to_vec2(*entities[id].rally_point)), 0.0f)), 0.3f);
+	}
+	add_ghost();
+}
+
+// the building that is about to be placed, tinted by whether it fits
+void GameView::add_ghost()
+{
+	const std::optional<sim::Vec2> place = find_building_place();
+	if (!place) return;
+	const uint32_t type = *rules.rules.techs[*building_tech].type;
+	const bool fits = get_world().can_build_at(rules.rules.types[type], *place);
+	const glm::vec2 position = to_vec2(*place);
+	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
+	const glm::vec3 color = fits ? glm::vec3(0.2f, 1.0f, 0.2f) : glm::vec3(1.0f, 0.15f, 0.1f);
+	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX)) instances.push_back({.model_index = *model, .transform = transform, .player_color = color, .animation_position = 0.0f});
+	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(float(rules.rules.types[type].size) * building_ring_size)), .player_color = color, .animation_position = 0.0f});
+}
+
+void GameView::remove_dead_from_selection()
+{
+	const auto is_dead = [&](sim::EntityId id) { return !get_world().get_entities()[id].is_alive; };
+	std::erase_if(selection, is_dead);
+	for (std::vector<sim::EntityId>& group : groups) std::erase_if(group, is_dead);
+	if (selection.empty()) building_tech.reset();
+}
+
+void GameView::select(glm::vec2 first_corner, glm::vec2 second_corner, bool add)
+{
+	const sim::World& world = get_world();
+	const std::span<const sim::Entity> entities = world.get_entities();
+	const glm::vec2 lower = glm::min(first_corner, second_corner);
+	const glm::vec2 upper = glm::max(first_corner, second_corner);
+	if (upper.x - lower.x < min_box_size && upper.y - lower.y < min_box_size)
+	{
+		const std::optional<sim::EntityId> found = find_entity_at(second_corner);
+		const bool fits = add && found && !selection.empty() && entities[*found].player == entities[selection[0]].player && world.get_type(entities[*found]).is_building == world.get_type(entities[selection[0]]).is_building;
+		if (!fits) selection.clear();
+		if (found && !std::ranges::contains(selection, *found)) selection.push_back(*found);
+		return;
+	}
+
+	const glm::mat4 view_projection = get_window_view_projection(camera);
+	std::vector<sim::EntityId> found;
+	for (sim::EntityId id = 0; id < entities.size(); id++)
+	{
+		const sim::Entity& entity = entities[id];
+		if (!entity.is_alive || entity.player == 0 || world.get_type(entity).speed == sim::Fixed()) continue;
+		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, 0.3f));
+		if (glm::all(glm::greaterThanEqual(position, lower)) && glm::all(glm::lessThanEqual(position, upper))) found.push_back(id);
+	}
+	if (found.empty()) return;
+	const sim::PlayerId player = match.human ? *match.human : entities[found[0]].player;
+	if (!add) selection.clear();
+	std::erase_if(found, [&](sim::EntityId id) { return entities[id].player != player || std::ranges::contains(selection, id); });
+	// soldiers rather than workers, if there are both
+	const auto is_worker = [&](sim::EntityId id) { return world.get_type(entities[id]).is_worker; };
+	if (!add && !std::ranges::all_of(found, is_worker)) std::erase_if(found, is_worker);
+	selection.insert(selection.end(), found.begin(), found.end());
+}
+
+// units first, as they are small
+std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position) const
+{
+	const sim::World& world = get_world();
+	const std::span<const sim::Entity> entities = world.get_entities();
+	const glm::mat4 view_projection = get_window_view_projection(camera);
+	std::optional<sim::EntityId> best;
+	float best_distance = click_radius * Ui::get_scale();
+	for (sim::EntityId id = 0; id < entities.size(); id++)
+	{
+		if (!entities[id].is_alive || world.get_type(entities[id]).speed == sim::Fixed()) continue;
+		const float distance = glm::length(to_window(view_projection, get_position(entities[id]) + glm::vec3(0.0f, 0.0f, 0.3f)) - window_position);
+		if (distance > best_distance) continue;
+		best = id;
+		best_distance = distance;
+	}
+	if (best) return best;
+	const std::optional<glm::vec2> ground = find_ground(window_position);
+	if (!ground) return std::nullopt;
+	float best_cell_distance = 0.0f;
+	for (sim::EntityId id = 0; id < entities.size(); id++)
+	{
+		const sim::EntityType& type = world.get_type(entities[id]);
+		if (!entities[id].is_alive || type.size == 0 || (!type.is_building && !type.resource)) continue;
+		const glm::vec2 offset = glm::abs(to_vec2(entities[id].position) - *ground);
+		const float distance = std::max(offset.x, offset.y) - float(type.size) / 2.0f;
+		// a bit around it as well, since most of them are high
+		if (distance > 0.4f || (best && distance >= best_cell_distance)) continue;
+		best = id;
+		best_cell_distance = distance;
+	}
+	return best;
+}
+
+glm::vec3 GameView::get_position(const sim::Entity& entity) const
+{
+	const glm::vec2 position = glm::mix(to_vec2(entity.previous_position), to_vec2(entity.position), tick_seconds / seconds_per_tick);
+	// ships and planes stay above the water; how high planes fly is up to the simulation later
+	const sim::Medium medium = get_world().get_type(entity).medium;
+	const float ground = medium == sim::Medium::Water ? 0.0f : std::max(get_height(position), 0.0f);
+	return {position, medium == sim::Medium::Air ? ground + 2.0f : ground};
+}
+
+float GameView::get_height(glm::vec2 position) const
+{
+	const glm::vec2 inside = glm::clamp(position, glm::vec2(0.0f), glm::vec2(float(terrain.size) - 0.001f));
+	const glm::uvec2 cell(inside);
+	const glm::vec2 part = inside - glm::vec2(cell);
+	const float lower = glm::mix(terrain.get_corner_height(cell.x, cell.y), terrain.get_corner_height(cell.x + 1, cell.y), part.x);
+	const float upper = glm::mix(terrain.get_corner_height(cell.x, cell.y + 1), terrain.get_corner_height(cell.x + 1, cell.y + 1), part.x);
+	return glm::mix(lower, upper, part.y);
+}
+
+std::optional<glm::vec2> GameView::find_ground(glm::vec2 window_position) const
+{
+	const glm::mat4 inverse = glm::inverse(get_window_view_projection(camera));
+	const glm::vec2 screen(window_position / get_window_size() * 2.0f - 1.0f);
+	const auto unproject = [&](float depth)
+	{
+		const glm::vec4 position = inverse * glm::vec4(screen.x, -screen.y, depth, 1.0f);
+		return glm::vec3(position) / position.w;
+	};
+	const glm::vec3 near_point = unproject(0.0f);
+	const glm::vec3 direction = glm::normalize(unproject(1.0f) - near_point);
+	// it always looks down
+	if (direction.z >= 0.0f) return std::nullopt;
+	constexpr float step = 0.1f;
+	glm::vec3 position = near_point;
+	while (position.z > std::max(get_height(glm::vec2(position)), 0.0f)) position += direction * step;
+	return glm::vec2(position);
+}
+
+render::View GameView::get_view(vk::Extent2D resolution) const
+{
+	const glm::mat4 view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height));
+	return render::View{
+		.model = {.view_projection = view_projection, .instances = instances},
+		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds}
+	};
+}
+
+void GameView::draw_debug_ui()
+{
+	const sim::World& world = get_world();
+	ImGui::Text("%s", match.name.c_str());
+	ImGui::Text("%u x %u, %zu entities, %zu models drawn", terrain.width, terrain.height, world.get_entities().size(), instances.size());
+	for (std::size_t i = 1; i < world.get_players().size(); i++)
+	{
+		const sim::Player& player = world.get_players()[i];
+		const auto count = [&](const auto& condition) { return std::ranges::count_if(world.get_entities(), [&](const sim::Entity& entity) { return entity.is_alive && entity.player == i && condition(world.get_type(entity)); }); };
+		ImGui::Text("Player %zu: epoch %u, %d workers, %d soldiers, %d buildings, food %u, wood %u, stone %u, gold %u, iron %u%s", i, player.epoch + 1, int(count([](const sim::EntityType& type) { return type.is_worker; })), int(count([](const sim::EntityType& type) { return !type.is_worker && type.damage > 0 && !type.is_building; })), int(count([](const sim::EntityType& type) { return type.is_building; })), player.resources[0], player.resources[1], player.resources[2], player.resources[3], player.resources[4], player.is_defeated ? ", defeated" : "");
+	}
+	ImGui::Text("Left click or drag selects, right click gives orders, with shift units attack on the way");
+	ImGui::Text("X stops, Ctrl and a number keeps a group; P pauses, + and - change the speed");
+	ImGui::Text("Arrows, WASD or the middle button move the camera, scroll to zoom, space shows the whole map");
+}
+
+void GameView::draw_overlay()
+{
+	draw_health_bars();
+	if (selection_start)
+	{
+		const glm::vec2 lower = glm::min(*selection_start, mouse_position);
+		const glm::vec2 upper = glm::max(*selection_start, mouse_position);
+		ImGui::GetBackgroundDrawList()->AddRect(ImVec2(lower.x, lower.y), ImVec2(upper.x, upper.y), IM_COL32(255, 255, 255, 220));
+	}
+	const glm::vec2 size = get_window_size();
+	Hud::State state{.world = get_world(), .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused};
+	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
+	for (std::size_t i = 0; i < corners.size(); i++) state.visible_ground[i] = find_ground(corners[i]).value_or(glm::vec2(0.0f));
+	Hud::Actions actions = hud.draw(state);
+	for (sim::Command& command : actions.commands) pending_commands.push_back(std::move(command));
+	if (actions.building_tech) building_tech = actions.building_tech;
+	if (actions.camera_target) camera.look_at(*actions.camera_target);
+	if (actions.move_target && can_command()) pending_commands.push_back(sim::MoveCommand{.player = get_player(), .entities = selection, .target = to_sim(*actions.move_target)});
+	if (actions.selected_entity) selection = {*actions.selected_entity};
+	if (is_menu_open) draw_menu();
+	else draw_result();
+}
+
+void GameView::draw_health_bars()
+{
+	const sim::World& world = get_world();
+	const glm::mat4 view_projection = get_window_view_projection(camera);
+	ImDrawList* const list = ImGui::GetBackgroundDrawList();
+	const float scale = Ui::get_scale();
+	for (sim::EntityId id = 0; id < world.get_entities().size(); id++)
+	{
+		const sim::Entity& entity = world.get_entities()[id];
+		const sim::EntityType& type = world.get_type(entity);
+		if (!entity.is_alive || entity.player == 0 || type.hit_points == 0) continue;
+		const bool is_selected = std::ranges::contains(selection, id);
+		if (!is_selected && (entity.hit_points >= type.hit_points || entity.ticks_to_build > 0)) continue;
+		const float height = type.size > 0 ? 0.9f + float(type.size) * 0.5f : 1.2f;
+		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, height));
+		const float width = (type.size > 0 ? 34.0f : 20.0f) * scale;
+		const float part = float(entity.hit_points) / float(type.hit_points);
+		const ImU32 color = part > 0.6f ? IM_COL32(80, 210, 70, 255) : part > 0.3f ? IM_COL32(230, 200, 60, 255) : IM_COL32(220, 60, 40, 255);
+		list->AddRectFilled(ImVec2(position.x - width - 1.0f, position.y - 1.0f), ImVec2(position.x + width + 1.0f, position.y + 5.0f * scale), IM_COL32(10, 10, 10, 200));
+		list->AddRectFilled(ImVec2(position.x - width, position.y), ImVec2(position.x - width + 2.0f * width * part, position.y + 5.0f * scale - 1.0f), color);
+	}
+}
+
+void GameView::draw_menu()
+{
+	const float scale = Ui::get_scale();
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const ImVec2 button(460.0f * scale, 84.0f * scale);
+	const ImVec2 size(button.x + 60.0f * scale, 2.0f * button.y + 90.0f * scale);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
+	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(size);
+	ImGui::SetNextWindowFocus();
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 235));
+	ImGui::Begin("menu", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(30.0f * scale, 30.0f * scale));
+	if (ui.draw_button("Continue", button)) is_menu_open = false;
+	ImGui::SetCursorPosX(30.0f * scale);
+	if (ui.draw_button("Leave the game", button)) is_closing = true;
+	ImGui::PopFont();
+	ImGui::End();
+	ImGui::PopStyleColor();
+}
+
+void GameView::draw_result()
+{
+	const sim::World& world = get_world();
+	const std::optional<uint32_t> winner = world.get_winner();
+	const bool is_lost = match.human && world.get_players()[*match.human].is_defeated;
+	if (match.computers.empty() || is_result_hidden || (!winner && !is_lost)) return;
+	const std::string text = is_lost ? "You have been defeated" : match.human ? "Victory!" : std::string("Team ") + std::to_string(*winner) + " wins";
+	const float scale = Ui::get_scale();
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const ImVec2 size(720.0f * scale, 260.0f * scale);
+	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.35f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(size);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 235));
+	ImGui::Begin("result", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2((size.x - ImGui::CalcTextSize(text.c_str()).x) / 2.0f, 50.0f * scale));
+	ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", text.c_str());
+	const ImVec2 button(310.0f * scale, 80.0f * scale);
+	ImGui::SetCursorPos(ImVec2(30.0f * scale, 145.0f * scale));
+	if (ui.draw_button("Keep watching", button)) is_result_hidden = true;
+	ImGui::SetCursorPos(ImVec2(size.x - button.x - 30.0f * scale, 145.0f * scale));
+	if (ui.draw_button("To the menu", button)) is_closing = true;
+	ImGui::PopFont();
+	ImGui::End();
+	ImGui::PopStyleColor();
+}
+} // namespace app

@@ -1,0 +1,347 @@
+#include "app/hud.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <string_view>
+
+#include "app/map_assets.hpp"
+#include "formats/sst.hpp"
+
+namespace app
+{
+namespace
+{
+constexpr std::array<const char*, sim::resource_count> resource_names{"food", "wood", "stone", "gold", "iron"};
+// what the game's authors used where an icon was missing
+constexpr std::string_view placeholder_icon = "smileyface";
+constexpr ImU32 text_color = IM_COL32(245, 235, 210, 255);
+constexpr ImU32 dim_text_color = IM_COL32(230, 220, 195, 255);
+
+ImU32 to_color(glm::vec3 color)
+{
+	return ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, 1.0f));
+}
+
+glm::vec2 to_vec2(sim::Vec2 value)
+{
+	constexpr double unit = double(int64_t(1) << sim::Fixed::fraction_bits);
+	return {float(double(value.x.get_raw()) / unit), float(double(value.y.get_raw()) / unit)};
+}
+
+void begin_window(const char* name, ImVec2 position, ImVec2 size)
+{
+	ImGui::SetNextWindowPos(position);
+	ImGui::SetNextWindowSize(size);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+	ImGui::Begin(name, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav);
+	ImGui::PopStyleVar();
+}
+
+void draw_bar(ImDrawList* list, ImVec2 position, ImVec2 size, float part, ImU32 color)
+{
+	list->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(20, 20, 20, 230));
+	list->AddRectFilled(ImVec2(position.x + 1.0f, position.y + 1.0f), ImVec2(position.x + 1.0f + (size.x - 2.0f) * std::clamp(part, 0.0f, 1.0f), position.y + size.y - 1.0f), color);
+}
+
+// The colors of the ground and the water, with a pixel per cell.
+formats::PixelImage make_map_image(const formats::TerrainMap& map)
+{
+	formats::PixelImage image{.width = map.size, .height = map.size, .has_alpha = false, .pixels = {}};
+	image.pixels.reserve(std::size_t(map.size) * map.size * 4);
+	for (uint32_t y = 0; y < map.size; y++)
+	{
+		for (uint32_t x = 0; x < map.size; x++)
+		{
+			const float height = (map.get_corner_height(x, y) + map.get_corner_height(x + 1, y + 1)) / 2.0f;
+			glm::vec3 color(0.36f, 0.45f, 0.22f);
+			switch (map.get_terrain_index(x, y))
+			{
+			// the ones that differ most from grass, by their index in dbterrain
+			case 18: case 65: case 67: color = glm::vec3(0.6f, 0.6f, 0.58f); break;
+			case 19: case 31: case 39: case 57: color = glm::vec3(0.66f, 0.58f, 0.42f); break;
+			case 52: color = glm::vec3(0.52f, 0.38f, 0.24f); break;
+			case 56: color = glm::vec3(0.27f, 0.31f, 0.16f); break;
+			case 70: color = glm::vec3(0.7f, 0.66f, 0.56f); break;
+			default: break;
+			}
+			// lit from the west, so that hills can be seen
+			const float slope = map.get_corner_height(x, y + 1) - map.get_corner_height(x + 1, y);
+			color *= std::clamp(1.0f - slope * 0.25f, 0.6f, 1.4f);
+			if (height < 0.0f) color = glm::mix(glm::vec3(0.32f, 0.5f, 0.62f), glm::vec3(0.12f, 0.27f, 0.45f), std::min(-height / 2.0f, 1.0f));
+			for (int i = 0; i < 3; i++) image.pixels.push_back(std::byte(std::lround(std::clamp(color[i], 0.0f, 1.0f) * 255.0f)));
+			image.pixels.push_back(std::byte(255));
+		}
+	}
+	return image;
+}
+} // namespace
+
+Hud::Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, render::Renderer& renderer) : ui(ui), rules(rules), map_extent(map.width, map.height), map_size(map.size), map_image{.texture = renderer.add_ui_texture(make_map_image(map))}
+{}
+
+Hud::Actions Hud::draw(const State& state)
+{
+	Actions actions;
+	const float scale = Ui::get_scale();
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const float height = 230.0f * scale;
+	const float top = screen.y - height;
+	ImGui::PushFont(ui.get_text_font());
+	draw_resources(state);
+
+	begin_window("hud", ImVec2(0.0f, top), ImVec2(screen.x, height));
+	ui.draw_panel(ImGui::GetWindowDrawList(), ImVec2(0.0f, top), screen);
+	const float margin = 14.0f * scale;
+	const float inner_height = height - 2.0f * margin;
+	const float map_width = std::min(inner_height * map_extent.x / map_extent.y, inner_height * 1.6f);
+	const float command_width = 640.0f * scale;
+	draw_map(state, ImVec2(margin, top + margin), ImVec2(map_width, inner_height), actions);
+	const float selection_x = map_width + 3.0f * margin;
+	draw_selection(state, ImVec2(selection_x, top + margin + 6.0f * scale), ImVec2(screen.x - command_width - selection_x - margin, inner_height), actions);
+	draw_commands(state, ImVec2(screen.x - command_width, top + margin + 6.0f * scale), ImVec2(command_width - margin, inner_height), actions);
+	ImGui::End();
+	ImGui::PopFont();
+	return actions;
+}
+
+void Hud::draw_resources(const State& state)
+{
+	const float scale = Ui::get_scale();
+	const sim::Player& player = state.world.get_players()[state.player];
+	const float height = 40.0f * scale;
+	const float width = ImGui::GetIO().DisplaySize.x;
+	begin_window("resources", ImVec2(0.0f, 0.0f), ImVec2(width, height));
+	ImDrawList* const list = ImGui::GetWindowDrawList();
+	ui.draw_panel(list, ImVec2(0.0f, 0.0f), ImVec2(width, height));
+	const float text_y = (height - ImGui::GetTextLineHeight()) / 2.0f + 2.0f * scale;
+	float x = 16.0f * scale;
+	for (std::size_t i = 0; i <= sim::resource_count; i++)
+	{
+		if (const std::optional<UiImage> icon = ui.find_resource_icon(i)) list->AddImage(icon->texture, ImVec2(x, 5.0f * scale), ImVec2(x + 48.0f * scale, height - 4.0f * scale), icon->first, icon->second);
+		const std::string text = i < sim::resource_count ? std::format("{}", player.resources[i]) : std::format("{} / {}", player.population, state.world.get_rules().max_population);
+		list->AddRectFilled(ImVec2(x + 52.0f * scale, 8.0f * scale), ImVec2(x + 138.0f * scale, height - 6.0f * scale), IM_COL32(15, 15, 15, 170), 4.0f);
+		list->AddText(ImVec2(x + 60.0f * scale, text_y), text_color, text.c_str());
+		x += 158.0f * scale;
+	}
+	const uint64_t seconds = state.world.get_tick_count() / uint64_t(sim::ticks_per_second);
+	const std::string text = std::format("{}   {}:{:02}{}", ui.get_data().get_epoch_name(player.epoch), seconds / 60, seconds % 60, state.is_paused ? "   paused" : state.speed > 1 ? std::format("   {}x", state.speed) : "");
+	const float text_width = ImGui::CalcTextSize(text.c_str()).x;
+	list->AddRectFilled(ImVec2(width - text_width - 36.0f * scale, 8.0f * scale), ImVec2(width - 12.0f * scale, height - 6.0f * scale), IM_COL32(15, 15, 15, 170), 4.0f);
+	list->AddText(ImVec2(width - text_width - 24.0f * scale, text_y), text_color, text.c_str());
+	ImGui::End();
+}
+
+glm::vec2 Hud::to_map(glm::vec2 cell) const
+{
+	const glm::vec2 offset = cell - glm::vec2(map_extent.y, 0.0f);
+	return glm::vec2(offset.x + offset.y, offset.y - offset.x) / 2.0f / map_extent;
+}
+
+glm::vec2 Hud::from_map(glm::vec2 position) const
+{
+	const glm::vec2 along = position * map_extent;
+	return glm::vec2(map_extent.y, 0.0f) + along.x * glm::vec2(1.0f, 1.0f) + along.y * glm::vec2(-1.0f, 1.0f);
+}
+
+void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions)
+{
+	ImDrawList* const list = ImGui::GetWindowDrawList();
+	const ImVec2 end(position.x + size.x, position.y + size.y);
+	const auto to_screen = [&](glm::vec2 cell)
+	{
+		const glm::vec2 part = to_map(cell);
+		return ImVec2(position.x + part.x * size.x, end.y - part.y * size.y);
+	};
+	const auto to_uv = [&](glm::vec2 corner)
+	{
+		const glm::vec2 cell = from_map(corner) / float(map_size);
+		return ImVec2(cell.x, cell.y);
+	};
+	list->AddRectFilled(ImVec2(position.x - 3.0f, position.y - 3.0f), ImVec2(end.x + 3.0f, end.y + 3.0f), IM_COL32(20, 14, 8, 255));
+	list->AddImageQuad(map_image.texture, ImVec2(position.x, end.y), end, ImVec2(end.x, position.y), position, to_uv({0.0f, 0.0f}), to_uv({1.0f, 0.0f}), to_uv({1.0f, 1.0f}), to_uv({0.0f, 1.0f}));
+	const float dot = std::max(size.y / map_extent.y * 0.8f, 1.5f);
+	for (const sim::Entity& entity : state.world.get_entities())
+	{
+		if (!entity.is_alive || entity.player == 0) continue;
+		const ImVec2 center = to_screen(to_vec2(entity.position));
+		const float radius = state.world.get_type(entity).is_building ? dot * 1.5f : dot;
+		list->AddRectFilled(ImVec2(center.x - radius, center.y - radius), ImVec2(center.x + radius, center.y + radius), to_color(get_player_color(ui.get_data(), entity.player)));
+	}
+	list->PushClipRect(position, end, true);
+	std::array<ImVec2, 4> corners;
+	for (std::size_t i = 0; i < corners.size(); i++) corners[i] = to_screen(state.visible_ground[i]);
+	list->AddPolyline(corners.data(), int(corners.size()), IM_COL32(255, 255, 255, 230), ImDrawFlags_Closed, 1.5f);
+	list->PopClipRect();
+
+	ImGui::SetCursorScreenPos(position);
+	ImGui::InvisibleButton("map", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+	const ImVec2 mouse = ImGui::GetIO().MousePos;
+	const glm::vec2 cell = from_map(glm::clamp(glm::vec2((mouse.x - position.x) / size.x, (end.y - mouse.y) / size.y), 0.0f, 1.0f));
+	if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) actions.camera_target = cell;
+	if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) actions.move_target = cell;
+}
+
+void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions)
+{
+	if (state.selection.empty()) return;
+	const float scale = Ui::get_scale();
+	ImDrawList* const list = ImGui::GetWindowDrawList();
+	const std::span<const sim::Entity> entities = state.world.get_entities();
+	const float icon_size = 60.0f * scale;
+	if (state.selection.size() > 1)
+	{
+		const int columns = std::max(int(size.x / (icon_size + 8.0f * scale)), 1);
+		const int max_count = columns * 3;
+		for (int i = 0; i < std::min(int(state.selection.size()), max_count); i++)
+		{
+			const sim::EntityId id = state.selection[std::size_t(i)];
+			const sim::Entity& entity = entities[id];
+			ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % columns) * (icon_size + 8.0f * scale), position.y + float(i / columns) * (icon_size + 8.0f * scale)));
+			const ImVec2 corner = ImGui::GetCursorScreenPos();
+			if (draw_icon_button(std::format("unit{}", id).c_str(), find_type_icon(entity.type), get_type_name(entity.type), icon_size, true)) actions.selected_entity = id;
+			draw_bar(list, ImVec2(corner.x + 2.0f, corner.y + icon_size - 7.0f * scale), ImVec2(icon_size - 4.0f, 5.0f * scale), float(entity.hit_points) / float(std::max(state.world.get_type(entity).hit_points, 1u)), IM_COL32(70, 200, 60, 255));
+		}
+		return;
+	}
+
+	const sim::Entity& entity = entities[state.selection[0]];
+	const sim::EntityType& type = state.world.get_type(entity);
+	const float big_icon = 96.0f * scale;
+	if (const std::optional<UiImage> icon = find_type_icon(entity.type)) list->AddImage(icon->texture, position, ImVec2(position.x + big_icon, position.y + big_icon), icon->first, icon->second);
+	const float x = position.x + big_icon + 18.0f * scale;
+	float y = position.y;
+	const auto add_line = [&](const std::string& text, ImU32 color)
+	{
+		list->AddText(ImVec2(x + 1.0f, y + 1.0f), IM_COL32(0, 0, 0, 220), text.c_str());
+		list->AddText(ImVec2(x, y), color, text.c_str());
+		y += ImGui::GetTextLineHeight() + 5.0f * scale;
+	};
+	add_line(get_type_name(entity.type), text_color);
+	if (type.hit_points > 0)
+	{
+		draw_bar(list, ImVec2(x, y), ImVec2(220.0f * scale, 14.0f * scale), float(entity.hit_points) / float(type.hit_points), IM_COL32(70, 200, 60, 255));
+		y += 20.0f * scale;
+		add_line(std::format("{} / {}", entity.hit_points, type.hit_points), dim_text_color);
+	}
+	if (type.damage > 0) add_line(std::format("Attack {}", type.damage), dim_text_color);
+	if (entity.carried_amount > 0 && entity.carried_resource) add_line(std::format("Carries {} {}", entity.carried_amount, resource_names[std::size_t(*entity.carried_resource)]), dim_text_color);
+	if (type.resource && type.resource_amount > 0) add_line(std::format("{} {}", entity.resource_left, resource_names[std::size_t(*type.resource)]), dim_text_color);
+	if (entity.ticks_to_build > 0) add_line(std::format("Under construction, {} %", 100 - 100 * uint64_t(entity.ticks_to_build) / entity.total_ticks_to_build), dim_text_color);
+	if (entity.queue.empty()) return;
+	const float queue_y = position.y + big_icon + 18.0f * scale;
+	const float queue_icon = 48.0f * scale;
+	for (std::size_t i = 0; i < entity.queue.size(); i++)
+	{
+		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i) * (queue_icon + 5.0f * scale), queue_y));
+		if (draw_icon_button(std::format("queue{}", i).c_str(), find_icon(entity.queue[i]), get_tech_name(entity.queue[i]) + "\nClick to cancel the last one", queue_icon, true) && entity.player == state.player) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0]});
+	}
+	draw_bar(list, ImVec2(position.x, queue_y + queue_icon + 6.0f * scale), ImVec2(size.x * 0.7f, 10.0f * scale), float(entity.queue_ticks) / float(std::max(rules.rules.techs[entity.queue[0]].ticks, 1u)), IM_COL32(230, 180, 60, 255));
+}
+
+void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions)
+{
+	if (state.selection.empty()) return;
+	const float scale = Ui::get_scale();
+	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
+	if (first.player != state.player || first.ticks_to_build > 0) return;
+	const bool is_building = state.world.get_type(first).is_building;
+	std::vector<uint32_t> techs;
+	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
+	{
+		if (state.world.is_available(state.player, rules.rules.techs[i], first.type)) techs.push_back(i);
+	}
+	const float icon_size = 58.0f * scale;
+	const float step = icon_size + 6.0f * scale;
+	const int columns = std::max(int(size.x / step), 1);
+	for (std::size_t i = 0; i < techs.size(); i++)
+	{
+		const sim::Tech& tech = rules.rules.techs[techs[i]];
+		std::string text = get_tech_name(techs[i]);
+		for (std::size_t j = 0; j < sim::resource_count; j++)
+		{
+			if (tech.costs[j] > 0) text += std::format("\n{} {}", tech.costs[j], resource_names[j]);
+		}
+		text += std::format("\n{} seconds", tech.ticks / uint32_t(sim::ticks_per_second));
+		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % std::size_t(columns)) * step, position.y + float(i / std::size_t(columns)) * step));
+		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i]), text, icon_size, state.world.can_afford(state.player, tech))) continue;
+		if (!is_building) actions.building_tech = techs[i];
+		else
+		{
+			// shared among the selected buildings of this kind, the shortest queue first
+			sim::EntityId best = state.selection[0];
+			for (const sim::EntityId id : state.selection)
+			{
+				const sim::Entity& entity = state.world.get_entities()[id];
+				if (entity.type == first.type && entity.ticks_to_build == 0 && entity.queue.size() < state.world.get_entities()[best].queue.size()) best = id;
+			}
+			actions.commands.push_back(sim::TrainCommand{.player = state.player, .building = best, .tech = techs[i]});
+		}
+	}
+}
+
+std::optional<UiImage> Hud::find_icon(uint32_t tech)
+{
+	const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;
+	const auto button = std::ranges::find(buttons, rules.techs[tech]->button_id, &formats::ButtonEntry::id);
+	if (button != buttons.end() && !button->texture_path.empty() && !button->texture_path.contains(placeholder_icon)) return ui.find_image(button->texture_path);
+	const std::optional<uint32_t>& type = rules.rules.techs[tech].type;
+	return type ? find_named_icon(*type) : std::nullopt;
+}
+
+std::optional<UiImage> Hud::find_type_icon(uint32_t type)
+{
+	const auto tech = std::ranges::find(rules.rules.techs, std::optional(type), &sim::Tech::type);
+	if (tech == rules.rules.techs.end()) return find_named_icon(type);
+	return find_icon(uint32_t(tech - rules.rules.techs.begin()));
+}
+
+// Some buildings only have theirs in a button that is named after them.
+std::optional<UiImage> Hud::find_named_icon(uint32_t type)
+{
+	const std::vector<formats::ObjectEntry>& objects = ui.get_data().objects;
+	if (type >= objects.size()) return std::nullopt;
+	std::string_view name = objects[type].name;
+	if (name.starts_with("b ")) name.remove_prefix(std::min(name.find_first_not_of(' ', 1), name.size()));
+	for (const formats::ButtonEntry& button : ui.get_data().buttons)
+	{
+		if (button.name != "z" + std::string(name) && button.name != std::string(name) + " - Paleo") continue;
+		if (!button.texture_path.contains(placeholder_icon)) return ui.find_image(button.texture_path);
+	}
+	return std::nullopt;
+}
+
+bool Hud::draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled)
+{
+	const ImVec2 position = ImGui::GetCursorScreenPos();
+	const bool is_pressed = ImGui::InvisibleButton(id, ImVec2(size, size));
+	const bool is_hovered = ImGui::IsItemHovered();
+	const ImVec2 end(position.x + size, position.y + size);
+	ImDrawList* const list = ImGui::GetWindowDrawList();
+	list->AddRectFilled(position, end, IM_COL32(35, 28, 20, 255), 4.0f);
+	const float inset = ImGui::IsItemActive() ? 4.0f : 2.0f;
+	const ImU32 tint = is_enabled ? IM_COL32(255, 255, 255, 255) : IM_COL32(110, 100, 100, 255);
+	if (image) list->AddImage(image->texture, ImVec2(position.x + inset, position.y + inset), ImVec2(end.x - inset, end.y - inset), image->first, image->second, tint);
+	else
+	{
+		list->PushClipRect(position, end, true);
+		list->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.62f, ImVec2(position.x + 4.0f, position.y + 4.0f), is_enabled ? text_color : dim_text_color, name.c_str(), nullptr, size - 6.0f);
+		list->PopClipRect();
+	}
+	list->AddRect(position, end, is_hovered ? IM_COL32(255, 220, 130, 255) : IM_COL32(120, 95, 60, 255), 4.0f, 0, 2.0f);
+	if (is_hovered) ImGui::SetTooltip("%s", name.c_str());
+	return is_pressed && is_enabled;
+}
+
+std::string Hud::get_tech_name(uint32_t tech) const
+{
+	const std::optional<uint32_t>& type = rules.rules.techs[tech].type;
+	return type ? get_type_name(*type) : std::format("Advance to: {}", ui.get_data().get_epoch_name(rules.rules.techs[tech].first_epoch + 1));
+}
+
+std::string Hud::get_type_name(uint32_t type) const
+{
+	const GameData& data = ui.get_data();
+	return type < data.objects.size() ? data.get_name(data.objects[type]) : "?";
+}
+} // namespace app

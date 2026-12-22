@@ -1,0 +1,138 @@
+#include "app/ui.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+
+#include "formats/sst.hpp"
+
+namespace app
+{
+namespace
+{
+constexpr std::array<const char*, 3> font_paths{"C:/Windows/Fonts/georgiab.ttf", "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"};
+constexpr float reference_height = 1080.0f;
+constexpr float background_ratio = 4.0f / 3.0f;
+constexpr ImU32 white = IM_COL32(255, 255, 255, 255);
+
+ImFont* add_font(float size)
+{
+	for (const char* const path : font_paths)
+	{
+		if (std::filesystem::exists(path)) return ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size);
+	}
+	ImFontConfig config;
+	config.SizePixels = size;
+	return ImGui::GetIO().Fonts->AddFontDefault(&config);
+}
+} // namespace
+
+Ui::Ui(const GameData& data, render::Renderer& renderer) : data(data), renderer(renderer)
+{
+	// the first one is for the debug window
+	ImGui::GetIO().Fonts->AddFontDefault();
+	title_font = add_font(34.0f);
+	text_font = add_font(18.0f);
+	// it would remember where the windows were
+	ImGui::GetIO().IniFilename = nullptr;
+}
+
+float Ui::get_scale()
+{
+	return std::max(ImGui::GetIO().DisplaySize.y / reference_height, 0.5f);
+}
+
+std::optional<UiImage> Ui::find_image(const std::string& path)
+{
+	const auto found = images.find(path);
+	if (found != images.end()) return found->second;
+	std::optional<UiImage> image;
+	if (const formats::SsaArchive::Entry* const entry = data.archive.find(path + ".sst")) image = UiImage{.texture = renderer.add_ui_texture(formats::read_sst(data.archive.read(*entry)).levels.at(0).at(0))};
+	images.emplace(path, image);
+	return image;
+}
+
+void Ui::draw_background(const std::string& path)
+{
+	constexpr int row_count = 3;
+	constexpr int column_count = 4;
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	// fills the screen and cuts off what is too much
+	const float height = std::max(screen.y, screen.x / background_ratio);
+	const ImVec2 size(height * background_ratio, height);
+	const ImVec2 origin((screen.x - size.x) / 2.0f, (screen.y - size.y) * 0.15f);
+	ImDrawList* const list = ImGui::GetBackgroundDrawList();
+	for (int row = 0; row < row_count; row++)
+	{
+		for (int column = 0; column < column_count; column++)
+		{
+			const std::optional<UiImage> image = find_image(std::format("{}_{}_{}", path, row + 1, column + 1));
+			if (!image) continue;
+			const ImVec2 lower(origin.x + size.x * float(column) / column_count, origin.y + size.y * float(row) / row_count);
+			// without the outer half of the border pixels, which would be blended with the opposite side
+			constexpr float inset = 0.5f / 256.0f;
+			list->AddImage(image->texture, lower, ImVec2(lower.x + size.x / column_count, lower.y + size.y / row_count), ImVec2(inset, inset), ImVec2(1.0f - inset, 1.0f - inset));
+		}
+	}
+}
+
+bool Ui::draw_button(const char* label, ImVec2 size)
+{
+	const ImVec2 position = ImGui::GetCursorScreenPos();
+	const bool is_pressed = ImGui::InvisibleButton(label, size);
+	const bool is_hovered = ImGui::IsItemHovered();
+	ImDrawList* const list = ImGui::GetWindowDrawList();
+	const ImVec2 end(position.x + size.x, position.y + size.y);
+	const float rounding = size.y * 0.5f;
+	const float inset = size.y * 0.12f;
+	list->AddRectFilled(ImVec2(position.x + inset, position.y + inset), ImVec2(end.x - inset, end.y - inset), is_hovered ? IM_COL32(110, 70, 30, 220) : IM_COL32(40, 30, 20, 190), rounding);
+	// two frames above each other, for the button and the pressed one
+	if (const std::optional<UiImage> frame = find_image("textures/eegenericbutton"))
+	{
+		const float first_y = ImGui::IsItemActive() ? 0.336f : 0.0f;
+		list->AddImage(frame->texture, position, end, ImVec2(0.0f, first_y), ImVec2(1.0f, first_y + 0.31f), is_hovered ? IM_COL32(255, 225, 150, 255) : white);
+	}
+	const ImVec2 text_size = ImGui::CalcTextSize(label, nullptr, true);
+	const ImVec2 text_position(position.x + (size.x - text_size.x) / 2.0f, position.y + (size.y - text_size.y) / 2.0f);
+	const char* text_end = std::string_view(label).find("##") == std::string_view::npos ? nullptr : label + std::string_view(label).find("##");
+	list->AddText(ImVec2(text_position.x + 2.0f, text_position.y + 2.0f), IM_COL32(0, 0, 0, 200), label, text_end);
+	list->AddText(text_position, is_hovered ? IM_COL32(255, 240, 190, 255) : IM_COL32(240, 225, 190, 255), label, text_end);
+	return is_pressed;
+}
+
+void Ui::draw_panel(ImDrawList* list, ImVec2 lower, ImVec2 upper)
+{
+	const std::optional<UiImage> stone = find_image("textures/ingamebackground_01b");
+	if (!stone)
+	{
+		list->AddRectFilled(lower, upper, IM_COL32(60, 60, 55, 240));
+		return;
+	}
+	// 256 x 70 pixels of it, repeated to the side
+	const float height = upper.y - lower.y;
+	const float width = std::max(height * 256.0f / 70.0f, 256.0f);
+	for (float x = lower.x; x < upper.x; x += width)
+	{
+		const float part = std::min((upper.x - x) / width, 1.0f);
+		list->AddImage(stone->texture, ImVec2(x, lower.y), ImVec2(x + width * part, upper.y), ImVec2(0.0f, 0.004f), ImVec2(part, 69.0f / 256.0f));
+	}
+}
+
+std::optional<UiImage> Ui::find_resource_icon(std::size_t index)
+{
+	// where they are in the picture, as columns and rows
+	constexpr std::array<std::array<int, 2>, 6> places{{{0, 1}, {2, 0}, {0, 0}, {1, 0}, {1, 1}, {2, 1}}};
+	std::optional<UiImage> image = find_image("textures/ingamebackground_01a");
+	if (!image || index >= places.size()) return std::nullopt;
+	constexpr float left = 94.0f;
+	constexpr float width = 54.0f;
+	constexpr float height = 34.0f;
+	const float x = left + width * float(places[index][0]);
+	const float y = height * float(places[index][1]);
+	image->first = ImVec2(x / 256.0f, y / 256.0f);
+	image->second = ImVec2((x + width) / 256.0f, (y + height) / 256.0f);
+	return image;
+}
+} // namespace app

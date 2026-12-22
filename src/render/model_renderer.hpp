@@ -61,8 +61,10 @@ public:
 	void declare_resources(vkte::ResourceDeclarations& declarations, vkte::MemoryManager& memory_manager, const vkte::FrameSettings& frame_settings) override;
 	void destruct(vkte::MemoryManager& memory_manager) override;
 
-	// replaces the previous models, whose resources live on until no frame uses them
-	void set_models(vkte::MemoryManager& memory_manager, std::span<const ModelAsset> assets);
+	// returns what ModelInstance::model_index refers to
+	uint32_t add_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset);
+	// their resources live on until no frame uses them
+	void clear_models(vkte::MemoryManager& memory_manager);
 	// makes room for the instances; has to come before the engine begins the frame
 	void reserve_instances(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t instance_count);
 	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view);
@@ -78,11 +80,18 @@ private:
 		uint32_t first_vertex;
 		uint32_t vertex_count;
 		uint32_t frame_count;
-		uint32_t model_index;
 		vkte::ImageHandle texture;
 		bool has_player_color;
 	};
 
+	struct Model
+	{
+		vkte::BufferHandle vertex_buffer;
+		vkte::BufferHandle index_buffer;
+		// the images of its texture
+		std::vector<vkte::ImageHandle> textures;
+		std::vector<Draw> draws;
+	};
 	struct InstanceBuffer
 	{
 		vkte::BufferHandle handle;
@@ -91,14 +100,9 @@ private:
 
 	vkte::PipelineHandle pipeline;
 	vkte::ImageHandle fallback_texture;
-	vkte::BufferHandle vertex_buffer;
-	vkte::BufferHandle index_buffer;
-	std::size_t model_count = 0;
+	std::vector<Model> models;
 	// one per frame in flight, as the instances change all the time
 	std::array<InstanceBuffer, vkte::frames_in_flight> instance_buffers;
-	// the images of the models' textures
-	std::vector<vkte::ImageHandle> textures;
-	std::vector<Draw> draws;
 
 	struct Geometry
 	{
@@ -106,7 +110,6 @@ private:
 		std::vector<uint32_t> indices;
 	};
 
-	void destroy_models(vkte::MemoryManager& memory_manager);
-	void add_draws(const formats::CemModel& model, std::span<const vkte::ImageHandle> model_textures, uint32_t model_index, Geometry& geometry);
+	void add_draws(const formats::CemModel& part, Model& model, Geometry& geometry) const;
 };
 } // namespace render

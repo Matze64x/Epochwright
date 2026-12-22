@@ -1,0 +1,56 @@
+#include "app/game_data.hpp"
+
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <span>
+#include <stdexcept>
+
+#include "formats/string_table.hpp"
+
+namespace app
+{
+namespace
+{
+constexpr uint32_t first_epoch_string_id = 30145;
+
+std::map<uint32_t, std::string> load_strings(const std::filesystem::path& path)
+{
+	std::ifstream file(path, std::ios::binary);
+	if (!file) throw std::runtime_error("Failed to open " + path.string());
+	const std::vector<char> data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	return formats::read_string_table(std::as_bytes(std::span(data)));
+}
+} // namespace
+
+GameData::GameData(const std::filesystem::path& game_directory) : game_directory(game_directory), archive(game_directory / "Data" / "data.ssa")
+{
+	objects = formats::read_object_table(read_file("db/dbobjects.dat"));
+	graphics = formats::read_graphics_table(read_file("db/dbgraphics.dat"));
+	epochs = formats::read_tech_tree(read_file("db/dbtechtree.dat"));
+	families = formats::read_family_table(read_file("db/dbfamily.dat"));
+	weapon_types = formats::read_weapon_type_table(read_file("db/dbweapontohit.dat"));
+	terrains = formats::read_terrain_table(read_file("db/dbterrain.dat"));
+	buttons = formats::read_button_table(read_file("db/dbbuttons.dat"));
+	colors = formats::read_color_table(read_file("db/dbcolortable.dat"));
+	strings = load_strings(game_directory / "Language.dll");
+}
+
+std::vector<std::byte> GameData::read_file(std::string_view name) const
+{
+	const formats::SsaArchive::Entry* const entry = archive.find(name);
+	if (!entry) throw std::runtime_error(std::format("The game's archive has no {}", name));
+	return archive.read(*entry);
+}
+
+std::string GameData::get_text(uint32_t string_id, std::string_view fallback) const
+{
+	const auto string = strings.find(string_id);
+	return string == strings.end() ? std::string(fallback) : string->second;
+}
+
+std::string GameData::get_epoch_name(uint32_t epoch) const
+{
+	return get_text(first_epoch_string_id + epoch, std::format("Epoch {}", epoch + 1));
+}
+} // namespace app

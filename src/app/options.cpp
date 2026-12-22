@@ -8,14 +8,18 @@ namespace app
 {
 const char* const usage =
 	"Usage: engine [options]\n"
-	"  --game <directory>   browse the models of the game installed there\n"
-	"  --model <name>       start with this model; needs --game\n"
-	"  --map <name>         show the map of the scenario whose name contains <name> instead; needs --game\n"
+	"Without options, it shows the main menu.\n"
+	"  --game <directory>   where the game is installed; otherwise some usual places are tried\n"
+	"  --model <name>       browse the game's models instead, starting with this one\n"
+	"  --map <name>         start on the map of the scenario whose name contains <name>, or a skirmish as it is called in replays:\n"
+	"                       skirmish:<number>,<kind>,<size>,<players>,<resources>,<epoch>,<difficulty>,<1 for a demo>\n"
+	"  --simulate <seconds> let the game run that long without a window and tell how it went; needs --map\n"
+	"  --speed <factor>     how many times faster than usual the game runs; needs --map\n"
 	"  --distance <cells>   look at the map from this distance; needs --map\n"
 	"  --look-at <x>,<y>    look at this cell instead of the middle of the map; needs --distance\n"
 	"  --record <file>      write the commands of the map's game to a file at the end; needs --map\n"
 	"  --replay <file>      give the commands from this file at first; needs --map\n"
-	"  --check-replay <file>  check that a recorded game leads to the same state, without a window; needs --game\n"
+	"  --check-replay <file>  check that a recorded game leads to the same state, without a window\n"
 	"  --gpu <name>         use the GPU whose name contains <name>\n"
 	"  --validation         enable the Vulkan validation layer\n"
 	"  --frames <count>     quit after <count> frames\n"
@@ -24,6 +28,8 @@ const char* const usage =
 
 namespace
 {
+constexpr uint32_t max_count = 1000000;
+
 std::optional<float> parse_float(std::string_view text)
 {
 	float value = 0.0f;
@@ -41,7 +47,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		const std::string_view name = arguments[i];
 		if (name == "--help") options.show_help = true;
 		else if (name == "--validation") options.validation = true;
-		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
@@ -70,18 +76,18 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 			{
 				uint32_t count = 0;
 				const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), count);
-				if (error != std::errc() || end != value.data() + value.size() || count == 0) return std::unexpected("--frames needs a positive number, not \"" + std::string(value) + "\"");
-				options.frame_limit = count;
+				if (error != std::errc() || end != value.data() + value.size() || count == 0 || count > max_count) return std::unexpected(std::string(name) + " needs a positive number, not \"" + std::string(value) + "\"");
+				if (name == "--frames") options.frame_limit = count;
+				else if (name == "--simulate") options.simulated_seconds = count;
+				else options.speed = int(count);
 			}
 		}
 		else return std::unexpected("Unknown option \"" + std::string(name) + "\"");
 	}
 	if (options.screenshot_path && !options.frame_limit) return std::unexpected("--screenshot needs --frames");
-	if (!options.model_name.empty() && !options.game_directory) return std::unexpected("--model needs --game");
-	if (!options.map_name.empty() && !options.game_directory) return std::unexpected("--map needs --game");
+	if ((options.simulated_seconds || options.speed != 1) && options.map_name.empty()) return std::unexpected("--simulate and --speed need --map");
 	if (options.map_distance && options.map_name.empty()) return std::unexpected("--distance needs --map");
 	if ((options.record_path || options.replay_path) && options.map_name.empty()) return std::unexpected("--record and --replay need --map");
-	if (options.check_replay_path && !options.game_directory) return std::unexpected("--check-replay needs --game");
 	if (options.map_target && !options.map_distance) return std::unexpected("--look-at needs --distance");
 	if (!options.map_name.empty() && !options.model_name.empty()) return std::unexpected("--map and --model exclude each other");
 	return options;

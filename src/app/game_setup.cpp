@@ -4,9 +4,11 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace app
 {
@@ -33,19 +35,72 @@ bool is_walkable(const formats::ObjectEntry& object)
 	return object.name.starts_with("Amb ") || object.name == "x Camera Object" || object.ai_script_name == "Farm" || object.ai_script_name == "Gate";
 }
 
+// Some are only markers, and some are the parts of something that doesn't exist in the game yet.
+bool is_usable(const formats::TechEntry& tech)
+{
+	constexpr std::array<std::string_view, 5> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding"};
+	if (tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
+	// The capitol is only there at the start. Women do the same as men.
+	return !tech.name.contains("Capitol") && !tech.name.contains("Gate -") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
+}
+
+uint32_t to_ticks(double seconds)
+{
+	return uint32_t(std::lround(seconds * double(sim::ticks_per_second)));
+}
+
 sim::EntityType make_type(const formats::ObjectEntry& object)
 {
 	constexpr sim::Fixed tick_length = sim::Fixed::from_ratio(1, sim::ticks_per_second);
-	const bool is_building = object.ai_script_name.ends_with("Building");
+	// the class of an object in dbfamily tells buildings from the rest
+	const bool is_building = object.ai_script_name.ends_with("uilding") || object.ai_script_name == "Land Garrison" || object.ai_script_name == "Gate" || object.name.starts_with("b ") || object.name.starts_with("w ");
 	const sim::Fixed speed = is_building ? sim::Fixed() : to_fixed(object.speed) * tick_length;
-	return sim::EntityType{
-		.medium = get_medium(object.ai_script_name),
+	const sim::Medium medium = get_medium(object.ai_script_name);
+	sim::EntityType type{
+		.medium = object.name == "b  Dock" || object.name.contains("Naval Yard") || object.ai_script_name == "Stationary Naval Resource" ? sim::Medium::Water : medium,
 		.speed = speed,
 		.turn_rate = to_fixed(object.turn_rate) * tick_length,
 		// buildings have twice the radius that fits their size, so units probably do too
 		.radius = to_fixed(object.collision_radius / 2.0f),
-		.obstacle_size = speed == sim::Fixed() && !is_walkable(object) ? object.tile_count : 0
+		.size = speed == sim::Fixed() ? object.tile_count : 0,
+		.is_obstacle = speed == sim::Fixed() && !is_walkable(object),
+		.hit_points = object.hit_points,
+		.damage = object.weapon_type ? object.attack_damage : 0,
+		.attack_range = to_fixed(object.attack_range),
+		.ticks_between_attacks = to_ticks(object.attack_interval_seconds),
+		.weapon = object.weapon_type ? uint32_t(*object.weapon_type) : 0,
+		.armor = object.armor,
+		.family = object.family_index,
+		.attack_class = object.attack_class.value_or(UINT32_MAX),
+		.sight_range = to_fixed(object.sight_range),
+		.is_building = is_building,
+		.is_worker = object.ai_script_name == "Citizen" || object.ai_script_name == "Fishing boat",
+		.population = speed > sim::Fixed() ? object.population : 0,
+		// heroes
+		.is_unique = object.name.starts_with("h ")
 	};
+	if (object.accepts_all_resources) type.accepts.fill(true);
+	else if (object.resource_type)
+	{
+		// both are in the order food, wood, stone, gold and iron
+		const sim::Resource resource = sim::Resource(uint32_t(*object.resource_type) - uint32_t(formats::ResourceType::Food));
+		if (object.resource_amount > 0.0f)
+		{
+			type.resource = resource;
+			// farms never run out
+			type.resource_amount = is_building ? 0 : uint32_t(object.resource_amount);
+		}
+		else type.accepts[std::size_t(resource)] = true;
+	}
+	// trees have the amount only in the scenarios
+	if (object.name.starts_with("Tree "))
+	{
+		type.resource = sim::Resource::Wood;
+		type.resource_amount = 400;
+	}
+	// what grows or lies around can't be attacked
+	if (!is_building && speed == sim::Fixed()) type.hit_points = 0;
+	return type;
 }
 
 // The terrain of a cell depends on the height of its middle.
@@ -65,23 +120,119 @@ std::vector<sim::Terrain> make_terrain(const formats::TerrainMap& map)
 }
 } // namespace
 
-sim::Setup make_setup(const formats::Scenario& scenario, std::span<const formats::ObjectEntry> object_table)
+const std::array<StartingResources, 3> starting_resources{{
+	{"Standard - Low", {500, 400, 0, 630, 0}},
+	{"Standard - High", {800, 750, 100, 800, 100}},
+	{"Deathmatch", {15000, 15000, 10000, 5000, 10000}}
+}};
+
+GameRules::GameRules(const GameData& data)
 {
-	sim::Setup setup{.map_size = scenario.terrain.size, .terrain = make_terrain(scenario.terrain), .types = {}, .entities = {}};
-	// something unknown is just there
-	setup.types.push_back(sim::EntityType{});
-	std::map<uint32_t, uint32_t> types_by_object_id;
-	for (const formats::ObjectEntry& object : object_table)
+	for (const formats::ObjectEntry& object : data.objects)
 	{
-		types_by_object_id.emplace(object.id, uint32_t(setup.types.size()));
-		setup.types.push_back(make_type(object));
+		types_by_object_id.emplace(object.id, uint32_t(rules.types.size()));
+		rules.types.push_back(make_type(object));
 	}
+	for (const formats::FamilyEntry& family : data.families) rules.family_percentages.emplace_back(family.damage_percentages.begin(), family.damage_percentages.end());
+	for (std::size_t i = 0; i < std::min(data.weapon_types.size(), rules.weapon_percentages.size()); i++) rules.weapon_percentages[i] = data.weapon_types[i].damage_percentages;
+
+	const auto add_tech = [&](const formats::TechEntry& entry, std::optional<uint32_t> type, uint32_t first_epoch, uint32_t last_epoch)
+	{
+		sim::Tech tech{
+			.type = type,
+			.costs = {entry.costs.food, entry.costs.wood, entry.costs.stone, entry.costs.gold, entry.costs.iron},
+			.ticks = to_ticks(double(entry.duration_ms) / 1000.0),
+			.first_epoch = first_epoch,
+			.last_epoch = last_epoch,
+			.producers = {}
+		};
+		for (const uint32_t producer : entry.producer_ids)
+		{
+			if (const auto producer_type = types_by_object_id.find(producer); producer_type != types_by_object_id.end()) tech.producers.push_back(producer_type->second);
+		}
+		if (tech.producers.empty()) return;
+		// The original turns a settlement into one when five citizens move in, so this is what they cost.
+		if (entry.name == "b  Town Center") tech.costs[std::size_t(sim::Resource::Food)] += 250;
+		rules.techs.push_back(std::move(tech));
+		techs.push_back(&entry);
+	};
+	for (uint32_t epoch = 0; epoch < data.epochs.size(); epoch++)
+	{
+		for (const formats::TechEntry& entry : data.epochs[epoch].techs)
+		{
+			if (!is_usable(entry) || !entry.object_id) continue;
+			const auto type = types_by_object_id.find(*entry.object_id);
+			if (type == types_by_object_id.end()) continue;
+			const sim::EntityType& created = rules.types[type->second];
+			// Priests, transports and the like come once they can do something.
+			if (!created.is_building && !created.is_worker && created.damage == 0) continue;
+			add_tech(entry, type->second, entry.first_epoch, entry.last_epoch);
+		}
+		if (epoch == 0) continue;
+		add_tech(data.epochs[epoch].advance, std::nullopt, epoch - 1, epoch - 1);
+		if (rules.techs.empty() || rules.techs.back().type) continue;
+		// the tech tree doesn't say where
+		std::vector<uint32_t>& producers = rules.techs.back().producers;
+		for (uint32_t i = 0; i < rules.types.size(); i++)
+		{
+			if (rules.types[i].is_building && std::ranges::all_of(rules.types[i].accepts, std::identity()) && !std::ranges::contains(producers, i)) producers.push_back(i);
+		}
+	}
+	replace_old_buildings();
+	remove_useless_buildings();
+}
+
+// The original upgrades those that exist. Here, only the newest ones can be built.
+void GameRules::replace_old_buildings()
+{
+	constexpr std::array<std::string_view, 3> lines{"b Tower -", "b Wall -", "Fishing Boat"};
+	for (const std::string_view line : lines)
+	{
+		sim::Tech* previous = nullptr;
+		// they are sorted by their first epoch
+		for (std::size_t i = 0; i < techs.size(); i++)
+		{
+			if (!techs[i]->name.contains(line)) continue;
+			if (previous && previous->first_epoch < rules.techs[i].first_epoch) previous->last_epoch = std::min(previous->last_epoch, rules.techs[i].first_epoch - 1);
+			previous = &rules.techs[i];
+		}
+	}
+}
+
+// Many buildings only have effects that don't exist yet.
+void GameRules::remove_useless_buildings()
+{
+	const auto is_useful = [&](const sim::Tech& tech)
+	{
+		if (!tech.type) return true;
+		const sim::EntityType& type = rules.types[*tech.type];
+		if (!type.is_building || type.damage > 0 || type.resource || std::ranges::contains(type.accepts, true)) return true;
+		return std::ranges::any_of(rules.techs, [&](const sim::Tech& other) { return std::ranges::contains(other.producers, *tech.type); });
+	};
+	std::vector<sim::Tech> useful_techs;
+	std::vector<const formats::TechEntry*> useful_entries;
+	for (std::size_t i = 0; i < rules.techs.size(); i++)
+	{
+		if (!is_useful(rules.techs[i]) && !techs[i]->name.contains("Wall")) continue;
+		useful_techs.push_back(rules.techs[i]);
+		useful_entries.push_back(techs[i]);
+	}
+	rules.techs = std::move(useful_techs);
+	techs = std::move(useful_entries);
+}
+
+sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_rules, std::vector<sim::Setup::Player> players)
+{
+	sim::Setup setup{.map_size = scenario.terrain.size, .terrain = make_terrain(scenario.terrain), .rules = game_rules.rules, .players = std::move(players), .entities = {}};
+	// something unknown is just there
+	const uint32_t unknown_type = uint32_t(setup.rules.types.size());
+	setup.rules.types.push_back(sim::EntityType{});
 	const sim::Fixed half = sim::Fixed::from_ratio(1, 2);
 	for (const formats::MapObject& object : scenario.objects)
 	{
-		const auto type = types_by_object_id.find(object.object_id);
+		const auto type = game_rules.types_by_object_id.find(object.object_id);
 		sim::Setup::Entity entity{
-			.type = type == types_by_object_id.end() ? 0 : type->second,
+			.type = type == game_rules.types_by_object_id.end() ? unknown_type : type->second,
 			.player = sim::PlayerId(object.owner),
 			.position = {sim::Fixed::from_int(object.cell_x) + half, sim::Fixed::from_int(object.cell_y) + half},
 			.facing = {sim::Fixed::from_int(1), sim::Fixed()}

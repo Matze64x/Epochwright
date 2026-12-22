@@ -14,8 +14,9 @@ struct Options
 	bool show_help = false;
 	bool validation = false;
 	std::string gpu_name;
-	// where the game is installed, and the model in it to start with
+	// where the game is installed
 	std::optional<std::string> game_directory;
+	// the model to start with
 	std::string model_name;
 	// part of the name of a scenario
 	std::string map_name;
@@ -28,6 +29,10 @@ struct Options
 	std::optional<std::string> record_path;
 	// only checks that a replay leads to the same game, without a window
 	std::optional<std::string> check_replay_path;
+	// how many times faster than usual the game runs
+	int speed = 1;
+	// runs the match without a window for this many seconds of the game and prints how it went
+	std::optional<uint32_t> simulated_seconds;
 	// quits after this many drawn frames, for automated checks
 	std::optional<uint32_t> frame_limit;
 	// written from the last frame before quitting, so it needs a frame limit

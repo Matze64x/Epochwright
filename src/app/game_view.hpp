@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -7,52 +8,67 @@
 
 #include <glm/glm.hpp>
 
-#include "app/map_loader.hpp"
+#include "app/hud.hpp"
+#include "app/map_assets.hpp"
+#include "app/match.hpp"
 #include "app/rts_camera.hpp"
+#include "app/ui.hpp"
 #include "app/viewer.hpp"
 #include "sim/replay.hpp"
 
 namespace app
 {
-// Runs the game on the map of a scenario. The units of all players can be selected and moved, but only one player's at a time.
-class MapViewer : public Viewer
+// Runs a match, shows it and turns the player's input into commands.
+class GameView : public Viewer
 {
 public:
 	struct Start
 	{
-		// in cells; none shows the whole map
+		// in cells; none shows the whole map, or the town of the player
 		std::optional<float> distance;
 		// a cell; none is the middle of the map
 		std::optional<glm::vec2> target;
-		// its commands are given again
+		// its commands are given again, instead of those of the computer players
 		std::optional<sim::Replay> replay;
 		// where the game is written to at the end
 		std::optional<std::string> record_path;
+		int speed = 1;
 	};
 
-	MapViewer(render::Renderer& renderer, LoadedMap loaded_map, Start start);
-	~MapViewer() override;
+	GameView(render::Renderer& renderer, Ui& ui, const GameRules& rules, Match new_match, Start new_start);
+	~GameView() override;
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
 	void draw_debug_ui() override;
 	void draw_overlay() override;
+	bool is_done() const override { return is_closing; }
 
 private:
-	LoadedMap map;
+	Ui& ui;
+	const GameRules& rules;
+	Match match;
 	Start start;
+	formats::TerrainMap terrain;
 	RtsCamera camera;
 	sim::Recorder game;
+	ModelLibrary models;
+	Hud hud;
 	std::size_t next_replay_tick = 0;
 	// given in the next tick
 	std::vector<sim::Command> pending_commands;
 	std::vector<sim::EntityId> selection;
+	std::array<std::vector<sim::EntityId>, 10> groups;
 	// where the left button went down, in window coordinates
 	std::optional<glm::vec2> selection_start;
 	glm::vec2 mouse_position{0.0f};
-	// 0 pauses the game
-	int speed = 1;
+	// the building whose place is being chosen, in Rules::techs
+	std::optional<uint32_t> building_tech;
+	int speed;
 	bool is_paused = false;
+	bool is_menu_open = false;
+	bool is_result_hidden = false;
+	bool is_closing = false;
 	// since the last tick
 	float tick_seconds = 0.0f;
 	float elapsed_seconds = 0.0f;
@@ -61,14 +77,28 @@ private:
 	uint32_t selection_model_index;
 	std::vector<render::ModelInstance> instances;
 
+	const sim::World& get_world() const { return game.get_world(); }
+	// whose commands the input gives
+	sim::PlayerId get_player() const;
+	bool can_command() const;
 	void move_camera(const vkte::EventHandler& event_handler, float seconds);
 	void give_commands(const vkte::EventHandler& event_handler);
+	void give_order(glm::vec2 window_position, bool attacks);
+	void place_building(bool keeps_going);
 	void run_ticks(float seconds);
 	void update_instances();
+	void add_ghost();
+	uint32_t get_look(const sim::Entity& entity, std::size_t id) const;
 	void select(glm::vec2 first_corner, glm::vec2 second_corner, bool add);
+	void remove_dead_from_selection();
+	std::optional<sim::EntityId> find_entity_at(glm::vec2 window_position) const;
+	std::optional<sim::Vec2> find_building_place() const;
 	// between the last two ticks
 	glm::vec3 get_position(const sim::Entity& entity) const;
 	float get_height(glm::vec2 position) const;
 	std::optional<glm::vec2> find_ground(glm::vec2 window_position) const;
+	void draw_health_bars();
+	void draw_menu();
+	void draw_result();
 };
 } // namespace app

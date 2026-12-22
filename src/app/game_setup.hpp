@@ -1,13 +1,41 @@
 #pragma once
 
-#include <span>
+#include <array>
+#include <cstdint>
+#include <map>
+#include <vector>
 
-#include "formats/object_table.hpp"
+#include "app/game_data.hpp"
 #include "formats/scenario.hpp"
 #include "sim/world.hpp"
 
 namespace app
 {
-// The start of the game on a scenario's map. The entities are in the order of the scenario's objects.
-sim::Setup make_setup(const formats::Scenario& scenario, std::span<const formats::ObjectEntry> object_table);
+// The rules for the simulation, made from the game's tables. The type of an object is its position in the object table.
+struct GameRules
+{
+	explicit GameRules(const GameData& data);
+
+	sim::Rules rules;
+	// for each tech of the rules, its entry in the game's tech tree, which belongs to the data
+	std::vector<const formats::TechEntry*> techs;
+	// by the number of the object
+	std::map<uint32_t, uint32_t> types_by_object_id;
+
+private:
+	void replace_old_buildings();
+	void remove_useless_buildings();
+};
+
+struct StartingResources
+{
+	const char* name;
+	sim::Resources resources;
+};
+
+// what the game offers in dbstartingresources, in ascending order
+extern const std::array<StartingResources, 3> starting_resources;
+
+// The start of the game on a map. The entities are in the order of the scenario's objects. Without players, nobody fights.
+sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& rules, std::vector<sim::Setup::Player> players);
 } // namespace app

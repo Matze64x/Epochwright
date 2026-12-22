@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -40,10 +39,13 @@ public:
 	Renderer(const Renderer&) = delete;
 	Renderer& operator=(const Renderer&) = delete;
 
-	// Draws and presents one frame; draw_debug_ui adds to the debug window, which may be hidden, or to the whole screen with
-	// ImGui's draw lists. Returns false if there was nothing to draw into, such as while the window is minimized or its size changes.
-	bool draw_frame(const View& view, const std::function<void()>& draw_debug_ui, bool show_debug_window);
-	void set_models(std::span<const ModelAsset> assets);
+	// Draws and presents one frame; draw_ui adds to the debug window, which may be hidden, and can open other ones. Returns false if there was nothing to draw into, such as while the window is minimized or its size changes.
+	bool draw_frame(const View& view, const std::function<void()>& draw_ui, bool show_debug_window);
+	// returns what ModelInstance::model_index refers to
+	uint32_t add_model(const ModelAsset& asset);
+	void clear_models();
+	// for ImGui, which calls it an ImTextureID; exists as long as the renderer
+	uint64_t add_ui_texture(const formats::PixelImage& image);
 	void set_terrain(const TerrainAsset& asset);
 	// the next frame first adapts to the window's new size
 	void request_resize() { resize_requested = true; }
@@ -66,13 +68,14 @@ private:
 	std::array<FrameResources, vkte::frames_in_flight> frames;
 	// per swapchain image, since presenting uses them until the image is acquired again
 	std::vector<vkte::SemaphoreHandle> render_finished;
+	std::vector<vkte::ImageHandle> ui_textures;
 	bool resize_requested = false;
 	std::optional<std::filesystem::path> screenshot_path;
 
 	bool resize();
 	void ensure_render_finished_semaphores();
 	std::optional<uint32_t> acquire_image(const FrameResources& frame);
-	void record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_debug_ui, bool show_debug_window, const std::optional<vkte::ResourceHandle>& screenshot_buffer);
+	void record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_ui, bool show_debug_window, const std::optional<vkte::ResourceHandle>& screenshot_buffer);
 	void present(uint32_t image_idx);
 	vkte::ResourceHandle create_screenshot_buffer();
 	void write_screenshot(vkte::ResourceHandle buffer, const std::filesystem::path& path);

@@ -5,7 +5,11 @@
 #include <stdexcept>
 
 #include <imgui.h>
+// ImGui with Vulkan's types
+#include <vulkan/vulkan.h>
+#include <backends/imgui_impl_vulkan.h>
 
+#include "render/texture_upload.hpp"
 #include "vkte/image.hpp"
 #include "vkte/vkte_log.hpp"
 
@@ -55,12 +59,25 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 Renderer::~Renderer()
 {
 	engine.wait_idle();
+	for (const vkte::ImageHandle& texture : ui_textures) engine.get_memory_manager().destroy(texture);
 	engine.destruct_components();
 }
 
-void Renderer::set_models(std::span<const ModelAsset> assets)
+uint32_t Renderer::add_model(const ModelAsset& asset)
 {
-	model_renderer.set_models(engine.get_memory_manager(), assets);
+	return model_renderer.add_model(engine.get_memory_manager(), asset);
+}
+
+void Renderer::clear_models()
+{
+	model_renderer.clear_models(engine.get_memory_manager());
+}
+
+uint64_t Renderer::add_ui_texture(const formats::PixelImage& image)
+{
+	ui_textures.push_back(add_texture(engine.get_memory_manager(), "ui texture", image));
+	const vkte::Image& texture = engine.get_memory_manager().get_image(ui_textures.back());
+	return uint64_t(ImGui_ImplVulkan_AddTexture(texture.get_sampler(), texture.get_view(), VkImageLayout(texture.get_layout())));
 }
 
 void Renderer::set_terrain(const TerrainAsset& asset)
@@ -68,7 +85,7 @@ void Renderer::set_terrain(const TerrainAsset& asset)
 	terrain_renderer.set_terrain(engine.get_memory_manager(), asset);
 }
 
-bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_debug_ui, bool show_debug_window)
+bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui, bool show_debug_window)
 {
 	if (resize_requested && !resize()) return false;
 
@@ -87,7 +104,7 @@ bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_de
 
 	vkte::Command& command = engine.get_command();
 	const vk::CommandBuffer cb = command.begin(frame.command_buffer);
-	record(cb, *image_idx, view, draw_debug_ui, show_debug_window, screenshot_buffer);
+	record(cb, *image_idx, view, draw_ui, show_debug_window, screenshot_buffer);
 	cb.end();
 
 	const vk::SemaphoreSubmitInfo wait_info(engine.get(frame.image_available), 0, vk::PipelineStageFlagBits2::eColorAttachmentOutput);
@@ -151,7 +168,7 @@ std::optional<uint32_t> Renderer::acquire_image(const FrameResources& frame)
 	}
 }
 
-void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_debug_ui, bool show_debug_window, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
+void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_ui, bool show_debug_window, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
 {
 	const vkte::Swapchain& swapchain = engine.get_swapchain();
 	const vk::Image color_image = swapchain.get_image(image_idx);
@@ -194,7 +211,8 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	// ImGui skips windows that are fully transparent, along with their input
 	ImGui::GetStyle().Alpha = show_debug_window ? 1.0f : 0.0f;
 	engine.get_ui().new_frame("Debug");
-	draw_debug_ui();
+	ImGui::GetStyle().Alpha = 1.0f;
+	draw_ui();
 	engine.get_ui().end_frame(cb);
 	cb.endRendering();
 

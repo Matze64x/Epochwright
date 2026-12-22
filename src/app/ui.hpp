@@ -1,0 +1,54 @@
+#pragma once
+
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include <glm/glm.hpp>
+#include <imgui.h>
+
+#include "app/game_data.hpp"
+#include "render/renderer.hpp"
+
+namespace app
+{
+// a part of a texture, for ImGui
+struct UiImage
+{
+	ImTextureID texture = 0;
+	ImVec2 first{0.0f, 0.0f};
+	ImVec2 second{1.0f, 1.0f};
+};
+
+// What the menus and the game's interface are drawn with: the original's pictures, and a font of the system.
+class Ui
+{
+public:
+	Ui(const GameData& data, render::Renderer& renderer);
+
+	const GameData& get_data() const { return data; }
+	ImFont* get_title_font() const { return title_font; }
+	ImFont* get_text_font() const { return text_font; }
+	// everything is laid out for a height of 1080
+	static float get_scale();
+
+	// loads it when it is first used; none if the game doesn't have it
+	std::optional<UiImage> find_image(const std::string& path);
+	// one of the pictures that fill the screen, which are cut into 3 x 4 parts
+	void draw_background(const std::string& path);
+	// in the frame of the original's buttons
+	bool draw_button(const char* label, ImVec2 size);
+	// a stretch of stone with a wooden border on top, from the original's status bar
+	void draw_panel(ImDrawList* list, ImVec2 lower, ImVec2 upper);
+	// by sim::Resource, then for the population
+	std::optional<UiImage> find_resource_icon(std::size_t index);
+
+private:
+	const GameData& data;
+	render::Renderer& renderer;
+	ImFont* title_font;
+	ImFont* text_font;
+	std::map<std::string, std::optional<UiImage>, std::less<>> images;
+};
+} // namespace app

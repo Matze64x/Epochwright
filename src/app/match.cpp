@@ -1,0 +1,98 @@
+#include "app/match.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <filesystem>
+#include <format>
+#include <stdexcept>
+#include <utility>
+
+#include "formats/ssa.hpp"
+
+namespace app
+{
+namespace
+{
+constexpr std::string_view scenario_extension = ".scn";
+constexpr std::string_view skirmish_prefix = "skirmish:";
+
+struct FoundScenario
+{
+	std::string name;
+	formats::Scenario scenario;
+};
+
+FoundScenario load_scenario(const std::filesystem::path& game_directory, std::string_view name)
+{
+	std::vector<std::filesystem::path> archive_paths;
+	for (const std::filesystem::directory_entry& file : std::filesystem::directory_iterator(game_directory / "Data" / "Campaigns"))
+	{
+		if (file.path().extension() == ".ssa") archive_paths.push_back(file.path());
+	}
+	std::ranges::sort(archive_paths);
+	for (const std::filesystem::path& path : archive_paths)
+	{
+		const formats::SsaArchive archive(path);
+		for (const formats::SsaArchive::Entry& entry : archive.get_entries())
+		{
+			if (entry.name.ends_with(scenario_extension) && entry.name.contains(name)) return {.name = entry.name, .scenario = formats::read_scenario(archive.read(entry))};
+		}
+	}
+	throw std::runtime_error(std::format("There is no scenario with \"{}\" in its name", name));
+}
+
+std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
+{
+	if (!name.starts_with(skirmish_prefix)) return std::nullopt;
+	name.remove_prefix(skirmish_prefix.size());
+	std::array<uint32_t, 8> values{};
+	for (std::size_t i = 0; i < values.size(); i++)
+	{
+		const auto [end, error] = std::from_chars(name.data(), name.data() + name.size(), values[i]);
+		if (error != std::errc()) throw std::runtime_error("The name of the skirmish is invalid");
+		name.remove_prefix(std::size_t(end - name.data()));
+		const bool is_last = i + 1 == values.size();
+		if (is_last != name.empty() || (!is_last && name[0] != ',')) throw std::runtime_error("The name of the skirmish is invalid");
+		if (!is_last) name.remove_prefix(1);
+	}
+	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo] = values;
+	if (kind >= map_kind_names.size() || side_length < 30 || side_length > 200 || player_count < 2 || player_count > 8 || resources >= starting_resources.size() || epoch > 13 || difficulty > 2) throw std::runtime_error("The name of the skirmish is invalid");
+	return SkirmishSettings{
+		.map = {.seed = seed, .kind = MapKind(kind), .side_length = side_length, .player_count = player_count},
+		.resources = resources,
+		.epoch = epoch,
+		.difficulty = ai::Difficulty(difficulty),
+		.is_demo = is_demo != 0
+	};
+}
+} // namespace
+
+Match make_skirmish(const SkirmishSettings& settings)
+{
+	Match match;
+	match.name = std::format("{}{},{},{},{},{},{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.difficulty), uint32_t(settings.is_demo));
+	match.scenario = make_random_map(settings.map);
+	// nature
+	match.players.emplace_back();
+	for (uint32_t i = 1; i <= settings.map.player_count; i++)
+	{
+		match.players.push_back({.team = i, .epoch = settings.epoch, .resources = starting_resources[settings.resources].resources});
+		if (i > 1 || settings.is_demo) match.computers.emplace_back(sim::PlayerId(i), settings.difficulty, settings.map.seed + i);
+	}
+	if (!settings.is_demo) match.human = sim::PlayerId(1);
+	return match;
+}
+
+Match make_match(const GameData& data, std::string_view name)
+{
+	if (const std::optional<SkirmishSettings> skirmish = parse_skirmish(name)) return make_skirmish(*skirmish);
+	FoundScenario found = load_scenario(data.game_directory, name);
+	return Match{.name = std::move(found.name), .scenario = std::move(found.scenario), .players = {}, .human = std::nullopt, .computers = {}};
+}
+
+sim::Setup make_setup(const Match& match, const GameRules& rules)
+{
+	return make_setup(match.scenario, rules, match.players);
+}
+} // namespace app

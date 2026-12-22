@@ -63,7 +63,8 @@ void ModelViewer::show(std::size_t new_index)
 	{
 		error = e.what();
 	}
-	renderer.set_models(std::span(&asset, 1));
+	renderer.clear_models();
+	instance.model_index = renderer.add_model(asset);
 	frame_count = asset.model.frames.size();
 	triangle_count = asset.model.levels.empty() ? 0 : asset.model.levels[0].size() / 3;
 	part_count = asset.model.parts.size();

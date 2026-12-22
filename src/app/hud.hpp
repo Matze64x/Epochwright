@@ -1,0 +1,70 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "app/game_setup.hpp"
+#include "app/ui.hpp"
+#include "formats/scenario.hpp"
+#include "sim/world.hpp"
+
+namespace app
+{
+// The interface on top of the map: resources, the map as a whole, what is selected, and the buttons for what it can do.
+class Hud
+{
+public:
+	struct State
+	{
+		const sim::World& world;
+		sim::PlayerId player;
+		std::span<const sim::EntityId> selection;
+		// the part of the ground that is on the screen, as its corners in cells
+		std::array<glm::vec2, 4> visible_ground;
+		int speed;
+		bool is_paused;
+	};
+	// what the player did with it
+	struct Actions
+	{
+		std::vector<sim::Command> commands;
+		// a building whose place is to be chosen, in Rules::techs
+		std::optional<uint32_t> building_tech;
+		// clicks on the small map, in cells
+		std::optional<glm::vec2> camera_target;
+		std::optional<glm::vec2> move_target;
+		std::optional<sim::EntityId> selected_entity;
+	};
+
+	Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, render::Renderer& renderer);
+
+	Actions draw(const State& state);
+
+private:
+	Ui& ui;
+	const GameRules& rules;
+	glm::vec2 map_extent;
+	uint32_t map_size;
+	UiImage map_image;
+
+	void draw_resources(const State& state);
+	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
+	void draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
+	void draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
+	std::optional<UiImage> find_icon(uint32_t tech);
+	std::optional<UiImage> find_type_icon(uint32_t type);
+	std::optional<UiImage> find_named_icon(uint32_t type);
+	bool draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled);
+	std::string get_tech_name(uint32_t tech) const;
+	std::string get_type_name(uint32_t type) const;
+	// from 0 to 1, with the second coordinate up
+	glm::vec2 to_map(glm::vec2 cell) const;
+	glm::vec2 from_map(glm::vec2 position) const;
+};
+} // namespace app

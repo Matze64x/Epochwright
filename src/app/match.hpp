@@ -1,0 +1,47 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ai/computer_player.hpp"
+#include "app/game_data.hpp"
+#include "app/game_setup.hpp"
+#include "app/random_map.hpp"
+#include "formats/scenario.hpp"
+#include "sim/world.hpp"
+
+namespace app
+{
+struct SkirmishSettings
+{
+	RandomMapSettings map;
+	// in starting_resources
+	uint32_t resources = 0;
+	uint32_t epoch = 0;
+	ai::Difficulty difficulty = ai::Difficulty::Normal;
+	// no human player, to watch
+	bool is_demo = false;
+};
+
+// everything that a game starts with
+struct Match
+{
+	// what make_match() needs to make the same one again
+	std::string name;
+	formats::Scenario scenario;
+	std::vector<sim::Setup::Player> players;
+	// none controls all of them
+	std::optional<sim::PlayerId> human;
+	std::vector<ai::ComputerPlayer> computers;
+};
+
+// against the computer on a random map; the human is player 1
+Match make_skirmish(const SkirmishSettings& settings);
+// The map of the first scenario in the campaigns with this in its name, or a skirmish if it is the name of one. Throws a
+// std::runtime_error if there is none.
+Match make_match(const GameData& data, std::string_view name);
+sim::Setup make_setup(const Match& match, const GameRules& rules);
+} // namespace app

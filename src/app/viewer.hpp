@@ -15,5 +15,7 @@ public:
 	virtual void draw_debug_ui() = 0;
 	// on top of everything, with ImGui's draw lists, even while the debug window is hidden
 	virtual void draw_overlay() {}
+	// whether the player is through with it
+	virtual bool is_done() const { return false; }
 };
 } // namespace app

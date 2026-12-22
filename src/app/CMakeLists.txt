@@ -1,11 +1,19 @@
 add_executable(engine
+	game_data.cpp
+	game_data.hpp
 	game_setup.cpp
 	game_setup.hpp
 	main.cpp
-	map_loader.cpp
-	map_loader.hpp
-	map_viewer.cpp
-	map_viewer.hpp
+	game_view.cpp
+	game_view.hpp
+	hud.cpp
+	hud.hpp
+	main_menu.cpp
+	main_menu.hpp
+	map_assets.cpp
+	map_assets.hpp
+	match.cpp
+	match.hpp
 	model_browser.cpp
 	model_browser.hpp
 	model_viewer.cpp
@@ -14,13 +22,17 @@ add_executable(engine
 	options.hpp
 	orbit_camera.cpp
 	orbit_camera.hpp
+	random_map.cpp
+	random_map.hpp
 	replay_file.cpp
 	replay_file.hpp
 	rts_camera.cpp
 	rts_camera.hpp
+	ui.cpp
+	ui.hpp
 	viewer.hpp
 )
-target_link_libraries(engine PRIVATE render sim engine_options)
+target_link_libraries(engine PRIVATE render sim ai engine_options)
 if (MSVC)
 	target_sources(engine PRIVATE "${PROJECT_SOURCE_DIR}/src/utf8.manifest")
 endif()

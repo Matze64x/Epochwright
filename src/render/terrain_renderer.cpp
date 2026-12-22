@@ -45,8 +45,10 @@ struct PushConstants
 	uint32_t brightness_id;
 	uint32_t brightness_generation;
 	uint32_t has_brightness;
+	uint32_t shadow_map_id;
+	uint32_t shadow_map_generation;
 };
-static_assert(sizeof(PushConstants) == 116);
+static_assert(sizeof(PushConstants) == 124);
 
 struct Mesh
 {
@@ -182,7 +184,7 @@ void TerrainRenderer::update_heights(vkte::MemoryManager& memory_manager, const 
 	index_buffer = add_buffer(memory_manager, "terrain indices", indices, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
 }
 
-void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view) const
+void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view, vkte::BufferHandle shadow_map) const
 {
 	if (ground_index_count == 0) return;
 	const vkte::BufferHandle brightness_buffer = brightness_buffers[engine.get_current_frame()].handle;
@@ -202,7 +204,9 @@ void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memo
 		.seconds = view.seconds,
 		.brightness_id = has_brightness ? brightness_buffer.id : cell_buffer.id,
 		.brightness_generation = has_brightness ? brightness_buffer.generation : cell_buffer.generation,
-		.has_brightness = has_brightness ? 1u : 0u
+		.has_brightness = has_brightness ? 1u : 0u,
+		.shadow_map_id = shadow_map.id,
+		.shadow_map_generation = shadow_map.generation
 	};
 	const auto draw_part = [&](vkte::PipelineHandle pipeline, uint32_t first_index, uint32_t index_count)
 	{

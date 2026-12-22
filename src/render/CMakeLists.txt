@@ -3,6 +3,8 @@ add_library(render STATIC
 	model_renderer.hpp
 	renderer.cpp
 	renderer.hpp
+	shadow_map.cpp
+	shadow_map.hpp
 	terrain_renderer.cpp
 	terrain_renderer.hpp
 	texture_upload.cpp

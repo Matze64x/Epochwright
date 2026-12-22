@@ -12,5 +12,6 @@ terrain.GroundVaryings main(uint vertex_index : SV_VulkanVertexID)
 	output.position = mul(pc.view_projection, float4(vertex.position, 1.0));
 	output.normal = vertex.normal;
 	output.map_position = vertex.position.xy;
+	output.height = vertex.position.z;
 	return output;
 }

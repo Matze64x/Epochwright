@@ -29,6 +29,7 @@ struct ModelAsset
 	formats::CemModel model;
 	// without one, it is drawn in gray
 	std::optional<formats::SstTexture> texture;
+	bool casts_shadow = true;
 };
 
 // a model somewhere in the world
@@ -68,7 +69,11 @@ public:
 	void clear_models(vkte::MemoryManager& memory_manager);
 	// makes room for the instances; has to come before the engine begins the frame
 	void reserve_instances(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t instance_count);
-	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view);
+	// has to come before the others, once per frame
+	void update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view);
+	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map) const;
+	// into the shadow map
+	void draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, vkte::BufferHandle shadow_map) const;
 
 private:
 	struct Draw
@@ -92,6 +97,7 @@ private:
 		// the images of its texture
 		std::vector<vkte::ImageHandle> textures;
 		std::vector<Draw> draws;
+		bool casts_shadow = true;
 	};
 	struct InstanceBuffer
 	{
@@ -100,10 +106,13 @@ private:
 	};
 
 	vkte::PipelineHandle pipeline;
+	vkte::PipelineHandle shadow_pipeline;
 	vkte::ImageHandle fallback_texture;
 	std::vector<Model> models;
 	// one per frame in flight, as the instances change all the time
 	std::array<InstanceBuffer, vkte::frames_in_flight> instance_buffers;
+	// those of this frame are sorted by model; where each one's start, and the end
+	std::vector<uint32_t> first_instances;
 
 	struct Geometry
 	{
@@ -111,6 +120,7 @@ private:
 		std::vector<uint32_t> indices;
 	};
 
+	void draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, bool only_shadows) const;
 	void add_draws(const formats::CemModel& part, Model& model, Geometry& geometry) const;
 };
 } // namespace render

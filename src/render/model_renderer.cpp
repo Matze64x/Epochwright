@@ -28,8 +28,10 @@ struct PushConstants
 	uint32_t frame_count;
 	uint32_t has_player_color;
 	glm::vec3 player_color;
+	uint32_t shadow_map_id;
+	uint32_t shadow_map_generation;
 };
-static_assert(sizeof(PushConstants) == 116);
+static_assert(sizeof(PushConstants) == 124);
 
 // laid out like in model_common.slang
 struct GpuInstance
@@ -56,6 +58,12 @@ void ModelRenderer::declare_resources(vkte::ResourceDeclarations& declarations, 
 	settings.rasterization_samples = frame_settings.samples;
 	settings.pcrs.emplace_back(vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, uint32_t(sizeof(PushConstants)));
 	pipeline = declarations.add_pipeline(settings);
+	settings.shaders.clear();
+	settings.shaders.emplace_back("model_shadow.vert.slang", vk::ShaderStageFlagBits::eVertex);
+	settings.shaders.emplace_back("model_shadow.frag.slang", vk::ShaderStageFlagBits::eFragment);
+	settings.color_formats.clear();
+	settings.rasterization_samples = vk::SampleCountFlagBits::e1;
+	shadow_pipeline = declarations.add_pipeline(settings);
 
 	const formats::PixelImage gray{.width = 1, .height = 1, .has_alpha = false, .pixels = {std::byte(160), std::byte(160), std::byte(160), std::byte(255)}};
 	fallback_texture = add_texture(memory_manager, "fallback texture", gray);
@@ -74,6 +82,7 @@ void ModelRenderer::destruct(vkte::MemoryManager& memory_manager)
 uint32_t ModelRenderer::add_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset)
 {
 	Model model;
+	model.casts_shadow = asset.casts_shadow;
 	if (asset.texture)
 	{
 		for (const formats::PixelImage& image : asset.texture->levels.at(0)) model.textures.push_back(add_texture(memory_manager, "model texture", image));
@@ -116,12 +125,13 @@ void ModelRenderer::reserve_instances(vkte::MemoryManager& memory_manager, uint3
 	buffer.handle = memory_manager.add_bindless_buffer("model instances", settings);
 }
 
-void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view)
+void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view)
 {
+	first_instances.clear();
 	if (models.empty() || view.instances.empty()) return;
 
 	// sorted by model, so that each of its draws covers all of its instances
-	std::vector<uint32_t> first_instances(models.size() + 1);
+	first_instances.resize(models.size() + 1);
 	for (const ModelInstance& instance : view.instances) first_instances.at(instance.model_index + 1)++;
 	for (std::size_t i = 1; i < first_instances.size(); i++) first_instances[i] += first_instances[i - 1];
 	std::vector<uint32_t> next_instances = first_instances;
@@ -138,16 +148,31 @@ void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory
 			.brightness = instance.brightness
 		};
 	}
-	const vkte::BufferHandle instance_buffer = instance_buffers[engine.get_current_frame()].handle;
-	memory_manager.get_buffer(instance_buffer).update_data(instances);
+	memory_manager.get_buffer(instance_buffers[engine.get_current_frame()].handle).update_data(instances);
+}
 
-	engine.bind(cb, pipeline);
+void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map) const
+{
+	draw_models(engine, memory_manager, cb, view, shadow_map, false);
+}
+
+void ModelRenderer::draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, vkte::BufferHandle shadow_map) const
+{
+	draw_models(engine, memory_manager, cb, ModelView{.view_projection = view_projection}, shadow_map, true);
+}
+
+void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, bool only_shadows) const
+{
+	if (first_instances.empty()) return;
+	const vkte::BufferHandle instance_buffer = instance_buffers[engine.get_current_frame()].handle;
+	const vkte::PipelineHandle used_pipeline = only_shadows ? shadow_pipeline : pipeline;
+	engine.bind(cb, used_pipeline);
 	for (std::size_t i = 0; i < models.size(); i++)
 	{
 		const Model& model = models[i];
 		const uint32_t first_instance = first_instances[i];
 		const uint32_t instance_count = first_instances[i + 1] - first_instance;
-		if (instance_count == 0 || model.draws.empty()) continue;
+		if (instance_count == 0 || model.draws.empty() || (only_shadows && !model.casts_shadow)) continue;
 		cb.bindIndexBuffer(memory_manager.get_buffer(model.index_buffer).get(), 0, vk::IndexType::eUint32);
 		for (const Draw& draw : model.draws)
 		{
@@ -163,9 +188,11 @@ void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory
 				.vertex_count = draw.vertex_count,
 				.frame_count = draw.frame_count,
 				.has_player_color = draw.has_player_color ? 1u : 0u,
-				.player_color = view.player_color
+				.player_color = view.player_color,
+				.shadow_map_id = shadow_map.id,
+				.shadow_map_generation = shadow_map.generation
 			};
-			cb.pushConstants(engine.get_pipeline_layout(pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
+			cb.pushConstants(engine.get_pipeline_layout(used_pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
 			cb.drawIndexed(draw.index_count, instance_count, draw.first_index, int32_t(draw.vertex_offset), first_instance);
 		}
 	}

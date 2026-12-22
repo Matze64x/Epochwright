@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "render/model_renderer.hpp"
+#include "render/shadow_map.hpp"
 #include "render/terrain_renderer.hpp"
 #include "vkte/engine.hpp"
 
@@ -30,6 +31,8 @@ struct View
 {
 	ModelView model;
 	TerrainView terrain;
+	// only for what is seen from above
+	bool has_shadows = false;
 };
 
 // Owns the window and draws the frames into it.
@@ -70,6 +73,7 @@ private:
 	// before the engine, which they have to outlive
 	ModelRenderer model_renderer;
 	TerrainRenderer terrain_renderer;
+	ShadowMap shadow_map;
 	vkte::Engine engine;
 	std::array<FrameResources, vkte::frames_in_flight> frames;
 	// per swapchain image, since presenting uses them until the image is acquired again

@@ -1,4 +1,5 @@
 import vkte;
+import light_common;
 import terrain_common;
 
 [[vk::push_constant]]
@@ -38,6 +39,5 @@ float4 main(terrain.GroundVaryings input) : SV_Target0
 	}
 	color /= max(weight_sum, 0.0001);
 
-	const float diffuse = saturate(dot(normalize(input.normal), terrain.light_direction));
-	return float4(terrain.get_brightness(pc, input.map_position) * color * (terrain.ambient + (1.0 - terrain.ambient) * diffuse), 1.0);
+	return float4(terrain.get_brightness(pc, input.map_position) * color * light.get_brightness(pc.shadow_map, float3(input.map_position, input.height), input.normal), 1.0);
 }

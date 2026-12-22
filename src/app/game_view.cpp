@@ -86,6 +86,7 @@ render::ModelAsset make_ring()
 		indices.insert(indices.end(), {first, first + 1, next + 1, first, next + 1, next});
 	}
 	render::ModelAsset ring;
+	ring.casts_shadow = false;
 	ring.model.materials.push_back({.name = "player color", .texture_index = 0, .ranges = {{.first = 0, .count = 2 * segment_count}}, .first_vertex = 0, .vertex_count = 2 * segment_count, .texture_name = {}});
 	ring.model.levels.push_back(std::move(indices));
 	ring.model.frames.push_back(std::move(frame));
@@ -1223,7 +1224,8 @@ render::View GameView::get_view(vk::Extent2D resolution) const
 	const glm::mat4 view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height));
 	return render::View{
 		.model = {.view_projection = view_projection, .instances = instances},
-		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds, .brightness = fog.get_brightness()}
+		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds, .brightness = fog.get_brightness()},
+		.has_shadows = true
 	};
 }
 

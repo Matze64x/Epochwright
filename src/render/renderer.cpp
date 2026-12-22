@@ -51,6 +51,7 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 
 	engine.register_component(model_renderer);
 	engine.register_component(terrain_renderer);
+	engine.register_component(shadow_map);
 	vkte::FrameSettings frame_settings;
 	frame_settings.color_format = engine.get_swapchain().get_color_format();
 	frame_settings.depth_format = engine.get_swapchain().get_depth_format();
@@ -190,6 +191,17 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	const vkte::Swapchain& swapchain = engine.get_swapchain();
 	const vk::Image color_image = swapchain.get_image(image_idx);
 
+	vkte::MemoryManager& memory_manager = engine.get_memory_manager();
+	model_renderer.update_instances(engine, memory_manager, view.model);
+	shadow_map.update(engine, memory_manager, view.model.view_projection, view.has_shadows);
+	const vkte::BufferHandle shadow_buffer = shadow_map.get_buffer(engine);
+	if (view.has_shadows)
+	{
+		shadow_map.begin(memory_manager, cb);
+		model_renderer.draw_shadows(engine, memory_manager, cb, shadow_map.get_view_projection(), shadow_buffer);
+		shadow_map.end(memory_manager, cb);
+	}
+
 	vkte::perform_image_layout_transition(cb, vkte::ImageTransitionDescription{
 		.image = color_image,
 		.old_layout = vk::ImageLayout::eUndefined,
@@ -223,8 +235,8 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	// flipped, so that the second clip space coordinate points up
 	cb.setViewportWithCount(vk::Viewport(0.0f, float(resolution.height), float(resolution.width), -float(resolution.height), 0.0f, 1.0f));
 	cb.setScissorWithCount(vk::Rect2D(vk::Offset2D(0, 0), resolution));
-	model_renderer.draw(engine, engine.get_memory_manager(), cb, view.model);
-	terrain_renderer.draw(engine, engine.get_memory_manager(), cb, view.terrain);
+	model_renderer.draw(engine, memory_manager, cb, view.model, shadow_buffer);
+	terrain_renderer.draw(engine, memory_manager, cb, view.terrain, shadow_buffer);
 	// ImGui skips windows that are fully transparent, along with their input
 	ImGui::GetStyle().Alpha = show_debug_window ? 1.0f : 0.0f;
 	engine.get_ui().new_frame("Debug");

@@ -5,8 +5,6 @@ import vkte;
 namespace terrain
 {
 	public static const uint no_terrain = 0xff;
-	public static const float3 light_direction = normalize(float3(0.4, -0.6, 0.8));
-	public static const float ambient = 0.45;
 
 	public struct Vertex
 	{
@@ -35,6 +33,8 @@ namespace terrain
 		// per cell, only if there is one
 		public vkte.BufferHandle brightness;
 		public uint has_brightness;
+		// light.ShadowMap
+		public vkte.BufferHandle shadow_map;
 	};
 
 	// between the middles of the cells around the position
@@ -62,6 +62,7 @@ namespace terrain
 		public float3 normal : NORMAL0;
 		// in cells
 		public float2 map_position : TEXCOORD0;
+		public float height : TEXCOORD1;
 	};
 
 	public struct WaterVaryings

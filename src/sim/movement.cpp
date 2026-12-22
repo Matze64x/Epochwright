@@ -1,6 +1,7 @@
 #include "sim/world.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <optional>
 #include <span>
 #include <utility>
@@ -153,28 +154,40 @@ void World::stop(Entity& entity)
 	entity.path_position = 0;
 }
 
-void World::choose_waypoint(Entity& entity)
+// The farthest point of the rest of its path that it can go to in a straight line, and the position in the path after it.
+std::pair<Vec2, uint32_t> World::find_waypoint(const Entity& entity, Vec2 position, uint32_t path_position) const
 {
 	const EntityType& type = get_type(entity);
 	const Terrain kind = get_terrain(type.medium);
 	const auto is_direct = [&](Vec2 point)
 	{
-		return type.medium == Medium::Air || (get_length(point - entity.position) <= max_direct_distance && grid.has_free_line(entity.position, point, type.radius, kind));
+		return type.medium == Medium::Air || (get_length(point - position) <= max_direct_distance && grid.has_free_line(position, point, type.radius, kind));
 	};
-	if (entity.path_position >= entity.path.size() || is_direct(entity.destination))
+	if (path_position >= entity.path.size() || is_direct(entity.destination)) return {entity.destination, uint32_t(entity.path.size())};
+	uint32_t next = path_position;
+	const uint32_t end = uint32_t(std::min<std::size_t>(entity.path.size(), std::size_t(path_position) + max_look_ahead));
+	for (uint32_t i = next + 1; i < end && is_direct(grid.get_center(entity.path[i])); i++) next = i;
+	return {grid.get_center(entity.path[next]), next + 1};
+}
+
+std::vector<Vec2> World::get_way(const Entity& entity) const
+{
+	std::vector<Vec2> way;
+	if (!entity.is_moving) return way;
+	way.push_back(entity.waypoint);
+	uint32_t path_position = entity.path_position;
+	while (way.back() != entity.destination)
 	{
-		entity.waypoint = entity.destination;
-		entity.path_position = uint32_t(entity.path.size());
+		const auto [point, next] = find_waypoint(entity, way.back(), path_position);
+		way.push_back(point);
+		path_position = next;
 	}
-	else
-	{
-		// the last cell of the path that it can walk to in a straight line
-		uint32_t next = entity.path_position;
-		const uint32_t end = uint32_t(std::min<std::size_t>(entity.path.size(), std::size_t(entity.path_position) + max_look_ahead));
-		for (uint32_t i = next + 1; i < end && is_direct(grid.get_center(entity.path[i])); i++) next = i;
-		entity.waypoint = grid.get_center(entity.path[next]);
-		entity.path_position = next + 1;
-	}
+	return way;
+}
+
+void World::choose_waypoint(Entity& entity)
+{
+	std::tie(entity.waypoint, entity.path_position) = find_waypoint(entity, entity.position, entity.path_position);
 	entity.closest_distance = get_length(entity.waypoint - entity.position);
 	entity.ticks_since_closest = 0;
 }

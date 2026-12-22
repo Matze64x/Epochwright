@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "sim/command.hpp"
@@ -171,6 +172,8 @@ public:
 	// or convert, for those who do
 	bool can_attack(const Entity& attacker, const Entity& target) const;
 	bool can_reach(const Entity& entity, Vec2 position, uint32_t size) const;
+	// The points that a moving unit still goes to, in straight lines; the last one is its destination. Others may push it aside.
+	std::vector<Vec2> get_way(const Entity& entity) const;
 	// of the whole state including the setup, to compare games
 	uint64_t get_hash() const;
 
@@ -256,6 +259,7 @@ private:
 	void move_to(Entity& entity, Vec2 target);
 	void send(Entity& entity, Vec2 destination, std::vector<CellIndex> path);
 	void stop(Entity& entity);
+	std::pair<Vec2, uint32_t> find_waypoint(const Entity& entity, Vec2 position, uint32_t path_position) const;
 	void choose_waypoint(Entity& entity);
 	void find_new_path(Entity& entity);
 	void move(Entity& entity);

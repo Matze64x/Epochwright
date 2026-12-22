@@ -182,3 +182,34 @@ TEST_CASE("an invalid setup is rejected")
 	add_entity(setup, walker, at(4, 1));
 	CHECK_THROWS_AS(World(setup), std::invalid_argument);
 }
+
+TEST_CASE("the way of a unit leads around obstacles to its destination")
+{
+	sim::Setup setup = make_setup({
+		"..........",
+		".########.",
+		"........#.",
+		"........#.",
+		"..####..#.",
+		".....#..#.",
+		".....#..#.",
+		"######..#.",
+		"........#.",
+		".........."
+	});
+	const EntityId id = add_entity(setup, walker, at(3, 3));
+	World world(setup);
+	CHECK(world.get_way(world.get_entities()[id]).empty());
+	world.tick(std::vector<Command>{MoveCommand{.player = 1, .entities = {id}, .target = at(9, 5)}});
+	std::vector<Vec2> way = world.get_way(world.get_entities()[id]);
+	REQUIRE(way.size() >= 3);
+	CHECK(way.back() == at(9, 5));
+	way.insert(way.begin(), world.get_entities()[id].position);
+	for (std::size_t i = 1; i < way.size(); i++) CHECK(world.get_grid().has_free_line(way[i - 1], way[i], walker_type.radius, sim::Terrain::Land));
+	// the unit goes along it
+	for (std::size_t i = 1; i < way.size(); i++)
+	{
+		for (int tick = 0; tick < 200 && get_distance(world, id, way[i]) > Fixed::from_ratio(1, 2); tick++) world.tick({});
+		CHECK(get_distance(world, id, way[i]) <= Fixed::from_ratio(1, 2));
+	}
+}

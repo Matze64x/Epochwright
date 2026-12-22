@@ -32,6 +32,7 @@ constexpr float building_elevation = 0.04f;
 constexpr float double_click_seconds = 0.35f;
 constexpr float confirmation_seconds = 0.45f;
 constexpr float message_seconds = 2.5f;
+constexpr std::size_t max_drawn_ways = 40;
 // in window coordinates
 constexpr float edge_width = 3.0f;
 // those of trees and other plants
@@ -119,6 +120,20 @@ glm::vec3 get_order_color(Pointer order)
 	case Pointer::Board:
 	case Pointer::Unload: return {0.3f, 0.75f, 1.0f};
 	default: return {0.3f, 1.0f, 0.3f};
+	}
+}
+
+Pointer get_pointer(sim::Order order)
+{
+	switch (order)
+	{
+	case sim::Order::AttackMove: return Pointer::AttackMove;
+	case sim::Order::Attack: return Pointer::Attack;
+	case sim::Order::Gather: return Pointer::Gather;
+	case sim::Order::Build: return Pointer::Build;
+	case sim::Order::Board: return Pointer::Board;
+	case sim::Order::Unload: return Pointer::Unload;
+	default: return Pointer::Normal;
 	}
 }
 
@@ -911,6 +926,81 @@ void GameView::confirm(glm::vec2 ground, Pointer order)
 	confirmations.push_back({.position = glm::vec3(ground, std::max(get_height(ground), 0.0f)), .order = order, .start = elapsed_seconds});
 }
 
+void GameView::draw_ways()
+{
+	const sim::World& world = get_world();
+	const std::span<const sim::Entity> entities = world.get_entities();
+	if (ways_tick != world.get_tick_count())
+	{
+		ways.clear();
+		ways_tick = world.get_tick_count();
+	}
+	const float scale = Ui::get_scale();
+	const glm::mat4 view_projection = get_window_view_projection(camera);
+	ImDrawList* const list = ImGui::GetBackgroundDrawList();
+	std::vector<ImVec2> points;
+	const auto draw = [&](glm::vec3 color)
+	{
+		const glm::vec3 light = glm::mix(color, glm::vec3(1.0f), 0.35f) * 255.0f;
+		list->AddPolyline(points.data(), int(points.size()), IM_COL32(0, 0, 0, 90), 0, 3.2f * scale);
+		list->AddPolyline(points.data(), int(points.size()), IM_COL32(int(light.r), int(light.g), int(light.b), 200), 0, 1.4f * scale);
+		points.clear();
+	};
+	const auto draw_way = [&](glm::vec2 start, std::span<const sim::Vec2> way, glm::vec3 color, float extra_height)
+	{
+		points.clear();
+		const auto add_line = [&](glm::vec2 end)
+		{
+			// in small steps, to follow the ground
+			const int step_count = std::max(int(std::ceil(glm::length(end - start) * 2.0f)), 1);
+			for (int i = 0; i <= step_count; i++)
+			{
+				const glm::vec2 position = glm::mix(start, end, float(i) / float(step_count));
+				const glm::vec4 clip = view_projection * glm::vec4(position, std::max(get_height(position), 0.0f) + 0.08f + extra_height, 1.0f);
+				// behind the camera
+				if (clip.w <= 0.1f)
+				{
+					if (points.size() > 1) draw(color);
+					points.clear();
+					continue;
+				}
+				const glm::vec2 point = glm::vec2(clip.x / clip.w + 1.0f, 1.0f - clip.y / clip.w) / 2.0f * get_window_size();
+				points.emplace_back(point.x, point.y);
+			}
+			start = end;
+		};
+		for (const sim::Vec2 point : way)
+		{
+			// its bends would tell what is where nobody has been yet
+			if (!fog.is_explored(uint32_t(point.x.floor()), uint32_t(point.y.floor())))
+			{
+				add_line(to_vec2(way.back()));
+				break;
+			}
+			add_line(to_vec2(point));
+		}
+		if (points.size() > 1) draw(color);
+	};
+	std::size_t count = 0;
+	for (const sim::EntityId id : selection)
+	{
+		const sim::Entity& entity = entities[id];
+		if (entity.player != get_player()) continue;
+		// more would only be a tangle
+		if (++count > max_drawn_ways) break;
+		if (entity.rally_point)
+		{
+			draw_way(to_vec2(entity.position), std::span(&*entity.rally_point, 1), get_order_color(Pointer::Normal), 0.0f);
+			continue;
+		}
+		if (!entity.is_moving) continue;
+		const auto [way, is_new] = ways.try_emplace(id);
+		if (is_new) way->second = world.get_way(entity);
+		const bool is_flying = world.get_type(entity).medium == sim::Medium::Air;
+		draw_way(glm::vec2(get_position(entity)), way->second, get_order_color(get_pointer(entity.order)), is_flying ? flight_height : 0.0f);
+	}
+}
+
 void GameView::draw_confirmations()
 {
 	std::erase_if(confirmations, [&](const Confirmation& confirmation) { return elapsed_seconds - confirmation.start >= confirmation_seconds; });
@@ -1151,6 +1241,7 @@ void GameView::draw_debug_ui()
 
 void GameView::draw_overlay()
 {
+	draw_ways();
 	draw_health_bars();
 	draw_confirmations();
 	draw_message();

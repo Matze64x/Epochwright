@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -108,6 +109,9 @@ private:
 		float start;
 	};
 	std::vector<Confirmation> confirmations;
+	// of the selected ones, as of a certain tick
+	std::map<sim::EntityId, std::vector<sim::Vec2>> ways;
+	uint64_t ways_tick = UINT64_MAX;
 	std::string message;
 	float message_end = 0.0f;
 	bool is_result_hidden = false;
@@ -158,6 +162,8 @@ private:
 	void draw_message();
 	// where the selected ones go and what they work on
 	void add_target_rings();
+	// and the lines along which they get there
+	void draw_ways();
 	void add_ring(glm::vec3 position, float radius, glm::vec3 color);
 	void add_ring(sim::EntityId id, glm::vec3 color);
 	void give_ground_order(glm::vec2 ground, bool attacks);

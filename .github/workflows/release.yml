@@ -67,7 +67,7 @@ jobs:
       - name: Configure
         id: configure
         run: |
-          cmake --preset release -DCMAKE_BUILD_TYPE=Release -DENGINE_PATCH_VERSION=$env:GITHUB_RUN_NUMBER
+          cmake --preset release -DCMAKE_BUILD_TYPE=Release "-DENGINE_PATCH_VERSION=$env:GITHUB_RUN_NUMBER"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           "version=$((Get-Content build/release/version.txt).Trim())" >> $env:GITHUB_OUTPUT
       - name: Build

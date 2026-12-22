@@ -28,6 +28,8 @@ private:
 	render::ModelView view{.player_color = glm::vec3(0.15f, 0.35f, 1.0f)};
 	std::size_t index = 0;
 	std::size_t frame_count = 0;
+	// in frames
+	float animation_position = 0.0f;
 	std::size_t triangle_count = 0;
 	std::size_t part_count = 0;
 	std::size_t texture_count = 0;

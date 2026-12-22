@@ -38,7 +38,7 @@ constexpr uint32_t transport_capacity = 12;
 
 bool is_walkable(const formats::ObjectEntry& object)
 {
-	return object.name.starts_with("Amb ") || object.name == "x Camera Object" || object.ai_script_name == "Farm" || object.ai_script_name == "Gate";
+	return object.name.starts_with("Amb ") || object.name == "x Camera Object" || object.ai_script_name == "farm" || object.ai_script_name == "Gate";
 }
 
 // Some are only markers, and some are the parts of something that doesn't exist in the game yet.
@@ -111,7 +111,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 	const sim::Fixed speed = is_building ? sim::Fixed() : to_fixed(object.speed) * tick_length;
 	const sim::Medium medium = get_medium(object.ai_script_name);
 	sim::EntityType type{
-		.medium = object.name == "b  Dock" || object.name.contains("Naval Yard") || object.ai_script_name == "Stationary Naval Resource" ? sim::Medium::Water : medium,
+		.medium = object.name == "b  Dock" || object.name == "b  Navy Yard" || object.ai_script_name == "Stationary Naval Resource" ? sim::Medium::Water : medium,
 		.speed = speed,
 		.turn_rate = to_fixed(object.turn_rate) * tick_length,
 		// buildings have twice the radius that fits their size, so units probably do too
@@ -330,8 +330,8 @@ sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_r
 			const sim::Vec2 position{to_fixed(rows[3]), to_fixed(rows[7])};
 			const sim::Fixed size = sim::Fixed::from_int(setup.map_size);
 			if (position.x >= sim::Fixed() && position.y >= sim::Fixed() && position.x < size && position.y < size) entity.position = position;
-			// where the first axis of the model points to
-			const sim::Vec2 facing = sim::normalize({to_fixed(rows[0]), to_fixed(rows[4])});
+			// where the second axis of the model points to
+			const sim::Vec2 facing = sim::normalize({to_fixed(rows[1]), to_fixed(rows[5])});
 			if (facing != sim::Vec2()) entity.facing = facing;
 		}
 		setup.entities.push_back(entity);

@@ -237,6 +237,10 @@ private:
 	std::optional<EntityId> find_closest_resource(const Entity& entity, Resource resource, Vec2 around) const;
 	// moves until it is within the range; returns whether it is
 	bool approach(Entity& entity, const Entity& target, Fixed range);
+	bool approach_work(Entity& entity, const Entity& target);
+	// of what takes up that many cells in both directions
+	static Vec2 get_first_cell(Vec2 position, uint32_t size);
+	Vec2 find_place_next_to(const Entity& entity, const Entity& target) const;
 
 	// movement.cpp
 	void move_group(std::span<const EntityId> group, uint32_t area, Vec2 target);

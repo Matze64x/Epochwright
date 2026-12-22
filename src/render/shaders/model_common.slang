@@ -16,7 +16,10 @@ namespace model
 		// the rows of a matrix, of which the fourth is always the same
 		public float4 transform[3];
 		public float3 player_color;
-		public float animation_position;
+		// the pose, between two frames
+		public uint frame;
+		public uint next_frame;
+		public float frame_blend;
 		public float brightness;
 	};
 
@@ -30,8 +33,6 @@ namespace model
 		public uint first_vertex;
 		public uint vertex_count;
 		public uint frame_count;
-		// in frames
-		public float animation_position;
 		public uint has_player_color;
 		public float3 player_color;
 	};

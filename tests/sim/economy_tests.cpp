@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -159,6 +161,31 @@ TEST_CASE("workers go on with a new farm")
 	CHECK(world.get_entities()[worker_id].order == sim::Order::Gather);
 	CHECK(get_amount(world, Resource::Food) >= 220);
 	CHECK(world.get_grid().is_free(15, 10, sim::Terrain::Land));
+	// it stands on the farm while it works
+	const sim::Entity& entity = world.get_entities()[worker_id];
+	for (int i = 0; i < 400 && (entity.is_returning || entity.is_moving || entity.work_ticks == 0); i++) run(world, {}, 1);
+	CHECK(world.get_distance(entity, world.get_entities()[entity.target]) == Fixed());
+}
+
+TEST_CASE("workers go right up to what they work on and spread around it")
+{
+	sim::Setup setup = make_town();
+	std::vector<EntityId> workers;
+	for (int64_t i = 0; i < 4; i++) workers.push_back(add_entity(setup, worker, at(14, 10 + i)));
+	const EntityId target = add_entity(setup, tree, at(18, 12), 0);
+	World world(setup);
+	run(world, {sim::InteractCommand{.player = 1, .entities = workers, .target = target}}, 100);
+	std::vector<std::pair<int64_t, int64_t>> cells;
+	for (const EntityId id : workers)
+	{
+		const sim::Entity& entity = world.get_entities()[id];
+		CHECK(entity.order == sim::Order::Gather);
+		CHECK(!entity.is_moving);
+		CHECK(world.get_distance(entity, world.get_entities()[target]) <= world.get_type(entity).radius + Fixed::from_ratio(2, 5));
+		const std::pair<int64_t, int64_t> cell(entity.position.x.floor(), entity.position.y.floor());
+		if (!std::ranges::contains(cells, cell)) cells.push_back(cell);
+	}
+	CHECK(cells.size() >= 3);
 }
 
 TEST_CASE("docks are built on the coast")

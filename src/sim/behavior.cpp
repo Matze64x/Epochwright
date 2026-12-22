@@ -9,8 +9,15 @@ namespace sim
 {
 namespace
 {
-// how close a worker has to be to what it works on
+// how close a worker gets to what it works on, and how far it can be pushed away until it steps closer again
+constexpr Fixed contact_range = Fixed::from_ratio(1, 10);
+constexpr Fixed max_contact_range = Fixed::from_ratio(35, 100);
+// where it works if others are in the way
 constexpr Fixed work_range = Fixed::from_ratio(8, 5);
+constexpr uint32_t ticks_until_crowded = 10;
+// what a place next to a target costs, in cells of additional way, if it is at a corner or taken
+constexpr Fixed corner_cost = Fixed::from_ratio(7, 10);
+constexpr Fixed taken_cost = Fixed::from_int(2);
 // how far it looks for more of the same, or for the next building
 constexpr Fixed search_range = Fixed::from_int(16);
 // looking around is spread over the ticks
@@ -121,6 +128,7 @@ void World::update_gathering(Entity& entity)
 		if (const std::optional<EntityId> next = find_closest_resource(entity, kind, resource->position))
 		{
 			entity.target = *next;
+			entity.approach_attempts = 0;
 			stop(entity);
 			return;
 		}
@@ -130,8 +138,13 @@ void World::update_gathering(Entity& entity)
 			return;
 		}
 		entity.is_returning = true;
+		entity.approach_attempts = 0;
 	}
-	if (entity.carried_amount >= rules.carried_amount) entity.is_returning = true;
+	if (entity.carried_amount >= rules.carried_amount && !entity.is_returning)
+	{
+		entity.is_returning = true;
+		entity.approach_attempts = 0;
+	}
 	if (entity.is_returning)
 	{
 		const std::optional<EntityId> storage = entity.carried_amount > 0 ? find_closest_storage(entity, kind) : std::nullopt;
@@ -141,14 +154,15 @@ void World::update_gathering(Entity& entity)
 			stop(entity);
 			return;
 		}
-		if (storage && !approach(entity, entities[*storage], work_range)) return;
+		if (storage && !approach_work(entity, entities[*storage])) return;
 		players[entity.player].resources[std::size_t(kind)] += entity.carried_amount;
 		entity.carried_amount = 0;
 		entity.is_returning = false;
+		entity.approach_attempts = 0;
 		stop(entity);
 		return;
 	}
-	if (!approach(entity, *resource, work_range)) return;
+	if (!approach_work(entity, *resource)) return;
 	const Vec2 direction = normalize(resource->position - entity.position);
 	if (direction != Vec2()) entity.facing = direction;
 	if (++entity.work_ticks < rules.ticks_per_resource) return;
@@ -167,7 +181,7 @@ void World::update_construction(EntityId id)
 	const EntityType& type = get_type(building);
 	if (building.is_alive && (building.ticks_to_build > 0 || building.hit_points < type.hit_points))
 	{
-		if (!approach(entity, building, work_range)) return;
+		if (!approach_work(entity, building)) return;
 		const Vec2 direction = normalize(building.position - entity.position);
 		if (direction != Vec2()) entity.facing = direction;
 		const uint32_t total = std::max(building.total_ticks_to_build, uint32_t(30 * ticks_per_second));
@@ -509,7 +523,74 @@ bool World::approach(Entity& entity, const Entity& target, Fixed range)
 		return false;
 	}
 	entity.next_path_tick = tick_count + ticks_between_paths;
-	move_to(entity, target.position);
+	move_to(entity, target_type.size > 0 ? find_place_next_to(entity, target) : target.position);
 	return false;
+}
+
+// like approach(), but right up to it if there is room
+bool World::approach_work(Entity& entity, const Entity& target)
+{
+	const EntityType& target_type = get_type(target);
+	const Fixed distance = get_distance(entity, target) - get_type(entity).radius - (target_type.size > 0 ? Fixed() : target_type.radius);
+	// farms are worked on from within
+	const bool is_field = target_type.size > 0 && !target_type.is_obstacle;
+	const Fixed inside = -get_type(entity).radius;
+	if (!entity.is_moving && distance <= (is_field ? inside : max_contact_range)) return true;
+	const bool has_tried = entity.is_moving ? entity.ticks_since_closest > ticks_until_crowded : entity.approach_attempts > 0;
+	if (has_tried && distance <= work_range)
+	{
+		if (entity.is_moving) stop(entity);
+		return true;
+	}
+	return approach(entity, target, is_field ? inside - contact_range : contact_range);
+}
+
+// the closest point at the side of something that takes up cells, or on it if it isn't in the way, where nobody stands yet
+Vec2 World::find_place_next_to(const Entity& entity, const Entity& target) const
+{
+	const EntityType& type = get_type(entity);
+	const std::optional<CellIndex> start = type.medium == Medium::Air ? std::nullopt : grid.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+	if (!start) return target.position;
+	const uint32_t area = grid.get_area(*start);
+	const int64_t size = get_type(target).size;
+	const bool is_obstacle = get_type(target).is_obstacle;
+	const Vec2 corner = get_first_cell(target.position, uint32_t(size));
+	const int64_t first_x = corner.x.floor();
+	const int64_t first_y = corner.y.floor();
+	const Fixed margin = is_obstacle ? std::min(type.radius, Fixed::from_ratio(1, 2)) : Fixed::from_ratio(3, 10);
+	const auto clamp_to = [](Fixed value, int64_t first, int64_t end, Fixed inset) { return std::clamp(value, Fixed::from_int(first) + inset, Fixed::from_int(end) - inset); };
+	// where others stand or are about to
+	std::vector<CellIndex> taken_cells;
+	for (const EntityId id : movable_entities)
+	{
+		const Entity& other = entities[id];
+		if (&other == &entity || !other.is_on_map() || get_type(other).medium != type.medium) continue;
+		const Vec2 place = other.is_moving ? other.destination : other.position;
+		const int64_t x = place.x.floor();
+		const int64_t y = place.y.floor();
+		if (x >= first_x - 1 && x <= first_x + size && y >= first_y - 1 && y <= first_y + size && grid.is_inside(x, y)) taken_cells.push_back(grid.get_index(uint32_t(x), uint32_t(y)));
+	}
+	std::optional<Vec2> best;
+	Fixed lowest_cost;
+	for (int64_t y = first_y - 1; y <= first_y + size; y++)
+	{
+		for (int64_t x = first_x - 1; x <= first_x + size; x++)
+		{
+			const bool is_beside_x = x < first_x || x >= first_x + size;
+			const bool is_beside_y = y < first_y || y >= first_y + size;
+			if ((is_beside_x || is_beside_y) != is_obstacle || !grid.is_inside(x, y)) continue;
+			const CellIndex cell = grid.get_index(uint32_t(x), uint32_t(y));
+			if (grid.get_area(cell) != area) continue;
+			const Vec2 side{clamp_to(entity.position.x, first_x, first_x + size, Fixed()), clamp_to(entity.position.y, first_y, first_y + size, Fixed())};
+			const Vec2 place{clamp_to(side.x, x, x + 1, margin), clamp_to(side.y, y, y + 1, margin)};
+			Fixed cost = get_length(place - entity.position);
+			if (is_beside_x && is_beside_y) cost += corner_cost;
+			cost += taken_cost * Fixed::from_int(std::ranges::count(taken_cells, cell));
+			if (best && cost >= lowest_cost) continue;
+			best = place;
+			lowest_cost = cost;
+		}
+	}
+	return best.value_or(target.position);
 }
 } // namespace sim

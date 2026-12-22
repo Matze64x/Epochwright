@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
+#include <cstddef>
 
 #include <glm/gtc/matrix_transform.hpp>
+
+#include "app/animator.hpp"
 
 namespace app
 {
@@ -12,8 +14,11 @@ namespace
 {
 // the table's speeds are per tick or so; this looks right
 constexpr float cells_per_second_per_speed = 9.0f;
-constexpr float fall_seconds = 0.5f;
-constexpr float lying_seconds = 6.0f;
+constexpr float lying_seconds = 9.0f;
+constexpr float ship_sink_seconds = 5.0f;
+constexpr float ship_sink_depth = 1.2f;
+constexpr float crash_seconds = 1.3f;
+constexpr float burn_seconds = 0.6f;
 constexpr float sink_seconds = 2.5f;
 constexpr float sink_depth = 0.3f;
 constexpr float collapse_seconds = 1.6f;
@@ -38,7 +43,7 @@ void BattleEffects::skip_to(const sim::World& world)
 	for (const sim::Entity& entity : world.get_entities()) known.push_back({.ticks_until_attack = entity.ticks_until_attack, .is_alive = entity.is_on_map()});
 }
 
-void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<render::ModelInstance>>& drawn_entities)
+void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<DrawnEntity>>& drawn_entities)
 {
 	const std::span<const sim::Entity> entities = world.get_entities();
 	const auto was_drawn = [&](std::size_t id) { return id < drawn_entities.size() && drawn_entities[id]; };
@@ -50,10 +55,18 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 		if (known[i].is_alive && !entity.is_alive && remains.size() < max_effect_count && fog.is_cell_visible(uint32_t(entity.position.x.floor()), uint32_t(entity.position.y.floor())))
 		{
 			// what is used up just vanishes
-			if (type.hit_points > 0) remains.push_back({.instance = *drawn_entities[i], .is_building = type.speed == sim::Fixed()});
+			if (type.hit_points == 0) continue;
+			const DrawnEntity& drawn = *drawn_entities[i];
+			Remains::Kind kind = Remains::Kind::Vehicle;
+			if (type.speed == sim::Fixed()) kind = Remains::Kind::Building;
+			else if (drawn.graphics->animations[std::size_t(Animator::Action::Death)].seconds_per_frame > 0.0f) kind = Remains::Kind::Unit;
+			else if (type.medium == sim::Medium::Water) kind = Remains::Kind::Ship;
+			else if (type.medium == sim::Medium::Air) kind = Remains::Kind::Aircraft;
+			Remains& remain = remains.emplace_back(Remains{.instance = drawn.instance, .kind = kind, .graphics = drawn.graphics, .height = drawn.height});
+			if (kind == Remains::Kind::Unit) remain.instance.model_index = drawn.usual_model;
 		}
 		const bool has_attacked = entity.is_alive && entity.ticks_until_attack > known[i].ticks_until_attack && !type.converts;
-		if (has_attacked && was_drawn(entity.target) && projectiles.size() < max_effect_count) add_projectile(entity, entities[entity.target], world, drawn_entities[i]->transform, drawn_entities[entity.target]->transform);
+		if (has_attacked && was_drawn(entity.target) && projectiles.size() < max_effect_count) add_projectile(entity, entities[entity.target], world, drawn_entities[i]->instance.transform, drawn_entities[entity.target]->instance.transform);
 	}
 	skip_to(world);
 }
@@ -90,7 +103,7 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 	{
 		const float part = projectile.age / projectile.duration;
 		const glm::vec3 position = glm::mix(projectile.start, projectile.end, part) + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * part * (1.0f - part));
-		// unlike units, these models point along their second axis
+		// like units, these models point along their second axis
 		const glm::vec3 forward = glm::normalize(projectile.end - projectile.start + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * (1.0f - 2.0f * part)));
 		const glm::vec3 helper = std::abs(forward.z) > 0.99f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
 		const glm::vec3 left = glm::normalize(glm::cross(helper, forward));
@@ -98,21 +111,48 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 		instance.transform = glm::scale(glm::mat4(glm::vec4(-left, 0.0f), glm::vec4(forward, 0.0f), glm::vec4(glm::cross(forward, left), 0.0f), glm::vec4(position, 1.0f)), glm::vec3(projectile.scale));
 	}
 
+	const auto get_duration = [](const Remains& remain)
+	{
+		switch (remain.kind)
+		{
+		case Remains::Kind::Building: return collapse_seconds;
+		case Remains::Kind::Ship: return ship_sink_seconds;
+		case Remains::Kind::Aircraft: return crash_seconds;
+		default: return lying_seconds + sink_seconds;
+		}
+	};
 	for (Remains& remain : remains) remain.age += seconds;
-	std::erase_if(remains, [](const Remains& remain) { return remain.age >= (remain.is_building ? collapse_seconds : fall_seconds + lying_seconds + sink_seconds); });
+	std::erase_if(remains, [&](const Remains& remain) { return remain.age >= get_duration(remain); });
 	for (const Remains& remain : remains)
 	{
 		render::ModelInstance& instance = instances.emplace_back(remain.instance);
-		if (remain.is_building)
+		const float part = remain.age / get_duration(remain);
+		switch (remain.kind)
 		{
-			const float part = remain.age / collapse_seconds;
+		case Remains::Kind::Building:
 			instance.transform = glm::scale(instance.transform, glm::vec3(1.0f + 0.15f * part, 1.0f + 0.15f * part, std::max((1.0f - part) * (1.0f - part), 0.01f)));
-			continue;
+			break;
+		case Remains::Kind::Ship:
+			instance.transform[3].z -= part * part * ship_sink_depth;
+			instance.transform = glm::rotate(instance.transform, part * 0.6f, glm::vec3(1.0f, 0.4f, 0.0f));
+			break;
+		case Remains::Kind::Aircraft:
+			instance.transform[3].z -= remain.height * part * part;
+			instance.transform = glm::rotate(instance.transform, part * 0.7f, glm::vec3(0.3f, 1.0f, 0.0f));
+			break;
+		case Remains::Kind::Unit:
+		case Remains::Kind::Vehicle:
+			instance.transform[3].z -= std::max((remain.age - lying_seconds) / sink_seconds, 0.0f) * sink_depth;
+			if (remain.kind == Remains::Kind::Unit) Animator::animate_death(*remain.graphics, remain.age, instance);
+			else
+			{
+				// a wreck
+				const float burnt = std::min(remain.age / burn_seconds, 1.0f);
+				instance.brightness *= 1.0f - 0.7f * burnt;
+				instance.transform = glm::rotate(instance.transform, burnt * 0.15f, glm::vec3(1.0f, 0.5f, 0.0f));
+			}
+			break;
 		}
-		const float fall = std::min(remain.age / fall_seconds, 1.0f);
-		const float sink = std::max((remain.age - fall_seconds - lying_seconds) / sink_seconds, 0.0f);
-		instance.transform[3].z -= sink * sink_depth;
-		instance.transform = glm::rotate(instance.transform, fall * fall * std::numbers::pi_v<float> / 2.0f, glm::vec3(0.0f, -1.0f, 0.0f));
 	}
 }
 } // namespace app

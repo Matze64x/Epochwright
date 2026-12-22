@@ -13,10 +13,11 @@
 
 #include "app/game_data.hpp"
 #include "music/player.hpp"
+#include "music/recording.hpp"
 
 namespace app
 {
-// Plays the game's music, one piece after the other in a random order. Without a sound device, it is silent until there is one.
+// Plays the theme in the menu, and in a game its pieces one after the other in a random order. Without a sound device, it is silent until there is one.
 class MusicBox
 {
 public:
@@ -28,6 +29,8 @@ public:
 	// has to be called every frame
 	void update();
 	void set_mood(music::Mood new_mood);
+	// what is played fades out if it changes
+	void set_in_game(bool is_in_game);
 	// from 0 to 1
 	float get_volume() const { return volume; }
 	void set_volume(float new_volume);
@@ -53,12 +56,18 @@ private:
 	uint64_t last_attempt = 0;
 	std::atomic<music::Mood> mood = music::Mood::Calm;
 	std::atomic<bool> is_playing = false;
+	std::atomic<bool> is_in_game = false;
 	// Belong to the thread that fills the stream, others have to lock it before. The stream goes first.
 	std::unique_ptr<music::Player> player;
+	std::unique_ptr<music::Recording> theme;
+	float player_gain = 1.0f;
+	float theme_gain = 0.0f;
+	std::vector<float> theme_samples;
 	std::vector<float> samples;
 	std::unique_ptr<SDL_AudioStream, StreamDeleter> stream;
 
 	bool open_device();
+	void load_theme(const GameData& data);
 	void load_next();
 	void fill(SDL_AudioStream* target, int byte_count);
 };

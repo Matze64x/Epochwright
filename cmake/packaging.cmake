@@ -38,6 +38,7 @@ install_license("Vulkan Headers" "${VKTE_DIR}/dependencies/Vulkan_Headers/LICENS
 install_license("Vulkan Headers (Apache 2.0)" "${VKTE_DIR}/dependencies/Vulkan_Headers/LICENSES/Apache-2.0.txt")
 install_license("Vulkan Headers (MIT)" "${VKTE_DIR}/dependencies/Vulkan_Headers/LICENSES/MIT.txt")
 install_license(GLM "${glm_SOURCE_DIR}/copying.txt")
+install_license(dr_libs "${dr_libs_SOURCE_DIR}/LICENSE")
 install_license(Slang "${VKTE_DIR}/dependencies/slang/LICENSE")
 install_license(cmark-gfm "${SLANG_EXTERNAL_DIR}/cmark/COPYING")
 install_license(glslang "${SLANG_EXTERNAL_DIR}/glslang/LICENSE.txt")

@@ -9,12 +9,9 @@ model.Varyings main(uint vertex_index : SV_VulkanVertexID, uint instance_index :
 {
 	const vkte.RWBuffer<model.Vertex> vertices = vkte.get_buffer<model.Vertex>(pc.vertices);
 	const model.Instance instance = vkte.get_ro_buffer<model.Instance>(pc.instances)[instance_index];
-	const float frame_count = float(pc.frame_count);
-	const float total_position = pc.animation_position + instance.animation_position;
-	const float animation_position = total_position - floor(total_position / frame_count) * frame_count;
-	const uint frame = uint(animation_position) % pc.frame_count;
-	const uint next_frame = (frame + 1) % pc.frame_count;
-	const float frame_blend = frac(animation_position);
+	const uint frame = instance.frame % pc.frame_count;
+	const uint next_frame = instance.next_frame % pc.frame_count;
+	const float frame_blend = instance.frame_blend;
 	const model.Vertex current = vertices[pc.first_vertex + frame * pc.vertex_count + vertex_index];
 	const model.Vertex next = vertices[pc.first_vertex + next_frame * pc.vertex_count + vertex_index];
 	const float4 position = float4(lerp(current.position, next.position, frame_blend), 1.0);

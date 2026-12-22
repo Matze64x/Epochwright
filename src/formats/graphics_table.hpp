@@ -22,6 +22,37 @@ struct GraphicsEntry
 
 	static constexpr std::size_t alternative_look_count = 14;
 
+	// what the frames of its models show
+	struct Animation
+	{
+		// both are part of it
+		uint32_t first_frame = 0;
+		uint32_t last_frame = 0;
+		// 0 if there is no such animation
+		float seconds_per_frame = 0.0f;
+		// until it starts again, at most
+		float pause_seconds = 0.0f;
+		// when something happens, such as a blow that hits
+		uint32_t action_frame = 0;
+	};
+	enum class Action : uint8_t
+	{
+		Attack,
+		Walk,
+		Idle,
+		OtherIdle,
+		Death,
+		// those of citizens
+		Hunt,
+		Mine,
+		Forage,
+		Farm,
+		Chop,
+		Build,
+		Carry
+	};
+	static constexpr std::size_t action_count = 12;
+
 	std::string name;
 	// not what ObjectEntry::graphics_index refers to, which is the position in the table; unused entries share the number 0
 	uint32_t id;
@@ -31,6 +62,8 @@ struct GraphicsEntry
 	std::string shadow_texture_path;
 	// SoundEntry::number of its attack
 	std::optional<uint32_t> attack_sound;
+	// by Action
+	std::array<Animation, action_count> animations;
 };
 
 std::vector<GraphicsEntry> read_graphics_table(std::span<const std::byte> data);

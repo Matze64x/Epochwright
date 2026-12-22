@@ -69,13 +69,6 @@ uint64_t hash_setup(const Setup& setup)
 	for (const uint32_t value : {setup.rules.max_population, setup.rules.carried_amount, setup.rules.ticks_per_resource, setup.rules.ticks_to_wonder_victory}) hash.add(value);
 	return hash.get();
 }
-
-// the first cell of what takes up this many cells
-Vec2 get_first_cell(Vec2 position, uint32_t size)
-{
-	const Fixed offset = half - Fixed::from_ratio(size, 2);
-	return {position.x + offset, position.y + offset};
-}
 } // namespace
 
 World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.rules), grid(setup.map_size, setup.terrain), is_producer(setup.rules.types.size())
@@ -280,6 +273,12 @@ bool World::can_build_at(const EntityType& type, Vec2 position) const
 		}
 	}
 	return false;
+}
+
+Vec2 World::get_first_cell(Vec2 position, uint32_t size)
+{
+	const Fixed offset = half - Fixed::from_ratio(size, 2);
+	return {position.x + offset, position.y + offset};
 }
 
 Fixed World::get_distance(const Entity& from, const Entity& to) const

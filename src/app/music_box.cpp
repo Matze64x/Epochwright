@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstddef>
 #include <exception>
+#include <span>
+#include <string_view>
 #include <utility>
 
 #include <spdlog/spdlog.h>
@@ -15,10 +17,26 @@ namespace
 constexpr int sample_rate = 44100;
 constexpr uint64_t ms_between_attempts = 3000;
 constexpr uint64_t ms_between_pieces = 8000;
+constexpr uint64_t ms_until_first_piece = 2500;
+constexpr float fade_seconds = 1.5f;
+constexpr std::string_view theme_path = "sounds/eeintro.mp3";
+
+// moves the gain towards the goal and applies it
+void fade(std::span<float> samples, float& gain, float goal)
+{
+	constexpr float step = 1.0f / (fade_seconds * float(sample_rate));
+	for (std::size_t i = 0; i + 1 < samples.size(); i += 2)
+	{
+		gain = gain < goal ? std::min(gain + step, goal) : std::max(gain - step, goal);
+		samples[i] *= gain;
+		samples[i + 1] *= gain;
+	}
+}
 } // namespace
 
 MusicBox::MusicBox(const GameData& data, float volume) : directory(data.game_directory / "Data" / "Music"), entries(data.music), random(std::random_device()()), volume(volume)
 {
+	load_theme(data);
 	SDL_InitSubSystem(SDL_INIT_AUDIO);
 	open_device();
 }
@@ -27,6 +45,20 @@ MusicBox::~MusicBox()
 {
 	stream.reset();
 	SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
+
+void MusicBox::load_theme(const GameData& data)
+{
+	const formats::SsaArchive::Entry* const entry = data.archive.find(theme_path);
+	if (!entry) return;
+	try
+	{
+		theme = std::make_unique<music::Recording>(data.archive.read(*entry), sample_rate);
+	}
+	catch (const std::exception& e)
+	{
+		spdlog::warn("The theme can't be played: {}", e.what());
+	}
 }
 
 bool MusicBox::open_device()
@@ -52,6 +84,13 @@ void MusicBox::set_mood(music::Mood new_mood)
 	mood = new_mood;
 }
 
+void MusicBox::set_in_game(bool new_is_in_game)
+{
+	if (is_in_game == new_is_in_game) return;
+	is_in_game = new_is_in_game;
+	next_start = SDL_GetTicks() + ms_until_first_piece;
+}
+
 void MusicBox::update()
 {
 	const uint64_t now = SDL_GetTicks();
@@ -63,8 +102,11 @@ void MusicBox::update()
 		try
 		{
 			std::unique_ptr<music::Player> loaded = next_player.get();
+			// the game was left meanwhile
+			if (!is_in_game) return;
 			SDL_LockAudioStream(stream.get());
 			std::swap(player, loaded);
+			player_gain = 1.0f;
 			is_playing = true;
 			SDL_UnlockAudioStream(stream.get());
 		}
@@ -83,7 +125,7 @@ void MusicBox::update()
 		next_start = now + ms_between_pieces;
 		return;
 	}
-	if (now >= next_start && !entries.empty() && volume > 0.0f) load_next();
+	if (is_in_game && now >= next_start && !entries.empty() && volume > 0.0f) load_next();
 }
 
 void MusicBox::load_next()
@@ -118,11 +160,20 @@ void MusicBox::fill(SDL_AudioStream* target, int byte_count)
 	{
 		player->set_mood(mood);
 		player->render(samples);
-		if (player->is_finished())
+		fade(samples, player_gain, is_in_game ? 1.0f : 0.0f);
+		if (player->is_finished() || player_gain == 0.0f)
 		{
 			player.reset();
 			is_playing = false;
 		}
+	}
+	// the other one fades out first
+	if (theme && (theme_gain > 0.0f || (!is_in_game && !player)))
+	{
+		theme_samples.resize(samples.size());
+		theme->render(theme_samples);
+		fade(theme_samples, theme_gain, is_in_game ? 0.0f : 1.0f);
+		for (std::size_t i = 0; i < samples.size(); i++) samples[i] += theme_samples[i];
 	}
 	SDL_PutAudioStreamData(target, samples.data(), int(samples.size() * sizeof(float)));
 }

@@ -128,19 +128,28 @@ ModelLibrary::ModelLibrary(const GameData& data, render::Renderer& renderer) : d
 
 std::optional<uint32_t> ModelLibrary::find(uint32_t object, uint32_t look_index, std::optional<uint32_t> epoch)
 {
+	const std::optional<uint32_t> entry = get_entry(object, epoch);
+	if (!entry) return std::nullopt;
+	const std::pair<uint32_t, uint32_t> key(*entry, look_index);
+	const auto model = models.find(key);
+	return model != models.end() ? model->second : models.emplace(key, load(*entry, look_index)).first->second;
+}
+
+const formats::GraphicsEntry* ModelLibrary::find_graphics(uint32_t object, std::optional<uint32_t> epoch)
+{
+	const std::optional<uint32_t> entry = get_entry(object, epoch);
+	return entry ? &data.graphics[*entry] : nullptr;
+}
+
+std::optional<uint32_t> ModelLibrary::get_entry(uint32_t object, std::optional<uint32_t> epoch)
+{
 	if (object >= data.objects.size() || data.objects[object].name == camera_object_name) return std::nullopt;
 	const std::optional<uint32_t>& graphics_index = data.objects[object].graphics_index;
 	if (!graphics_index || *graphics_index >= data.graphics.size()) return std::nullopt;
-	uint32_t entry = *graphics_index;
-	if (epoch)
-	{
-		const std::pair<uint32_t, uint32_t> key(object, *epoch);
-		const auto known = entries_in_epochs.find(key);
-		entry = known != entries_in_epochs.end() ? known->second : entries_in_epochs.emplace(key, find_entry(object, *epoch)).first->second;
-	}
-	const std::pair<uint32_t, uint32_t> key(entry, look_index);
-	const auto model = models.find(key);
-	return model != models.end() ? model->second : models.emplace(key, load(entry, look_index)).first->second;
+	if (!epoch) return graphics_index;
+	const std::pair<uint32_t, uint32_t> key(object, *epoch);
+	const auto known = entries_in_epochs.find(key);
+	return known != entries_in_epochs.end() ? known->second : entries_in_epochs.emplace(key, find_entry(object, *epoch)).first->second;
 }
 
 // The entries for the epochs have the same model name except for the epoch's number at the end.

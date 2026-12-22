@@ -1,6 +1,8 @@
 add_executable(engine
 	game_data.cpp
 	game_data.hpp
+	animator.cpp
+	animator.hpp
 	battle_effects.cpp
 	battle_effects.hpp
 	console.cpp

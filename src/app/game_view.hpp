@@ -10,6 +10,7 @@
 
 #include <glm/glm.hpp>
 
+#include "app/animator.hpp"
 #include "app/battle_effects.hpp"
 #include "app/fog_of_war.hpp"
 #include "app/game_sounds.hpp"
@@ -93,15 +94,14 @@ private:
 	// since the last tick
 	float tick_seconds = 0.0f;
 	float elapsed_seconds = 0.0f;
-	// how far each entity has moved, for its animation
-	std::vector<float> walked_distances;
+	Animator animator;
 	uint32_t selection_model_index;
 	std::vector<render::ModelInstance> instances;
 	// per cell, whether a wall, gate or tower is there
 	std::vector<bool> wall_cells;
 	std::optional<glm::vec2> wall_start;
 	// how each one was drawn last, if it was
-	std::vector<std::optional<render::ModelInstance>> drawn_entities;
+	std::vector<std::optional<DrawnEntity>> drawn_entities;
 
 	const sim::World& get_world() const { return game.get_world(); }
 	// whose commands the input gives
@@ -132,7 +132,14 @@ private:
 	void add_ghost_at(sim::Vec2 place);
 	// none if the type looks the same in all of them
 	std::optional<uint32_t> get_epoch(uint32_t type, sim::PlayerId player) const;
-	uint32_t get_look(const sim::Entity& entity, std::size_t id) const;
+	struct Activity
+	{
+		Animator::Action action;
+		// as in ModelLibrary::find()
+		uint32_t look;
+	};
+	Activity get_activity(const sim::Entity& entity, std::size_t id) const;
+	void animate(const sim::Entity& entity, std::size_t id, const formats::GraphicsEntry& graphics, Animator::Action action, float seconds, render::ModelInstance& instance);
 	void select(glm::vec2 first_corner, glm::vec2 second_corner, bool add);
 	void remove_dead_from_selection();
 	std::optional<sim::EntityId> find_entity_at(glm::vec2 window_position) const;

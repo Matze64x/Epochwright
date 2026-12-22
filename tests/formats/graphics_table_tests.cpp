@@ -26,7 +26,9 @@ void append_entry(std::vector<std::byte>& data, const std::string& name, uint32_
 	append_text(data, name + "32");
 	for (int i = 0; i < 100; i++) append_u8(data, 0);
 	append_u32(data, id);
-	for (int i = 0; i < 48; i++) append_u8(data, 0xff);
+	for (int i = 0; i < 16; i++) append_u8(data, 0xff);
+	// an attack from frame 31 to 45 that hits at 42, 90 ms each, with a pause of a second
+	for (const uint32_t value : {0u, 31u, 45u, 90u, 1u, 1000u, 42u, 0u}) append_u32(data, value);
 	append_u32(data, id == 7 ? 70 : 0xffffffff);
 	for (int i = 0; i < 560; i++) append_u8(data, 0xff);
 }
@@ -51,6 +53,13 @@ TEST_CASE("a graphics table has the looks of every entry")
 	CHECK(entries[1].shadow_texture_path == "b32");
 	CHECK_FALSE(entries[0].attack_sound);
 	CHECK(entries[1].attack_sound == 70);
+	const formats::GraphicsEntry::Animation& attack = entries[1].animations[std::size_t(formats::GraphicsEntry::Action::Attack)];
+	CHECK(attack.first_frame == 31);
+	CHECK(attack.last_frame == 45);
+	CHECK(attack.action_frame == 42);
+	CHECK(attack.seconds_per_frame == 0.09f);
+	CHECK(attack.pause_seconds == 1.0f);
+	CHECK(entries[1].animations[std::size_t(formats::GraphicsEntry::Action::Walk)].seconds_per_frame == 0.0f);
 }
 
 TEST_CASE("a damaged graphics table is rejected")

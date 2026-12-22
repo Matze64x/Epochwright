@@ -26,11 +26,10 @@ struct PushConstants
 	uint32_t first_vertex;
 	uint32_t vertex_count;
 	uint32_t frame_count;
-	float animation_position;
 	uint32_t has_player_color;
 	glm::vec3 player_color;
 };
-static_assert(sizeof(PushConstants) == 120);
+static_assert(sizeof(PushConstants) == 116);
 
 // laid out like in model_common.slang
 struct GpuInstance
@@ -38,10 +37,12 @@ struct GpuInstance
 	// the matrix' rows, of which the fourth is always the same
 	std::array<glm::vec4, 3> transform;
 	glm::vec3 player_color;
-	float animation_position;
+	uint32_t frame;
+	uint32_t next_frame;
+	float frame_blend;
 	float brightness;
 };
-static_assert(sizeof(GpuInstance) == 68);
+static_assert(sizeof(GpuInstance) == 76);
 static_assert(sizeof(formats::CemVertex) == 32);
 } // namespace
 
@@ -131,7 +132,9 @@ void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory
 		instances[next_instances[instance.model_index]++] = GpuInstance{
 			.transform = {rows[0], rows[1], rows[2]},
 			.player_color = instance.player_color,
-			.animation_position = instance.animation_position,
+			.frame = instance.frame,
+			.next_frame = instance.next_frame,
+			.frame_blend = instance.frame_blend,
 			.brightness = instance.brightness
 		};
 	}
@@ -159,7 +162,6 @@ void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory
 				.first_vertex = draw.first_vertex,
 				.vertex_count = draw.vertex_count,
 				.frame_count = draw.frame_count,
-				.animation_position = view.animation_position,
 				.has_player_color = draw.has_player_color ? 1u : 0u,
 				.player_color = view.player_color
 			};

@@ -20,7 +20,28 @@ Citizens use the alternative looks for their tasks: 3 hunts, 5 builds, 7 carries
 13 are the texture of the dead object, 17 to 29 also parts of the user interface.
 
 The fields start with the name again in 100 bytes, then a number, then the entry's index in the table, which `dbobjects` refers
-to. At 152 follows the sound of its attack, as a number in dbsounds. The rest is not known yet.
+to. The animations follow in records of 40 bytes, as a model has the frames of all of them one after another:
+
+| Offset | Animation |
+|---|---|
+| 120 | attack |
+| 160 | walking |
+| 200, 240 | two for standing around |
+| 280 | death |
+| 368 to 608 | citizens: hunting, mining, foraging, farming, chopping, building, carrying |
+
+| Offset in a record | Contents |
+|---|---|
+| 4, 8 | first and last frame |
+| 12 | milliseconds per frame |
+| 16 | 1 if it repeats |
+| 20 | the longest pause until it repeats, in milliseconds |
+| 24 | the frame at which something happens, such as a blow that hits |
+| 32 | its sound, as a number in dbsounds; 152 is that of the attack |
+
+The working citizens use the frames of the alternative look for that task, only foraging those of the usual one. Death ends with the
+frame that lies on the ground. Trees and other plants have no animation here, but two frames between which they sway. The rest is not
+known yet.
 
 The number at the end of a model's name is the epoch from which on it is used, counted from 1. Buildings and citizens have an entry
 for each of theirs, such as `bld_barracks_03` and `bld_barracks_05`; `dbobjects` only refers to one of them.

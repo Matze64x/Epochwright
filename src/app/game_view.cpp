@@ -24,8 +24,9 @@ namespace
 // in parts of the distance to the ground
 constexpr float move_per_second = 0.8f;
 constexpr float move_per_pixel = 0.0007f;
-constexpr float animation_frames_per_second = 15.0f;
-constexpr float walking_frames_per_second = 30.0f;
+constexpr float flight_height = 2.0f;
+// those of trees and other plants
+constexpr std::string_view plant_prefix = "models\\amb_";
 constexpr float seconds_per_tick = 1.0f / float(sim::ticks_per_second);
 constexpr int max_speed = 8;
 // if the machine is too slow, the game slows down instead of falling behind more and more
@@ -474,12 +475,6 @@ void GameView::run_ticks(float seconds)
 		if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
 		effects.update(get_world(), fog, drawn_entities);
 		sounds.update(get_world(), {.position = camera.get_target(), .distance = camera.get_distance(), .player = get_player()}, fog.get_visible_entities());
-		const std::span<const sim::Entity> entities = get_world().get_entities();
-		walked_distances.resize(entities.size());
-		for (std::size_t i = 0; i < entities.size(); i++)
-		{
-			if (entities[i].is_moving) walked_distances[i] += to_float(sim::get_length(entities[i].position - entities[i].previous_position));
-		}
 	}
 }
 
@@ -495,26 +490,72 @@ std::optional<uint32_t> GameView::get_epoch(uint32_t type, sim::PlayerId player)
 	return get_world().get_players()[player].epoch;
 }
 
-// Workers look like what they do; the numbers are the places in GraphicsEntry::alternative_looks.
-uint32_t GameView::get_look(const sim::Entity& entity, std::size_t id) const
+// What it does right now, and with it the place in GraphicsEntry::alternative_looks, as workers look like what they do.
+GameView::Activity GameView::get_activity(const sim::Entity& entity, std::size_t id) const
 {
+	using Action = Animator::Action;
+	constexpr uint32_t hunting_look = 0;
 	constexpr uint32_t building_look = 1;
 	constexpr uint32_t carrying_look = 2;
 	constexpr uint32_t chopping_look = 3;
 	constexpr uint32_t farming_look = 6;
 	constexpr uint32_t mining_look = 9;
-	constexpr uint32_t usual_look = UINT32_MAX;
 	const sim::EntityType& type = get_world().get_type(entity);
-	if (type.is_worker && type.medium == sim::Medium::Land)
+	const uint32_t usual_look = id < match.scenario.objects.size() ? match.scenario.objects[id].look_index : UINT32_MAX;
+	const Activity usual{.action = entity.is_moving ? Action::Walk : Action::Idle, .look = usual_look};
+	if (!type.is_worker || type.medium != sim::Medium::Land) return usual;
+	if (entity.order == sim::Order::Gather && entity.is_returning) return {.action = Action::Carry, .look = carrying_look};
+	const Activity walking{.action = Action::Walk, .look = UINT32_MAX};
+	if (entity.is_moving) return walking;
+	switch (entity.order)
 	{
-		if (entity.order == sim::Order::Build && !entity.is_moving) return building_look;
-		if (entity.order != sim::Order::Gather) return usual_look;
-		if (entity.is_returning) return carrying_look;
-		if (entity.is_moving || !entity.carried_resource) return usual_look;
-		if (*entity.carried_resource == sim::Resource::Wood) return chopping_look;
-		return *entity.carried_resource == sim::Resource::Food ? farming_look : mining_look;
+	case sim::Order::Attack: return {.action = Action::Attack, .look = hunting_look};
+	case sim::Order::Build: return {.action = Action::Build, .look = building_look};
+	case sim::Order::Gather:
+		if (!entity.carried_resource) break;
+		if (*entity.carried_resource == sim::Resource::Wood) return {.action = Action::Chop, .look = chopping_look};
+		if (*entity.carried_resource != sim::Resource::Food) return {.action = Action::Mine, .look = mining_look};
+		if (get_world().get_type(get_world().get_entities()[entity.target]).is_building) return {.action = Action::Farm, .look = farming_look};
+		return {.action = Action::Forage, .look = UINT32_MAX};
+	default: break;
 	}
-	return id < match.scenario.objects.size() ? match.scenario.objects[id].look_index : usual_look;
+	return {.action = Action::Idle, .look = UINT32_MAX};
+}
+
+void GameView::animate(const sim::Entity& entity, std::size_t id, const formats::GraphicsEntry& graphics, Animator::Action action, float seconds, render::ModelInstance& instance)
+{
+	using Action = Animator::Action;
+	const sim::EntityType& type = get_world().get_type(entity);
+	const auto has = [&](Action wanted) { return graphics.animations[std::size_t(wanted)].seconds_per_frame > 0.0f; };
+	if (type.speed == sim::Fixed())
+	{
+		if (graphics.look.model_path.starts_with(plant_prefix)) Animator::sway(id, elapsed_seconds, instance);
+		return;
+	}
+	if (entity.is_moving)
+	{
+		// slower if something is in its way
+		const float part = to_float(sim::get_length(entity.position - entity.previous_position) / type.speed);
+		animator.animate(id, graphics, action, seconds * std::min(part, 1.5f), instance);
+		return;
+	}
+	if (type.is_worker && type.medium == sim::Medium::Water && entity.order == sim::Order::Gather && !has(Action::Walk))
+	{
+		// its nets
+		Animator::sway(id, elapsed_seconds, instance);
+		return;
+	}
+	if (type.damage > 0 && has(Action::Attack))
+	{
+		const float seconds_until = std::max(float(entity.ticks_until_attack) * seconds_per_tick - tick_seconds, 0.0f);
+		const Animator::AttackTimes times{.seconds_until = seconds_until, .seconds_since = std::max(float(type.ticks_between_attacks) * seconds_per_tick - seconds_until, 0.0f)};
+		if (entity.order == sim::Order::Attack || (action == Action::Idle && !type.is_worker && Animator::is_ending_attack(graphics, times)))
+		{
+			Animator::animate_attack(graphics, times, instance);
+			return;
+		}
+	}
+	animator.animate(id, graphics, action, action == Action::Carry ? 0.0f : seconds, instance);
 }
 
 void GameView::update_instances(float seconds)
@@ -523,7 +564,6 @@ void GameView::update_instances(float seconds)
 	drawn_entities.assign(get_world().get_entities().size(), std::nullopt);
 	const sim::World& world = get_world();
 	const std::span<const sim::Entity> entities = world.get_entities();
-	walked_distances.resize(entities.size());
 	const float blend = tick_seconds / seconds_per_tick;
 	find_walls();
 	for (std::size_t i = 0; i < entities.size(); i++)
@@ -533,7 +573,8 @@ void GameView::update_instances(float seconds)
 		const sim::EntityType& type = world.get_type(entity);
 		// those of the scenarios have a look and a transform already
 		const bool is_new_wall = i >= match.scenario.objects.size() && entity.type < ui.get_data().objects.size() && (type.is_gate || ui.get_data().objects[entity.type].name.contains("Wall"));
-		uint32_t look = get_look(entity, i);
+		const Activity activity = get_activity(entity, i);
+		uint32_t look = activity.look;
 		float wall_angle = 0.0f;
 		if (is_new_wall)
 		{
@@ -541,23 +582,21 @@ void GameView::update_instances(float seconds)
 			// it has no connector
 			if (type.is_gate && look == 11) look = 9;
 		}
-		const std::optional<uint32_t> model = models.find(entity.type, look, get_epoch(entity.type, entity.player));
-		if (!model) continue;
+		const std::optional<uint32_t> epoch = get_epoch(entity.type, entity.player);
+		const std::optional<uint32_t> model = models.find(entity.type, look, epoch);
+		const formats::GraphicsEntry* const graphics = models.find_graphics(entity.type, epoch);
+		if (!model || !graphics) continue;
 		render::ModelInstance instance{
 			.model_index = *model,
 			.transform = glm::mat4(1.0f),
 			.player_color = get_player_color(ui.get_data(), entity.player),
-			// different ones shouldn't move in step
-			.animation_position = elapsed_seconds * animation_frames_per_second + float(i % 64),
 			.brightness = fog.get_brightness(entity.position)
 		};
 		if (type.speed > sim::Fixed())
 		{
 			const glm::vec2 facing = glm::normalize(glm::mix(to_vec2(entity.previous_facing), to_vec2(entity.facing), blend) + glm::vec2(1e-6f, 0.0f));
-			instance.transform = glm::mat4(glm::vec4(facing, 0.0f, 0.0f), glm::vec4(-facing.y, facing.x, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(get_position(entity), 1.0f));
-			// workers swing their tools and soldiers their weapons while they stand
-			const bool is_busy = !entity.is_moving && (entity.order == sim::Order::Gather || entity.order == sim::Order::Build || entity.order == sim::Order::Attack);
-			if (!is_busy) instance.animation_position = walked_distances[i] / (to_float(rules.rules.types[entity.type].speed) * float(sim::ticks_per_second)) * walking_frames_per_second + float(i % 64);
+			// the models look along their second axis
+			instance.transform = glm::mat4(glm::vec4(facing.y, -facing.x, 0.0f, 0.0f), glm::vec4(facing, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(get_position(entity), 1.0f));
 		}
 		else if (i < match.scenario.objects.size()) instance.transform = get_transform(match.scenario.objects[i], terrain);
 		else
@@ -571,14 +610,15 @@ void GameView::update_instances(float seconds)
 			const float built = 1.0f - float(entity.ticks_to_build) / float(entity.total_ticks_to_build);
 			instance.transform = glm::scale(instance.transform, glm::vec3(1.0f, 1.0f, glm::mix(min_built_height, 1.0f, built)));
 		}
+		animate(entity, i, *graphics, activity.action, seconds, instance);
 		instances.push_back(instance);
-		drawn_entities[i] = instance;
+		drawn_entities[i] = DrawnEntity{.instance = instance, .graphics = graphics, .height = type.medium == sim::Medium::Air ? flight_height : 0.0f, .usual_model = look == activity.look && look != UINT32_MAX && type.is_worker ? models.find(entity.type, UINT32_MAX, epoch).value_or(*model) : *model};
 	}
 	effects.draw(seconds, instances);
 	const auto add_ring = [&](glm::vec3 position, float radius)
 	{
 		const glm::mat4 transform = glm::translate(glm::mat4(1.0f), position + glm::vec3(0.0f, 0.0f, 0.08f));
-		instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(radius)), .player_color = glm::vec3(1.0f), .animation_position = 0.0f});
+		instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(radius)), .player_color = glm::vec3(1.0f)});
 	};
 	for (const sim::EntityId id : selection)
 	{
@@ -607,8 +647,8 @@ void GameView::add_ghost_at(sim::Vec2 place)
 	const glm::vec2 position = to_vec2(place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
 	const glm::vec3 color = fits ? glm::vec3(0.2f, 1.0f, 0.2f) : glm::vec3(1.0f, 0.15f, 0.1f);
-	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(type, get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = color, .animation_position = 0.0f});
-	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(float(rules.rules.types[type].size) * building_ring_size)), .player_color = color, .animation_position = 0.0f});
+	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(type, get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = color});
+	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(float(rules.rules.types[type].size) * building_ring_size)), .player_color = color});
 }
 
 void GameView::remove_dead_from_selection()
@@ -693,7 +733,7 @@ glm::vec3 GameView::get_position(const sim::Entity& entity) const
 	// ships and planes stay above the water; how high planes fly is up to the simulation later
 	const sim::Medium medium = get_world().get_type(entity).medium;
 	const float ground = medium == sim::Medium::Water ? 0.0f : std::max(get_height(position), 0.0f);
-	return {position, medium == sim::Medium::Air ? ground + 2.0f : ground};
+	return {position, medium == sim::Medium::Air ? ground + flight_height : ground};
 }
 
 float GameView::get_height(glm::vec2 position) const

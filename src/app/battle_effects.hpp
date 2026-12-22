@@ -13,6 +13,17 @@
 
 namespace app
 {
+// how an entity was drawn last
+struct DrawnEntity
+{
+	render::ModelInstance instance;
+	const formats::GraphicsEntry* graphics;
+	// above the ground
+	float height;
+	// the model that it has when it does nothing special
+	uint32_t usual_model;
+};
+
 // What fighting looks like: projectiles in the air, units that fall over and buildings that collapse. The simulation has none of
 // it, as its attacks hit at once.
 class BattleEffects
@@ -20,9 +31,8 @@ class BattleEffects
 public:
 	BattleEffects(const GameData& data, ModelLibrary& models, const sim::World& world);
 
-	// Has to be called after every tick. The instances are how the entities were drawn last, by their id; those that weren't have
-	// no model.
-	void update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<render::ModelInstance>>& drawn_entities);
+	// Has to be called after every tick. The drawn ones are by their id, without those that weren't.
+	void update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<DrawnEntity>>& drawn_entities);
 	// without what happened meanwhile
 	void skip_to(const sim::World& world);
 	// adds to what is drawn
@@ -48,7 +58,18 @@ private:
 	struct Remains
 	{
 		render::ModelInstance instance;
-		bool is_building;
+		enum class Kind : uint8_t
+		{
+			Building,
+			// has an animation for it
+			Unit,
+			Vehicle,
+			Ship,
+			Aircraft
+		};
+		Kind kind;
+		const formats::GraphicsEntry* graphics;
+		float height;
 		float age = 0.0f;
 	};
 

@@ -38,16 +38,16 @@ struct ModelInstance
 	uint32_t model_index = 0;
 	glm::mat4 transform{1.0f};
 	glm::vec3 player_color{1.0f};
-	// is added to that of the view, so that not everything moves in step
-	float animation_position = 0.0f;
+	// the pose, between two of the model's frames; what has fewer frames starts over
+	uint32_t frame = 0;
+	uint32_t next_frame = 0;
+	float frame_blend = 0.0f;
 	float brightness = 1.0f;
 };
 
 struct ModelView
 {
 	glm::mat4 view_projection{1.0f};
-	// in animation frames, wraps around at the end
-	float animation_position = 0.0f;
 	// is multiplied with that of the instances
 	glm::vec3 player_color{1.0f};
 	// has to exist until the frame is recorded

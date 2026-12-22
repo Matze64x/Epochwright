@@ -234,6 +234,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	bool wants_other_game = false;
 	while (shell.show(*viewer))
 	{
+		music_box.set_in_game(!menu);
 		music_box.update();
 		if (viewer->is_done())
 		{

@@ -1,5 +1,7 @@
 #include "app/model_viewer.hpp"
 
+#include <cmath>
+#include <cstdint>
 #include <exception>
 #include <span>
 
@@ -29,7 +31,11 @@ void ModelViewer::handle_input(const vkte::EventHandler& event_handler, float se
 		camera.rotate(glm::vec2(-motion.x, motion.y) * rotation_per_pixel);
 	}
 	camera.zoom(event_handler.get_mouse_wheel_motion().y);
-	view.animation_position += seconds * animation_frames_per_second;
+	if (frame_count == 0) return;
+	animation_position = std::fmod(animation_position + seconds * animation_frames_per_second, float(frame_count));
+	instance.frame = uint32_t(animation_position);
+	instance.next_frame = (instance.frame + 1) % uint32_t(frame_count);
+	instance.frame_blend = animation_position - float(instance.frame);
 }
 
 render::View ModelViewer::get_view(vk::Extent2D resolution) const
@@ -52,7 +58,8 @@ void ModelViewer::draw_debug_ui()
 void ModelViewer::show(std::size_t new_index)
 {
 	index = new_index;
-	view.animation_position = 0.0f;
+	animation_position = 0.0f;
+	instance = {};
 	error.clear();
 	render::ModelAsset asset;
 	try

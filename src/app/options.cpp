@@ -1,6 +1,7 @@
 #include "app/options.hpp"
 
 #include <charconv>
+#include <cmath>
 #include <string_view>
 
 namespace app
@@ -10,12 +11,24 @@ const char* const usage =
 	"  --game <directory>   browse the models of the game installed there\n"
 	"  --model <name>       start with this model; needs --game\n"
 	"  --map <name>         show the map of the scenario whose name contains <name> instead; needs --game\n"
-	"  --distance <cells>   look at the middle of the map from this distance; needs --map\n"
+	"  --distance <cells>   look at the map from this distance; needs --map\n"
+	"  --look-at <x>,<y>    look at this cell instead of the middle of the map; needs --distance\n"
 	"  --gpu <name>         use the GPU whose name contains <name>\n"
 	"  --validation         enable the Vulkan validation layer\n"
 	"  --frames <count>     quit after <count> frames\n"
 	"  --screenshot <file>  write the last frame as a PPM image; needs --frames\n"
 	"  --help               show this text\n";
+
+namespace
+{
+std::optional<float> parse_float(std::string_view text)
+{
+	float value = 0.0f;
+	const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+	if (error != std::errc() || end != text.data() + text.size() || !std::isfinite(value)) return std::nullopt;
+	return value;
+}
+} // namespace
 
 std::expected<Options, std::string> parse_options(std::span<const char* const> arguments)
 {
@@ -25,7 +38,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		const std::string_view name = arguments[i];
 		if (name == "--help") options.show_help = true;
 		else if (name == "--validation") options.validation = true;
-		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--gpu" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--gpu" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
@@ -36,10 +49,16 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 			else if (name == "--screenshot") options.screenshot_path = value;
 			else if (name == "--distance")
 			{
-				float distance = 0.0f;
-				const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), distance);
-				if (error != std::errc() || end != value.data() + value.size() || !(distance > 0.0f)) return std::unexpected("--distance needs a positive number, not \"" + std::string(value) + "\"");
-				options.map_distance = distance;
+				options.map_distance = parse_float(value);
+				if (!options.map_distance || !(*options.map_distance > 0.0f)) return std::unexpected("--distance needs a positive number, not \"" + std::string(value) + "\"");
+			}
+			else if (name == "--look-at")
+			{
+				const std::size_t separator = value.find(',');
+				const std::optional<float> x = parse_float(value.substr(0, separator));
+				const std::optional<float> y = separator == std::string_view::npos ? std::nullopt : parse_float(value.substr(separator + 1));
+				if (!x || !y) return std::unexpected("--look-at needs two numbers like 20,30, not \"" + std::string(value) + "\"");
+				options.map_target = {*x, *y};
 			}
 			else
 			{
@@ -55,6 +74,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 	if (!options.model_name.empty() && !options.game_directory) return std::unexpected("--model needs --game");
 	if (!options.map_name.empty() && !options.game_directory) return std::unexpected("--map needs --game");
 	if (options.map_distance && options.map_name.empty()) return std::unexpected("--distance needs --map");
+	if (options.map_target && !options.map_distance) return std::unexpected("--look-at needs --distance");
 	if (!options.map_name.empty() && !options.model_name.empty()) return std::unexpected("--map and --model exclude each other");
 	return options;
 }

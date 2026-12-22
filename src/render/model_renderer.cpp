@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <span>
 
 #include "render/texture_upload.hpp"
@@ -22,13 +21,26 @@ struct PushConstants
 	uint32_t vertices_generation;
 	uint32_t texture_id;
 	uint32_t texture_generation;
+	uint32_t instances_id;
+	uint32_t instances_generation;
 	uint32_t first_vertex;
-	uint32_t next_first_vertex;
-	float frame_blend;
+	uint32_t vertex_count;
+	uint32_t frame_count;
+	float animation_position;
 	uint32_t has_player_color;
 	glm::vec3 player_color;
 };
-static_assert(sizeof(PushConstants) == 108);
+static_assert(sizeof(PushConstants) == 120);
+
+// laid out like in model_common.slang
+struct GpuInstance
+{
+	// the matrix' rows, of which the fourth is always the same
+	std::array<glm::vec4, 3> transform;
+	glm::vec3 player_color;
+	float animation_position;
+};
+static_assert(sizeof(GpuInstance) == 64);
 static_assert(sizeof(formats::CemVertex) == 32);
 } // namespace
 
@@ -49,23 +61,44 @@ void ModelRenderer::declare_resources(vkte::ResourceDeclarations& declarations, 
 
 void ModelRenderer::destruct(vkte::MemoryManager& memory_manager)
 {
-	destroy_model(memory_manager);
+	destroy_scene(memory_manager);
 	memory_manager.destroy(fallback_texture);
 }
 
-void ModelRenderer::set_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset)
+void ModelRenderer::set_scene(vkte::MemoryManager& memory_manager, const ModelScene& scene)
 {
-	destroy_model(memory_manager);
-	if (asset.texture)
+	destroy_scene(memory_manager);
+	std::vector<std::vector<GpuInstance>> instances_per_model(scene.models.size());
+	for (const ModelInstance& instance : scene.instances)
 	{
-		for (const formats::PixelImage& image : asset.texture->levels.at(0)) textures.push_back(add_texture(memory_manager, "model texture", image));
+		const glm::mat4 rows = glm::transpose(instance.transform);
+		instances_per_model.at(instance.model_index).push_back(GpuInstance{
+			.transform = {rows[0], rows[1], rows[2]},
+			.player_color = instance.player_color,
+			.animation_position = instance.animation_position
+		});
 	}
-	std::vector<formats::CemVertex> vertices;
-	std::vector<uint32_t> indices;
-	add_draws(asset.model, vertices, indices);
+
+	Geometry geometry;
+	std::vector<GpuInstance> instances;
+	for (std::size_t i = 0; i < scene.models.size(); i++)
+	{
+		const std::vector<GpuInstance>& model_instances = instances_per_model[i];
+		if (model_instances.empty()) continue;
+		const ModelAsset& asset = scene.models[i];
+		std::vector<vkte::ImageHandle> model_textures;
+		if (asset.texture)
+		{
+			for (const formats::PixelImage& image : asset.texture->levels.at(0)) model_textures.push_back(add_texture(memory_manager, "model texture", image));
+		}
+		textures.insert(textures.end(), model_textures.begin(), model_textures.end());
+		add_draws(asset.model, model_textures, InstanceRange{.first = uint32_t(instances.size()), .count = uint32_t(model_instances.size())}, geometry);
+		instances.insert(instances.end(), model_instances.begin(), model_instances.end());
+	}
 	if (draws.empty()) return;
-	vertex_buffer = add_buffer(memory_manager, "model vertices", vertices, vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
-	index_buffer = add_buffer(memory_manager, "model indices", indices, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
+	vertex_buffer = add_buffer(memory_manager, "model vertices", geometry.vertices, vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
+	index_buffer = add_buffer(memory_manager, "model indices", geometry.indices, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
+	instance_buffer = add_buffer(memory_manager, "model instances", instances, vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
 }
 
 void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view) const
@@ -75,45 +108,46 @@ void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory
 	cb.bindIndexBuffer(memory_manager.get_buffer(index_buffer).get(), 0, vk::IndexType::eUint32);
 	for (const Draw& draw : draws)
 	{
-		const float position = view.animation_position - std::floor(view.animation_position / float(draw.frame_count)) * float(draw.frame_count);
-		const uint32_t frame = uint32_t(position) % draw.frame_count;
-		const uint32_t next_frame = (frame + 1) % draw.frame_count;
 		const PushConstants push_constants{
 			.view_projection = view.view_projection,
 			.vertices_id = vertex_buffer.id,
 			.vertices_generation = vertex_buffer.generation,
 			.texture_id = draw.texture.id,
 			.texture_generation = draw.texture.generation,
-			.first_vertex = draw.first_vertex + frame * draw.vertex_count,
-			.next_first_vertex = draw.first_vertex + next_frame * draw.vertex_count,
-			.frame_blend = position - std::floor(position),
+			.instances_id = instance_buffer.id,
+			.instances_generation = instance_buffer.generation,
+			.first_vertex = draw.first_vertex,
+			.vertex_count = draw.vertex_count,
+			.frame_count = draw.frame_count,
+			.animation_position = view.animation_position,
 			.has_player_color = draw.has_player_color ? 1u : 0u,
 			.player_color = view.player_color
 		};
 		cb.pushConstants(engine.get_pipeline_layout(pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
-		cb.drawIndexed(draw.index_count, 1, draw.first_index, int32_t(draw.vertex_offset), 0);
+		cb.drawIndexed(draw.index_count, draw.instance_count, draw.first_index, int32_t(draw.vertex_offset), draw.first_instance);
 	}
 }
 
-void ModelRenderer::destroy_model(vkte::MemoryManager& memory_manager)
+void ModelRenderer::destroy_scene(vkte::MemoryManager& memory_manager)
 {
 	for (const vkte::ImageHandle& texture : textures) memory_manager.destroy(texture);
 	textures.clear();
-	if (vertex_buffer.valid()) memory_manager.destroy(vertex_buffer);
-	if (index_buffer.valid()) memory_manager.destroy(index_buffer);
-	vertex_buffer = vkte::BufferHandle();
-	index_buffer = vkte::BufferHandle();
+	for (vkte::BufferHandle* const buffer : {&vertex_buffer, &index_buffer, &instance_buffer})
+	{
+		if (buffer->valid()) memory_manager.destroy(*buffer);
+		*buffer = vkte::BufferHandle();
+	}
 	draws.clear();
 }
 
-void ModelRenderer::add_draws(const formats::CemModel& model, std::vector<formats::CemVertex>& vertices, std::vector<uint32_t>& indices)
+void ModelRenderer::add_draws(const formats::CemModel& model, std::span<const vkte::ImageHandle> model_textures, const InstanceRange& instances, Geometry& geometry)
 {
 	if (!model.levels.empty() && !model.frames.empty())
 	{
-		const uint32_t first_index = uint32_t(indices.size());
-		const uint32_t first_vertex = uint32_t(vertices.size());
-		indices.insert(indices.end(), model.levels[0].begin(), model.levels[0].end());
-		for (const formats::CemFrame& frame : model.frames) vertices.insert(vertices.end(), frame.vertices.begin(), frame.vertices.end());
+		const uint32_t first_index = uint32_t(geometry.indices.size());
+		const uint32_t first_vertex = uint32_t(geometry.vertices.size());
+		geometry.indices.insert(geometry.indices.end(), model.levels[0].begin(), model.levels[0].end());
+		for (const formats::CemFrame& frame : model.frames) geometry.vertices.insert(geometry.vertices.end(), frame.vertices.begin(), frame.vertices.end());
 		for (const formats::CemMaterial& material : model.materials)
 		{
 			const formats::CemMaterial::TriangleRange& range = material.ranges.at(0);
@@ -125,11 +159,13 @@ void ModelRenderer::add_draws(const formats::CemModel& model, std::vector<format
 				.first_vertex = first_vertex,
 				.vertex_count = uint32_t(model.frames[0].vertices.size()),
 				.frame_count = uint32_t(model.frames.size()),
-				.texture = textures.empty() ? fallback_texture : textures[std::min<std::size_t>(material.texture_index, textures.size() - 1)], // some refer to more than there are
+				.first_instance = instances.first,
+				.instance_count = instances.count,
+				.texture = model_textures.empty() ? fallback_texture : model_textures[std::min<std::size_t>(material.texture_index, model_textures.size() - 1)], // some refer to more than there are
 				.has_player_color = material.name == player_color_material
 			});
 		}
 	}
-	for (const formats::CemModel& part : model.parts) add_draws(part, vertices, indices);
+	for (const formats::CemModel& part : model.parts) add_draws(part, model_textures, instances, geometry);
 }
 } // namespace render

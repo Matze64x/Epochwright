@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -20,6 +21,8 @@ struct Options
 	std::string map_name;
 	// how far the map is away at first, in cells
 	std::optional<float> map_distance;
+	// the cell of the map to look at first
+	std::optional<std::array<float, 2>> map_target;
 	// quits after this many drawn frames, for automated checks
 	std::optional<uint32_t> frame_limit;
 	// written from the last frame before quitting, so it needs a frame limit

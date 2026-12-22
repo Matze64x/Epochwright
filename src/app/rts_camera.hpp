@@ -17,6 +17,8 @@ public:
 	// positive steps come closer
 	void zoom(float steps);
 	void show_all();
+	// moves a cell to the middle of the screen, or the closest one on the map
+	void look_at(glm::vec2 cell);
 	// to the middle of the screen, in cells
 	void set_distance(float new_distance);
 	glm::mat4 get_view_projection(float aspect_ratio) const;

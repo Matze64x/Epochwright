@@ -15,7 +15,7 @@ float4 main(model.Varyings input) : SV_Target0
 	if (texel.a < alpha_threshold) discard;
 	// the texture is mostly gray where the player's color goes
 	float3 color = texel.rgb;
-	if (pc.has_player_color != 0) color *= pc.player_color;
+	if (pc.has_player_color != 0) color *= input.player_color;
 	// some normals of the game's models are zero
 	const float normal_length = length(input.normal);
 	const float diffuse = normal_length > 0.0 ? saturate(dot(input.normal / normal_length, light_direction)) : 1.0;

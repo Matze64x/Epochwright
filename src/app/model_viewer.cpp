@@ -1,6 +1,7 @@
 #include "app/model_viewer.hpp"
 
 #include <exception>
+#include <vector>
 
 #include <imgui.h>
 
@@ -52,7 +53,8 @@ void ModelViewer::show(std::size_t new_index)
 	index = new_index;
 	view.animation_position = 0.0f;
 	error.clear();
-	render::ModelAsset asset;
+	render::ModelScene scene{.models = std::vector<render::ModelAsset>(1), .instances = {render::ModelInstance()}};
+	render::ModelAsset& asset = scene.models[0];
 	try
 	{
 		asset = browser.load(index);
@@ -61,7 +63,7 @@ void ModelViewer::show(std::size_t new_index)
 	{
 		error = e.what();
 	}
-	renderer.set_model(asset);
+	renderer.set_models(scene);
 	frame_count = asset.model.frames.size();
 	triangle_count = asset.model.levels.empty() ? 0 : asset.model.levels[0].size() / 3;
 	part_count = asset.model.parts.size();

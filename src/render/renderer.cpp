@@ -56,9 +56,9 @@ Renderer::~Renderer()
 	engine.destruct_components();
 }
 
-void Renderer::set_model(const ModelAsset& asset)
+void Renderer::set_models(const ModelScene& scene)
 {
-	model_renderer.set_model(engine.get_memory_manager(), asset);
+	model_renderer.set_scene(engine.get_memory_manager(), scene);
 }
 
 void Renderer::set_terrain(const TerrainAsset& asset)

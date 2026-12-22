@@ -42,7 +42,7 @@ public:
 	// Draws and presents one frame; draw_debug_ui adds to the debug window and may be empty. Returns false if there was
 	// nothing to draw into, such as while the window is minimized or its size changes.
 	bool draw_frame(const View& view, const std::function<void()>& draw_debug_ui);
-	void set_model(const ModelAsset& asset);
+	void set_models(const ModelScene& scene);
 	void set_terrain(const TerrainAsset& asset);
 	// the next frame first adapts to the window's new size
 	void request_resize() { resize_requested = true; }

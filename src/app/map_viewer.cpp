@@ -9,17 +9,20 @@ namespace
 // in parts of the distance to the ground
 constexpr float move_per_second = 0.8f;
 constexpr float move_per_pixel = 0.0007f;
+constexpr float animation_frames_per_second = 15.0f;
 } // namespace
 
-MapViewer::MapViewer(render::Renderer& renderer, const std::string& game_directory, const std::string& map_name, std::optional<float> distance) : MapViewer(renderer, load_map(game_directory, map_name), distance)
+MapViewer::MapViewer(render::Renderer& renderer, const std::string& game_directory, const std::string& map_name, const Start& start) : MapViewer(renderer, load_map(game_directory, map_name), start)
 {}
 
 // the map's first corner touches the side of the square that it is stored in
-MapViewer::MapViewer(render::Renderer& renderer, const LoadedMap& map, std::optional<float> distance) : name(map.name), extent(map.terrain.map.width, map.terrain.map.height), camera(glm::vec2(float(extent.y), 0.0f), glm::vec2(extent))
+MapViewer::MapViewer(render::Renderer& renderer, const LoadedMap& map, const Start& start) : name(map.name), extent(map.terrain.map.width, map.terrain.map.height), object_count(map.objects.instances.size()), camera(glm::vec2(float(extent.y), 0.0f), glm::vec2(extent))
 {
 	renderer.set_terrain(map.terrain);
+	renderer.set_models(map.objects);
 	camera.show_all();
-	if (distance) camera.set_distance(*distance);
+	if (start.distance) camera.set_distance(*start.distance);
+	if (start.target) camera.look_at(*start.target);
 }
 
 void MapViewer::handle_input(const vkte::EventHandler& event_handler, float seconds)
@@ -44,13 +47,17 @@ void MapViewer::handle_input(const vkte::EventHandler& event_handler, float seco
 
 render::View MapViewer::get_view(vk::Extent2D resolution) const
 {
-	return render::View{.model = {}, .terrain = {.view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height)), .seconds = elapsed_seconds}};
+	const glm::mat4 view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height));
+	return render::View{
+		.model = {.view_projection = view_projection, .animation_position = elapsed_seconds * animation_frames_per_second},
+		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds}
+	};
 }
 
 void MapViewer::draw_debug_ui()
 {
 	ImGui::Text("%s", name.c_str());
-	ImGui::Text("%u x %u", extent.x, extent.y);
+	ImGui::Text("%u x %u, %zu objects", extent.x, extent.y, object_count);
 	ImGui::Text("Arrows, WASD or dragging move, scroll to zoom, space shows the whole map");
 }
 } // namespace app

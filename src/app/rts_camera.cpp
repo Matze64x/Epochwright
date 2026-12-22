@@ -44,6 +44,12 @@ void RtsCamera::show_all()
 	distance = max_distance / 2.0f;
 }
 
+void RtsCamera::look_at(glm::vec2 cell)
+{
+	const glm::vec2 offset = cell - map_origin;
+	target = glm::clamp(glm::vec2(offset.x + offset.y, offset.y - offset.x) / 2.0f, glm::vec2(0.0f), map_extent);
+}
+
 glm::mat4 RtsCamera::get_view_projection(float aspect_ratio) const
 {
 	const glm::vec3 center(map_origin + target.x * glm::vec2(1.0f, 1.0f) + target.y * glm::vec2(-1.0f, 1.0f), 0.0f);

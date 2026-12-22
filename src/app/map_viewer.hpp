@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -13,8 +14,16 @@ namespace app
 class MapViewer : public Viewer
 {
 public:
-	// shows the whole map at first, or its middle from the given distance in cells
-	MapViewer(render::Renderer& renderer, const std::string& game_directory, const std::string& map_name, std::optional<float> distance);
+	// where the camera starts
+	struct Start
+	{
+		// in cells; none shows the whole map
+		std::optional<float> distance;
+		// a cell; none is the middle of the map
+		std::optional<glm::vec2> target;
+	};
+
+	MapViewer(render::Renderer& renderer, const std::string& game_directory, const std::string& map_name, const Start& start);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -23,9 +32,10 @@ public:
 private:
 	std::string name;
 	glm::uvec2 extent;
+	std::size_t object_count;
 	RtsCamera camera;
 	float elapsed_seconds = 0.0f;
 
-	MapViewer(render::Renderer& renderer, const LoadedMap& map, std::optional<float> distance);
+	MapViewer(render::Renderer& renderer, const LoadedMap& map, const Start& start);
 };
 } // namespace app

@@ -28,7 +28,12 @@ void run(const app::Options& options)
 	// needs the renderer's debug UI, which gets the events first
 	vkte::EventHandler event_handler;
 	std::unique_ptr<app::Viewer> viewer;
-	if (!options.map_name.empty()) viewer = std::make_unique<app::MapViewer>(renderer, *options.game_directory, options.map_name, options.map_distance);
+	if (!options.map_name.empty())
+	{
+		app::MapViewer::Start start{.distance = options.map_distance, .target = std::nullopt};
+		if (options.map_target) start.target = glm::vec2((*options.map_target)[0], (*options.map_target)[1]);
+		viewer = std::make_unique<app::MapViewer>(renderer, *options.game_directory, options.map_name, start);
+	}
 	else if (options.game_directory) viewer = std::make_unique<app::ModelViewer>(renderer, *options.game_directory, options.model_name);
 
 	bool quit = false;

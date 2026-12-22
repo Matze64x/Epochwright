@@ -11,15 +11,26 @@ namespace model
 		public float2 uv;
 	};
 
+	public struct Instance
+	{
+		// the rows of a matrix, of which the fourth is always the same
+		public float4 transform[3];
+		public float3 player_color;
+		public float animation_position;
+	};
+
 	public struct PushConstants
 	{
 		public float4x4 view_projection;
 		public vkte.BufferHandle vertices;
 		public vkte.ImageHandle texture;
-		// the two animation frames between which frame_blend interpolates
+		public vkte.BufferHandle instances;
+		// the animation frames follow one another
 		public uint first_vertex;
-		public uint next_first_vertex;
-		public float frame_blend;
+		public uint vertex_count;
+		public uint frame_count;
+		// in frames
+		public float animation_position;
 		public uint has_player_color;
 		public float3 player_color;
 	};
@@ -29,5 +40,6 @@ namespace model
 		public float4 position : SV_Position;
 		public float3 normal : NORMAL0;
 		public float2 uv : TEXCOORD0;
+		public nointerpolation float3 player_color : COLOR0;
 	};
 }

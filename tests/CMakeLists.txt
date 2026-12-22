@@ -16,6 +16,7 @@ add_executable(formats_tests
 	formats/graphics_table_tests.cpp
 	formats/implode.cpp
 	formats/implode.hpp
+	formats/object_table_tests.cpp
 	formats/ssa_tests.cpp
 	formats/sst_tests.cpp
 )

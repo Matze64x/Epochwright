@@ -1,5 +1,6 @@
 #include "formats/byte_reader.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <format>
@@ -58,6 +59,12 @@ std::string ByteReader::read_string()
 std::string ByteReader::read_unterminated_string()
 {
 	return to_utf8(read_bytes(read_u32()));
+}
+
+std::string ByteReader::read_padded_string(std::size_t byte_size)
+{
+	const std::span<const std::byte> field = read_bytes(byte_size);
+	return to_utf8(field.first(std::size_t(std::ranges::find(field, std::byte(0)) - field.begin())));
 }
 
 std::string to_utf8(std::span<const std::byte> latin1)

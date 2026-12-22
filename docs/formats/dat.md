@@ -21,3 +21,18 @@ Citizens use the alternative looks for their tasks: 3 hunts, 5 builds, 7 carries
 
 The fields start with the name again in 100 bytes, then the number that other tables use for the entry. The rest is not
 known yet.
+
+## dbobjects
+
+Units, buildings and everything else that can be on the map: 724 records of 1948 bytes, 612 of them in use. These columns
+are confirmed, mostly by the logs of the developers' own converter, which are in the archive as `db/converteroutput.log`
+and `db/converterverification.log`:
+
+| Offset | Contents |
+|---|---|
+| 0 | name, 100 bytes with a terminating zero |
+| 116 | object number, unique |
+| 236 | name of the unit AI script, 100 bytes with a terminating zero |
+| 404 | size in map tiles |
+| 516 | radius for collisions, a 32 bit float |
+| 888 | number in the tech tree |

@@ -8,6 +8,8 @@ add_library(formats STATIC
 	error.hpp
 	graphics_table.cpp
 	graphics_table.hpp
+	object_table.cpp
+	object_table.hpp
 	ssa.cpp
 	ssa.hpp
 	sst.cpp

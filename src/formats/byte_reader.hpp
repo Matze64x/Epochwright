@@ -23,6 +23,8 @@ public:
 	std::string read_string();
 	// a length, then as many characters, as UTF-8
 	std::string read_unterminated_string();
+	// a field of fixed size, of which the text takes up the part before the first zero, as UTF-8
+	std::string read_padded_string(std::size_t byte_size);
 	std::size_t get_position() const { return position; }
 	std::size_t get_remaining() const { return data.size() - position; }
 

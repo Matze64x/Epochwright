@@ -15,6 +15,7 @@
 
 #include "formats/cem.hpp"
 #include "formats/graphics_table.hpp"
+#include "formats/object_table.hpp"
 #include "formats/ssa.hpp"
 #include "formats/sst.hpp"
 
@@ -71,6 +72,7 @@ void parse(std::string_view name, std::span<const std::byte> data)
 	if (name.ends_with(".sst")) formats::read_sst(data);
 	else if (name.ends_with(".cem")) formats::read_cem(data);
 	else if (name.ends_with("/dbgraphics.dat")) formats::read_graphics_table(data);
+	else if (name.ends_with("/dbobjects.dat")) formats::read_object_table(data);
 }
 
 // returns the number of entries that can't be read

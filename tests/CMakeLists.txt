@@ -12,6 +12,7 @@ add_executable(formats_tests
 	formats/byte_writer.cpp
 	formats/byte_writer.hpp
 	formats/cem_tests.cpp
+	formats/damage_tables_tests.cpp
 	formats/dcl_tests.cpp
 	formats/graphics_table_tests.cpp
 	formats/implode.cpp
@@ -19,6 +20,10 @@ add_executable(formats_tests
 	formats/object_table_tests.cpp
 	formats/ssa_tests.cpp
 	formats/sst_tests.cpp
+	formats/table_helpers.cpp
+	formats/table_helpers.hpp
+	formats/tech_tree_tests.cpp
+	formats/terrain_table_tests.cpp
 )
 target_include_directories(formats_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(formats_tests PRIVATE formats engine_options Catch2::Catch2WithMain)

@@ -1,0 +1,60 @@
+#include "formats/tech_tree.hpp"
+
+#include "formats/byte_reader.hpp"
+
+namespace formats
+{
+namespace
+{
+constexpr std::size_t name_byte_size = 100;
+constexpr std::size_t fixed_byte_size = 264;
+constexpr std::size_t id_offset = 104;
+constexpr std::size_t first_epoch_offset = 108;
+constexpr std::size_t last_epoch_offset = 112;
+constexpr std::size_t wood_offset = 124;
+constexpr std::size_t stone_offset = 128;
+constexpr std::size_t gold_offset = 136;
+constexpr std::size_t iron_offset = 144;
+constexpr std::size_t food_offset = 148;
+constexpr std::size_t duration_offset = 152;
+constexpr std::size_t button_id_offset = 176;
+
+TechEntry read_tech(ByteReader& reader)
+{
+	const std::span<const std::byte> fields = reader.read_bytes(fixed_byte_size);
+	const auto read_u32_at = [&](std::size_t offset) { return ByteReader(fields.subspan(offset)).read_u32(); };
+	TechEntry tech;
+	tech.name = ByteReader(fields).read_padded_string(name_byte_size);
+	tech.id = read_u32_at(id_offset);
+	tech.first_epoch = read_u32_at(first_epoch_offset);
+	tech.last_epoch = read_u32_at(last_epoch_offset);
+	tech.costs.food = read_u32_at(food_offset);
+	tech.costs.wood = read_u32_at(wood_offset);
+	tech.costs.stone = read_u32_at(stone_offset);
+	tech.costs.gold = read_u32_at(gold_offset);
+	tech.costs.iron = read_u32_at(iron_offset);
+	tech.duration_ms = read_u32_at(duration_offset);
+	tech.button_id = read_u32_at(button_id_offset);
+	// one at a time, so that a wrong count runs into the end of the data instead of allocating memory for it
+	const uint32_t producer_count = reader.read_u32();
+	for (uint32_t i = 0; i < producer_count; i++) tech.producer_ids.push_back(reader.read_u32());
+	return tech;
+}
+} // namespace
+
+std::vector<TechEpoch> read_tech_tree(std::span<const std::byte> data)
+{
+	ByteReader reader(data);
+	std::vector<TechEpoch> epochs;
+	while (reader.get_remaining() > 0)
+	{
+		// doesn't include the epoch's own entry
+		const uint32_t tech_count = reader.read_u32();
+		TechEpoch epoch;
+		epoch.advance = read_tech(reader);
+		for (uint32_t i = 0; i < tech_count; i++) epoch.techs.push_back(read_tech(reader));
+		epochs.push_back(std::move(epoch));
+	}
+	return epochs;
+}
+} // namespace formats

@@ -19,20 +19,90 @@ terminator, and 716 bytes of fields:
 Citizens use the alternative looks for their tasks: 3 hunts, 5 builds, 7 carries, 9 chops, 15 farms, 21 mines. Texts 11 and
 13 are the texture of the dead object, 17 to 29 also parts of the user interface.
 
-The fields start with the name again in 100 bytes, then the number that other tables use for the entry. The rest is not
-known yet.
+The fields start with the name again in 100 bytes, then a number, then the entry's index in the table, which `dbobjects` refers
+to. The rest is not known yet.
 
 ## dbobjects
 
 Units, buildings and everything else that can be on the map: 724 records of 1948 bytes, 612 of them in use. These columns
-are confirmed, mostly by the logs of the developers' own converter, which are in the archive as `db/converteroutput.log`
-and `db/converterverification.log`:
+are confirmed: by the logs of the developers' own converter, which are in the archive as `db/converteroutput.log` and
+`db/converterverification.log`, by the other tables, or by comparing groups of units:
 
 | Offset | Contents |
 |---|---|
 | 0 | name, 100 bytes with a terminating zero |
+| 104 | index in dbfamily |
 | 116 | object number, unique |
-| 236 | name of the unit AI script, 100 bytes with a terminating zero |
+| 120 | hit points |
+| 132 | attack range in map tiles, a 32 bit float; 0.5 for hand-to-hand fighters |
+| 136 | sight in map tiles, a float |
+| 140 | seconds between two attacks, a float |
+| 148 | speed, a float |
+| 188 | weapon type: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile; -1 for projectiles |
+| 192 | damage of an attack |
+| 196 | armor against each weapon type, six numbers |
+| 224 | attack class, the column in dbfamily; -1 for none |
+| 236 | name of the unit AI script, 64 bytes with a terminating zero |
+| 300 | index in dbgraphics; -1 for none |
 | 404 | size in map tiles |
-| 516 | radius for collisions, a 32 bit float |
+| 408 | resource: 2 food, 3 wood, 4 stone, 5 gold, 6 iron; 0 for none |
+| 412 | how much of it there is, a float. Buildings that only accept a resource have 0, and those that accept all have resource 1 |
+| 428 | population |
+| 472 | its name for the player, a string resource of `Language.dll` |
+| 516 | radius for collisions, a float |
+| 880 | sum of the costs in the tech tree |
 | 888 | number in the tech tree |
+
+Offset 108 is a class such as "archer" or "bomber", and 112 roughly the epoch, counted from 1; it differs from the tech tree's
+for some objects.
+
+## dbfamily and dbweapontohit
+
+How much of its damage an attack does, in percent. Both tables have a record per kind of defender: the name in 100 bytes, a
+number that nothing known refers to, the record's index, then a percentage per kind of attacker.
+
+- `dbfamily` has 55 families and 68 percentages, of which the first 60 are in use. The attacker's column is its attack class
+  from `dbobjects`, not its family. 0 means that it can't attack them at all: only a few classes have a value for aircraft or
+  submarines, and that of fishing boats has only one for fish.
+- `dbweapontohit` has the six weapon types on both sides. Shock takes 150 % from pierce, pierce from arrow and arrow from shock;
+  all others are 100 %.
+
+How the two percentages and the armor are combined is not known yet.
+
+## dbtechtree
+
+What can be built, trained or researched, one list per epoch until the end of the file. A list is a count, a record for advancing to
+the epoch, which is not counted, and then that many others. Most records are unused and have no name. A record has 264 bytes of
+fields, then a count and as many object numbers:
+
+| Offset | Contents |
+|---|---|
+| 0 | name, 100 bytes with a terminating zero |
+| 104 | tech number |
+| 108, 112 | first and last epoch in which it is available |
+| 124 | cost in wood |
+| 128 | cost in stone |
+| 136 | cost in gold |
+| 144 | cost in iron |
+| 148 | cost in food |
+| 152 | time to build, train or research it in milliseconds |
+| 172 | object number of what it creates, if it creates something |
+| 176 | number of the button in dbbuttons, which has it at offset 204 |
+| 264 | count and object numbers of those that offer it, such as the barracks for its soldiers |
+
+The name, tech number, epochs, button and producers of all 652 techs in the converter's log agree with this.
+
+## dbterrain
+
+What the ground looks like. The count, then per entry the path of its texture, as a length and as many characters without a
+terminator, and 204 bytes:
+
+| Offset | Contents |
+|---|---|
+| 0 | name, 100 bytes with a terminating zero |
+| 100 | terrain number |
+| 104 | the entry's index, or -1 if it is not in use |
+| 112 | its name for the player, a string resource of `Language.dll` |
+
+The textures come in several sizes or variants, whose files have a number after the path: `textures\BaseGrass_1` stands for
+`textures/basegrass_1_1.sst` to `textures/basegrass_1_4.sst`.

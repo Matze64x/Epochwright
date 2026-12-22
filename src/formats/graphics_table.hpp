@@ -22,7 +22,7 @@ struct GraphicsEntry
 	static constexpr std::size_t alternative_look_count = 14;
 
 	std::string name;
-	// how other tables refer to it; not unique, since unused entries share the number 0
+	// not what ObjectEntry::graphics_index refers to, which is the position in the table; unused entries share the number 0
 	uint32_t id;
 	Look look;
 	// while the object does something else, such as a citizen that carries wood

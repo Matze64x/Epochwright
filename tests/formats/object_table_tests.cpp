@@ -1,3 +1,4 @@
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -8,33 +9,50 @@
 #include "formats/byte_writer.hpp"
 #include "formats/error.hpp"
 #include "formats/object_table.hpp"
+#include "formats/table_helpers.hpp"
 
 namespace
 {
-void append_padding(std::vector<std::byte>& data, std::size_t end)
-{
-	while (data.size() < end) append_u8(data, 0xff);
-}
+constexpr uint32_t none = 0xffffffff;
 
-void append_padded_text(std::vector<std::byte>& data, std::string_view text)
+struct References
 {
-	const std::size_t end = data.size() + 100;
-	append(data, std::as_bytes(std::span(text)));
-	append_u8(data, 0);
-	// the game's tables have leftovers after the terminator
-	append_padding(data, end);
-}
+	uint32_t weapon_type = none;
+	uint32_t attack_class = none;
+	uint32_t graphics_index = none;
+	uint32_t resource_type = 0;
+};
 
-std::vector<std::byte> make_record(std::string_view name, uint32_t id)
+std::vector<std::byte> make_record(std::string_view name, uint32_t id, const References& references = {})
 {
 	std::vector<std::byte> record;
 	append_padded_text(record, name);
+	append_padding(record, 104);
+	append_u32(record, 13);
 	append_padding(record, 116);
 	append_u32(record, id);
+	append_u32(record, 135);
+	append_padding(record, 132);
+	append_f32(record, {0.5f, 4.0f, 2.0f});
+	append_padding(record, 148);
+	append_f32(record, {0.75f});
+	append_padding(record, 188);
+	append_u32(record, references.weapon_type);
+	append_u32(record, 8);
+	for (uint32_t i = 0; i < 6; i++) append_u32(record, 10 + i);
+	append_padding(record, 224);
+	append_u32(record, references.attack_class);
 	append_padding(record, 236);
-	append_padded_text(record, "Land");
+	append_padded_text(record, "Land", 64);
+	append_u32(record, references.graphics_index);
 	append_padding(record, 404);
 	append_u32(record, 3);
+	append_u32(record, references.resource_type);
+	append_f32(record, {500.0f});
+	append_padding(record, 428);
+	append_u32(record, 2);
+	append_padding(record, 472);
+	append_u32(record, 1145);
 	append_padding(record, 516);
 	append_f32(record, {0.75f});
 	append_padding(record, 888);
@@ -49,16 +67,54 @@ TEST_CASE("an object table has the confirmed columns")
 	std::vector<std::byte> data;
 	append_u32(data, 2);
 	append(data, make_record("", 0));
-	append(data, make_record("Somebody", 7));
+	append(data, make_record("Somebody", 7, {.weapon_type = 2, .attack_class = 48, .graphics_index = 58, .resource_type = 3}));
 	const std::vector<formats::ObjectEntry> entries = formats::read_object_table(data);
 	REQUIRE(entries.size() == 2);
 	CHECK(entries[0].name.empty());
 	CHECK(entries[1].name == "Somebody");
 	CHECK(entries[1].id == 7);
+	CHECK(entries[1].family_index == 13);
+	CHECK(entries[1].hit_points == 135);
+	CHECK(entries[1].attack_range == 0.5f);
+	CHECK(entries[1].sight_range == 4.0f);
+	CHECK(entries[1].attack_interval_seconds == 2.0f);
+	CHECK(entries[1].speed == 0.75f);
+	CHECK(entries[1].weapon_type == formats::WeaponType::Pierce);
+	CHECK(entries[1].attack_damage == 8);
+	CHECK(entries[1].armor == std::array<uint32_t, 6>{10, 11, 12, 13, 14, 15});
+	CHECK(entries[1].attack_class == 48);
+	CHECK(entries[1].graphics_index == 58);
 	CHECK(entries[1].ai_script_name == "Land");
 	CHECK(entries[1].tile_count == 3);
+	CHECK(entries[1].resource_type == formats::ResourceType::Wood);
+	CHECK(entries[1].resource_amount == 500.0f);
+	CHECK(entries[1].population == 2);
+	CHECK(entries[1].name_string_id == 1145);
 	CHECK(entries[1].collision_radius == 0.75f);
 	CHECK(entries[1].tech_id == 1007);
+}
+
+TEST_CASE("an object can lack a weapon, graphics and a resource")
+{
+	std::vector<std::byte> data;
+	append_u32(data, 2);
+	append(data, make_record("Nothing", 1));
+	append(data, make_record("Town center", 2, {.resource_type = 1}));
+	const std::vector<formats::ObjectEntry> entries = formats::read_object_table(data);
+	CHECK_FALSE(entries[0].weapon_type);
+	CHECK_FALSE(entries[0].attack_class);
+	CHECK_FALSE(entries[0].graphics_index);
+	CHECK_FALSE(entries[0].resource_type);
+	CHECK_FALSE(entries[1].resource_type);
+}
+
+TEST_CASE("an object table with unknown values is rejected")
+{
+	std::vector<std::byte> data;
+	append_u32(data, 1);
+	SECTION("weapon type") append(data, make_record("Somebody", 7, {.weapon_type = 6}));
+	SECTION("resource type") append(data, make_record("Somebody", 7, {.resource_type = 7}));
+	CHECK_THROWS_AS(formats::read_object_table(data), formats::FormatError);
 }
 
 TEST_CASE("an object table of the wrong size is rejected")

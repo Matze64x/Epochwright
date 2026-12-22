@@ -1,13 +1,26 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "formats/damage_tables.hpp"
+
 namespace formats
 {
+enum class ResourceType : uint32_t
+{
+	Food = 2,
+	Wood = 3,
+	Stone = 4,
+	Gold = 5,
+	Iron = 6
+};
+
 // Units, buildings and everything else on the map, from db/dbobjects.dat (see docs/formats/dat.md). It has only the columns
 // whose meaning is confirmed.
 struct ObjectEntry
@@ -16,10 +29,34 @@ struct ObjectEntry
 	std::string name;
 	// how other tables refer to it
 	uint32_t id;
+	// its entry in the family table, which decides how much damage it takes
+	uint32_t family_index;
+	uint32_t hit_points;
+	// distances are in map tiles
+	float attack_range;
+	float sight_range;
+	float attack_interval_seconds;
+	float speed;
+	// none for things that aren't meant to fight, such as projectiles
+	std::optional<WeaponType> weapon_type;
+	uint32_t attack_damage;
+	// against each type of weapon
+	std::array<uint32_t, weapon_type_count> armor;
+	// which of FamilyEntry::damage_percentages applies when it attacks
+	std::optional<uint32_t> attack_class;
+	// its entry in the graphics table; none if it is invisible
+	std::optional<uint32_t> graphics_index;
 	// the file in "unit ai scripts" that controls it, without the extension; empty if there is none
 	std::string ai_script_name;
 	// how many map tiles it takes up in each direction
 	uint32_t tile_count;
+	// what can be gathered from it, and how much; buildings that accept only this resource have it with an amount of 0
+	std::optional<ResourceType> resource_type;
+	float resource_amount;
+	// how much of the population limit it takes up
+	uint32_t population;
+	// its name for the player, in the game's Language.dll
+	uint32_t name_string_id;
 	float collision_radius;
 	// its entry in the tech tree
 	uint32_t tech_id;

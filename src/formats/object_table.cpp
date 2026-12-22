@@ -4,36 +4,87 @@
 
 #include "formats/byte_reader.hpp"
 #include "formats/error.hpp"
+#include "formats/fixed_records.hpp"
 
 namespace formats
 {
 namespace
 {
 constexpr std::size_t record_byte_size = 1948;
-constexpr std::size_t text_byte_size = 100;
+constexpr std::size_t name_byte_size = 100;
+constexpr std::size_t family_index_offset = 104;
 constexpr std::size_t id_offset = 116;
+constexpr std::size_t hit_points_offset = 120;
+constexpr std::size_t attack_range_offset = 132;
+constexpr std::size_t sight_range_offset = 136;
+constexpr std::size_t attack_interval_offset = 140;
+constexpr std::size_t speed_offset = 148;
+constexpr std::size_t weapon_type_offset = 188;
+constexpr std::size_t attack_damage_offset = 192;
+constexpr std::size_t armor_offset = 196;
+constexpr std::size_t attack_class_offset = 224;
 constexpr std::size_t ai_script_name_offset = 236;
+constexpr std::size_t ai_script_name_byte_size = 64;
+constexpr std::size_t graphics_index_offset = 300;
 constexpr std::size_t tile_count_offset = 404;
+constexpr std::size_t resource_type_offset = 408;
+constexpr std::size_t resource_amount_offset = 412;
+constexpr std::size_t population_offset = 428;
+constexpr std::size_t name_string_id_offset = 472;
 constexpr std::size_t collision_radius_offset = 516;
 constexpr std::size_t tech_id_offset = 888;
+
+constexpr uint32_t no_reference = 0xffffffff;
+
+std::optional<uint32_t> to_reference(uint32_t value)
+{
+	if (value == no_reference) return std::nullopt;
+	return value;
+}
+
+std::optional<WeaponType> to_weapon_type(uint32_t value)
+{
+	if (value == no_reference) return std::nullopt;
+	if (value >= weapon_type_count) throw FormatError(std::format("An object has the unknown weapon type {}", value));
+	return WeaponType(value);
+}
+
+std::optional<ResourceType> to_resource_type(uint32_t value)
+{
+	// 1 marks the buildings that accept every resource
+	if (value <= 1) return std::nullopt;
+	if (value > uint32_t(ResourceType::Iron)) throw FormatError(std::format("An object has the unknown resource type {}", value));
+	return ResourceType(value);
+}
 } // namespace
 
 std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
 {
-	ByteReader reader(data);
-	const uint32_t entry_count = reader.read_u32();
-	if (reader.get_remaining() != entry_count * record_byte_size) throw FormatError(std::format("The object table has {} bytes for {} entries", reader.get_remaining(), entry_count));
 	std::vector<ObjectEntry> entries;
-	entries.reserve(entry_count);
-	for (uint32_t i = 0; i < entry_count; i++)
+	for (const std::span<const std::byte> record : read_fixed_records(data, record_byte_size, "object"))
 	{
-		const std::span<const std::byte> record = reader.read_bytes(record_byte_size);
 		const auto read_at = [&](std::size_t offset) { return ByteReader(record.subspan(offset)); };
 		ObjectEntry entry;
-		entry.name = read_at(0).read_padded_string(text_byte_size);
+		entry.name = read_at(0).read_padded_string(name_byte_size);
 		entry.id = read_at(id_offset).read_u32();
-		entry.ai_script_name = read_at(ai_script_name_offset).read_padded_string(text_byte_size);
+		entry.family_index = read_at(family_index_offset).read_u32();
+		entry.hit_points = read_at(hit_points_offset).read_u32();
+		entry.attack_range = read_at(attack_range_offset).read_f32();
+		entry.sight_range = read_at(sight_range_offset).read_f32();
+		entry.attack_interval_seconds = read_at(attack_interval_offset).read_f32();
+		entry.speed = read_at(speed_offset).read_f32();
+		entry.weapon_type = to_weapon_type(read_at(weapon_type_offset).read_u32());
+		entry.attack_damage = read_at(attack_damage_offset).read_u32();
+		ByteReader armor_reader = read_at(armor_offset);
+		for (uint32_t& armor : entry.armor) armor = armor_reader.read_u32();
+		entry.attack_class = to_reference(read_at(attack_class_offset).read_u32());
+		entry.graphics_index = to_reference(read_at(graphics_index_offset).read_u32());
+		entry.ai_script_name = read_at(ai_script_name_offset).read_padded_string(ai_script_name_byte_size);
 		entry.tile_count = read_at(tile_count_offset).read_u32();
+		entry.resource_type = to_resource_type(read_at(resource_type_offset).read_u32());
+		entry.resource_amount = read_at(resource_amount_offset).read_f32();
+		entry.population = read_at(population_offset).read_u32();
+		entry.name_string_id = read_at(name_string_id_offset).read_u32();
 		entry.collision_radius = read_at(collision_radius_offset).read_f32();
 		entry.tech_id = read_at(tech_id_offset).read_u32();
 		entries.push_back(std::move(entry));

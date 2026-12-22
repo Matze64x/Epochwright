@@ -14,10 +14,13 @@
 #include <vector>
 
 #include "formats/cem.hpp"
+#include "formats/damage_tables.hpp"
 #include "formats/graphics_table.hpp"
 #include "formats/object_table.hpp"
 #include "formats/ssa.hpp"
 #include "formats/sst.hpp"
+#include "formats/tech_tree.hpp"
+#include "formats/terrain_table.hpp"
 
 namespace
 {
@@ -73,6 +76,10 @@ void parse(std::string_view name, std::span<const std::byte> data)
 	else if (name.ends_with(".cem")) formats::read_cem(data);
 	else if (name.ends_with("/dbgraphics.dat")) formats::read_graphics_table(data);
 	else if (name.ends_with("/dbobjects.dat")) formats::read_object_table(data);
+	else if (name.ends_with("/dbfamily.dat")) formats::read_family_table(data);
+	else if (name.ends_with("/dbweapontohit.dat")) formats::read_weapon_type_table(data);
+	else if (name.ends_with("/dbtechtree.dat")) formats::read_tech_tree(data);
+	else if (name.ends_with("/dbterrain.dat")) formats::read_terrain_table(data);
 }
 
 // returns the number of entries that can't be read

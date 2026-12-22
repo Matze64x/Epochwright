@@ -1,0 +1,49 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace formats
+{
+struct ResourceCosts
+{
+	uint32_t food;
+	uint32_t wood;
+	uint32_t stone;
+	uint32_t gold;
+	uint32_t iron;
+};
+
+// Something that a player can build, train or research, from db/dbtechtree.dat (see docs/formats/dat.md). It has only the
+// columns whose meaning is confirmed.
+struct TechEntry
+{
+	// empty for unused entries
+	std::string name;
+	// ObjectEntry::tech_id refers to it
+	uint32_t id;
+	// it is available from the first to the last of these epochs
+	uint32_t first_epoch;
+	uint32_t last_epoch;
+	ResourceCosts costs;
+	// how long it takes to build, train or research
+	uint32_t duration_ms;
+	// its entry in dbbuttons
+	uint32_t button_id;
+	// the ObjectEntry::id of those that offer it, such as the barracks for its soldiers
+	std::vector<uint32_t> producer_ids;
+};
+
+struct TechEpoch
+{
+	// advancing to the epoch
+	TechEntry advance;
+	// what first becomes available in it
+	std::vector<TechEntry> techs;
+};
+
+std::vector<TechEpoch> read_tech_tree(std::span<const std::byte> data);
+} // namespace formats

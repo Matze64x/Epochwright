@@ -3,9 +3,13 @@ add_library(formats STATIC
 	byte_reader.hpp
 	cem.cpp
 	cem.hpp
+	damage_tables.cpp
+	damage_tables.hpp
 	dcl.cpp
 	dcl.hpp
 	error.hpp
+	fixed_records.cpp
+	fixed_records.hpp
 	graphics_table.cpp
 	graphics_table.hpp
 	object_table.cpp
@@ -14,6 +18,10 @@ add_library(formats STATIC
 	ssa.hpp
 	sst.cpp
 	sst.hpp
+	tech_tree.cpp
+	tech_tree.hpp
+	terrain_table.cpp
+	terrain_table.hpp
 )
 target_include_directories(formats PUBLIC "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(formats PRIVATE engine_options)

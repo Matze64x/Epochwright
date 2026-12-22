@@ -57,6 +57,11 @@ struct Entity
 	uint32_t approach_attempts = 0;
 	// as long as it goes after an attacker, no matter how far away
 	uint32_t revenge_ticks = 0;
+	// for those with ammunition
+	uint32_t attacks_left = 0;
+	uint32_t rearm_ticks = 0;
+	// goes on with its order when it has all of it again
+	bool is_rearming = false;
 
 	// for workers
 	std::optional<Resource> carried_resource;
@@ -171,6 +176,9 @@ public:
 	bool can_reach(const Entity& entity, const Entity& target) const;
 	// or convert, for those who do
 	bool can_attack(const Entity& attacker, const Entity& target) const;
+	// whether one more could work there, or this one does already
+	bool has_room_for_worker(EntityId target, EntityId worker) const;
+	uint32_t count_workers(EntityId target) const;
 	bool can_reach(const Entity& entity, Vec2 position, uint32_t size) const;
 	// The points that a moving unit still goes to, in straight lines; the last one is its destination. Others may push it aside.
 	std::vector<Vec2> get_way(const Entity& entity) const;
@@ -233,6 +241,11 @@ private:
 	void set_order(Entity& entity, Order order, EntityId target = 0);
 	void update_unit(EntityId id);
 	void update_attack(Entity& entity);
+	// returns whether it is busy with that
+	bool update_rearming(Entity& entity);
+	std::optional<EntityId> find_closest_rearming_building(const Entity& entity) const;
+	// or on another one of the same kind close to it if there is no room; returns whether it found a place
+	bool start_gathering(EntityId worker, EntityId target);
 	void update_gathering(Entity& entity);
 	void update_construction(EntityId id);
 	void update_boarding(EntityId id);

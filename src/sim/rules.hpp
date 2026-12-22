@@ -87,6 +87,8 @@ struct EntityType
 	uint32_t size = 0;
 	// others can't walk over it
 	bool is_obstacle = false;
+	// how many cells along the second axis have to stay free of buildings and obstacles next to it, as wide as it is
+	uint32_t runway_length = 0;
 
 	// 0 for what can't be attacked
 	uint32_t hit_points = 0;
@@ -103,6 +105,12 @@ struct EntityType
 	uint32_t family = 0;
 	uint32_t attack_class = 0;
 	Fixed sight_range;
+	// how often it can attack until it has to go back to a building that rearms it; 0 is endless
+	uint32_t ammunition = 0;
+	// for one more attack
+	uint32_t ticks_to_rearm = 0;
+	// a building that does this
+	bool rearms = false;
 
 	bool is_building = false;
 	// can gather and build
@@ -110,6 +118,8 @@ struct EntityType
 	// what workers get from it, and how much there is; 0 is endless
 	std::optional<Resource> resource;
 	uint32_t resource_amount = 0;
+	// how many can work there at once; 0 for any number
+	uint32_t max_workers = 0;
 	// what workers can bring to it
 	std::array<bool, resource_count> accepts{};
 	uint32_t population = 0;

@@ -30,13 +30,13 @@ uint64_t hash_setup(const Setup& setup)
 	{
 		hash.add(uint64_t(type.medium));
 		for (const Fixed value : {type.speed, type.turn_rate, type.radius, type.attack_range, type.splash_radius, type.sight_range}) hash.add(value);
-		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population, type.capacity}) hash.add(value);
+		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population, type.capacity, type.runway_length, type.max_workers, type.ammunition, type.ticks_to_rearm}) hash.add(value);
 		for (const bool value : {type.is_obstacle, type.is_building, type.is_worker, type.is_unique}) hash.add(value);
 		for (const uint32_t value : type.armor) hash.add(value);
 		for (const bool value : type.accepts) hash.add(value);
 		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
 		hash.add(type.improvement ? uint64_t(*type.improvement) + 1 : 0);
-		for (const bool value : {type.converts, type.is_house, type.is_gate, type.is_wonder}) hash.add(value);
+		for (const bool value : {type.converts, type.is_house, type.is_gate, type.is_wonder, type.rearms}) hash.add(value);
 		for (const Aura& aura : type.auras)
 		{
 			hash.add(uint64_t(aura.kind));
@@ -247,21 +247,22 @@ bool World::can_build_at(const EntityType& type, Vec2 position) const
 	const int64_t first_x = first.x.floor();
 	const int64_t first_y = first.y.floor();
 	const Terrain kind = type.medium == Medium::Water ? Terrain::Water : Terrain::Land;
-	for (int64_t y = first_y; y < first_y + type.size; y++)
+	const int64_t length = int64_t(type.size) + type.runway_length;
+	for (int64_t y = first_y; y < first_y + length; y++)
 	{
 		for (int64_t x = first_x; x < first_x + type.size; x++)
 		{
 			if (!grid.is_free(x, y, kind)) return false;
 		}
 	}
-	// some are no obstacles, such as farms
+	// some are no obstacles, such as farms and runways
 	for (const EntityId id : buildings)
 	{
 		const EntityType& other = get_type(entities[id]);
 		const Vec2 other_first = get_first_cell(entities[id].position, other.size);
 		const int64_t x = other_first.x.floor();
 		const int64_t y = other_first.y.floor();
-		if (entities[id].is_alive && x < first_x + type.size && first_x < x + other.size && y < first_y + type.size && first_y < y + other.size) return false;
+		if (entities[id].is_alive && x < first_x + type.size && first_x < x + other.size && y < first_y + length && first_y < y + other.size + other.runway_length) return false;
 	}
 	if (kind == Terrain::Land) return true;
 	// workers have to reach it from the coast
@@ -353,6 +354,9 @@ uint64_t World::get_hash() const
 		hash.add(entity.next_path_tick);
 		hash.add(entity.approach_attempts);
 		hash.add(entity.revenge_ticks);
+		hash.add(entity.attacks_left);
+		hash.add(entity.rearm_ticks);
+		hash.add(entity.is_rearming);
 		hash.add(entity.carried_resource ? uint64_t(*entity.carried_resource) + 1 : 0);
 		hash.add(entity.carried_amount);
 		hash.add(entity.is_returning);
@@ -394,6 +398,7 @@ EntityId World::add_entity(uint32_t type_index, PlayerId player, Vec2 position, 
 	entity.previous_facing = facing;
 	entity.hit_points = type.hit_points;
 	entity.resource_left = type.resource_amount;
+	entity.attacks_left = type.ammunition;
 	entity.destination = position;
 	entity.waypoint = position;
 	entities.push_back(std::move(entity));

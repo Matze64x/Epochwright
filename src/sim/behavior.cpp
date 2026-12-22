@@ -36,6 +36,8 @@ constexpr Fixed boarding_range = Fixed::from_int(2);
 constexpr Fixed landing_range = Fixed::from_int(4);
 // a unit on the way to a transport looks that often where it is
 constexpr uint64_t ticks_between_boarding_paths = 2 * ticks_per_second;
+// how close to an airport aircraft get new ammunition
+constexpr Fixed rearming_range = Fixed::from_int(3);
 constexpr uint32_t ticks_to_convert = 6 * ticks_per_second;
 constexpr uint32_t ticks_between_conversions = 30 * ticks_per_second;
 } // namespace
@@ -51,6 +53,7 @@ void World::set_order(Entity& entity, Order order, EntityId target)
 	entity.next_path_tick = 0;
 	entity.approach_attempts = 0;
 	entity.revenge_ticks = 0;
+	entity.is_rearming = false;
 	if (order != Order::Gather) entity.is_returning = false;
 }
 
@@ -62,6 +65,7 @@ void World::update_unit(EntityId id)
 	if (entity.revenge_ticks > 0) entity.revenge_ticks--;
 	if (!type.auras.empty() && (tick_count + id) % ticks_per_second == 0) heal_around(entity);
 	const bool looks_around = type.damage > 0 && (tick_count + id) % ticks_between_looks == 0;
+	if (type.ammunition > 0 && update_rearming(entity)) return;
 	switch (entity.order)
 	{
 	case Order::Idle:
@@ -93,6 +97,57 @@ void World::update_unit(EntityId id)
 		update_unloading(id);
 		break;
 	}
+}
+
+bool World::update_rearming(Entity& entity)
+{
+	const EntityType& type = get_type(entity);
+	if (entity.attacks_left >= type.ammunition || entity.order == Order::Move)
+	{
+		entity.rearm_ticks = 0;
+		if (!std::exchange(entity.is_rearming, false) || entity.order != Order::AttackMove || !entity.attack_move_destination) return false;
+		move_to(entity, *entity.attack_move_destination);
+		return false;
+	}
+	if (entity.order != Order::Idle && !entity.is_rearming && entity.attacks_left > 0) return false;
+	const std::optional<EntityId> base = find_closest_rearming_building(entity);
+	if (!base)
+	{
+		if (entity.attacks_left == 0 && entity.order != Order::Idle) set_order(entity, Order::Idle);
+		return false;
+	}
+	if (get_distance(entity, entities[*base]) <= rearming_range)
+	{
+		if (entity.is_moving) stop(entity);
+		if (++entity.rearm_ticks >= type.ticks_to_rearm)
+		{
+			entity.rearm_ticks = 0;
+			entity.attacks_left++;
+		}
+		// it stays there until it has everything
+		entity.is_rearming = true;
+		return true;
+	}
+	if (entity.attacks_left > 0 && !entity.is_rearming) return false;
+	if (!entity.is_moving || !entity.is_rearming) move_to(entity, entities[*base].position);
+	entity.is_rearming = true;
+	return true;
+}
+
+std::optional<EntityId> World::find_closest_rearming_building(const Entity& entity) const
+{
+	std::optional<EntityId> best;
+	Fixed closest;
+	for (const EntityId id : buildings)
+	{
+		const Entity& building = entities[id];
+		if (!building.is_alive || building.ticks_to_build > 0 || !get_type(building).rearms || players[building.player].team != players[entity.player].team) continue;
+		const Fixed distance = get_distance(entity, building);
+		if (best && distance >= closest) continue;
+		best = id;
+		closest = distance;
+	}
+	return best;
 }
 
 void World::update_attack(Entity& entity)
@@ -230,7 +285,10 @@ void World::update_construction(EntityId id)
 		closest = distance;
 	}
 	if (next) set_order(entity, Order::Build, *next);
-	else if (is_complete && type.resource) set_order(entity, Order::Gather, finished);
+	else if (is_complete && type.resource)
+	{
+		if (!start_gathering(id, finished)) set_order(entity, Order::Idle);
+	}
 	else
 	{
 		set_order(entity, Order::Idle);
@@ -368,6 +426,7 @@ void World::update_building(EntityId id)
 
 bool World::look_for_enemy(Entity& entity, Fixed range, bool only_units)
 {
+	if (get_type(entity).ammunition > 0 && entity.attacks_left == 0) return false;
 	std::optional<EntityId> best;
 	Fixed closest = range;
 	// units first, as they fight back
@@ -419,6 +478,7 @@ void World::strike(Entity& attacker, EntityId target_id)
 {
 	const EntityType& type = get_type(attacker);
 	attacker.ticks_until_attack = std::max(type.ticks_between_attacks, 1u);
+	if (attacker.attacks_left > 0) attacker.attacks_left--;
 	// what is around the target gets hit as well
 	std::vector<EntityId> others;
 	if (type.splash_radius > Fixed())
@@ -564,11 +624,31 @@ std::optional<EntityId> World::find_closest_resource(const Entity& entity, Resou
 		// workers on land don't fish, and the other way around
 		if ((type.medium == Medium::Water) != (get_type(entity).medium == Medium::Water)) continue;
 		const Fixed distance = get_length(other.position - around);
-		if (distance >= closest || !can_reach(entity, other)) continue;
+		if (distance >= closest || !can_reach(entity, other) || !has_room_for_worker(id, EntityId(&entity - entities.data()))) continue;
 		best = id;
 		closest = distance;
 	}
 	return best;
+}
+
+uint32_t World::count_workers(EntityId target) const
+{
+	return uint32_t(std::ranges::count_if(movable_entities, [&](EntityId id) { return entities[id].is_on_map() && entities[id].order == Order::Gather && entities[id].target == target; }));
+}
+
+bool World::has_room_for_worker(EntityId target, EntityId worker) const
+{
+	const uint32_t max_workers = get_type(entities[target]).max_workers;
+	if (max_workers == 0 || (entities[worker].order == Order::Gather && entities[worker].target == target)) return true;
+	return count_workers(target) < max_workers;
+}
+
+bool World::start_gathering(EntityId worker, EntityId target)
+{
+	Entity& entity = entities[worker];
+	const std::optional<EntityId> place = has_room_for_worker(target, worker) ? target : find_closest_resource(entity, *get_type(entities[target]).resource, entities[target].position);
+	if (place) set_order(entity, Order::Gather, *place);
+	return place.has_value();
 }
 
 bool World::approach(Entity& entity, const Entity& target, Fixed range)

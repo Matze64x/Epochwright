@@ -65,8 +65,8 @@ TEST_CASE("a replay leads to the same game")
 	CHECK(!sim::find_difference(setup, replay));
 
 	// The same on every machine and with every compiler. This has to be updated whenever the rules of the simulation change.
-	CHECK(replay.checkpoints[0].hash == 0x8e0cfbae66de2167);
-	CHECK(replay.checkpoints[5].hash == 0x3619e9eb0bd71dd4);
+	CHECK(replay.checkpoints[0].hash == 0xd6e1daf8250dd390);
+	CHECK(replay.checkpoints[5].hash == 0xb49381846f151067);
 }
 
 TEST_CASE("a replay notices a different game")

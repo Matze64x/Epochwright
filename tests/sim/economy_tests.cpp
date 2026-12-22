@@ -314,3 +314,60 @@ TEST_CASE("cheats do what the rules don't allow")
 	CHECK(world.get_players()[1].is_defeated);
 	CHECK(world.get_players()[1].population == 0);
 }
+
+TEST_CASE("only some can work on a farm, the others look for another one")
+{
+	sim::Setup setup = make_town();
+	setup.rules.types[farm].max_workers = 2;
+	const EntityId farm_id = add_entity(setup, farm, {Fixed::from_int(16), Fixed::from_int(10)});
+	std::vector<EntityId> workers;
+	for (int i = 0; i < 3; i++) workers.push_back(add_entity(setup, worker, at(14, 9 + i)));
+	SECTION("there is none")
+	{
+		World world(setup);
+		run(world, {sim::InteractCommand{.player = 1, .entities = workers, .target = farm_id}}, 100);
+		CHECK(world.count_workers(farm_id) == 2);
+		CHECK(world.get_entities()[workers[2]].order == sim::Order::Idle);
+		CHECK(!world.has_room_for_worker(farm_id, workers[2]));
+		CHECK(world.has_room_for_worker(farm_id, workers[0]));
+		// somebody else can take the place of whoever leaves
+		run(world, {sim::StopCommand{.player = 1, .entities = {workers[0]}}}, 1);
+		run(world, {sim::InteractCommand{.player = 1, .entities = {workers[2]}, .target = farm_id}}, 100);
+		CHECK(world.get_entities()[workers[2]].target == farm_id);
+		CHECK(world.count_workers(farm_id) == 2);
+	}
+	SECTION("there is one")
+	{
+		const EntityId other_id = add_entity(setup, farm, {Fixed::from_int(20), Fixed::from_int(10)});
+		World world(setup);
+		run(world, {sim::InteractCommand{.player = 1, .entities = workers, .target = farm_id}}, 100);
+		CHECK(world.count_workers(farm_id) == 2);
+		CHECK(world.count_workers(other_id) == 1);
+	}
+}
+
+TEST_CASE("nothing is built on a runway")
+{
+	sim::Setup setup = make_town();
+	add_entity(setup, tree, at(20, 26), 0);
+	sim::EntityType airport_type = make_building(2);
+	airport_type.runway_length = 4;
+	setup.rules.types.push_back(airport_type);
+	const uint32_t airport = uint32_t(setup.rules.types.size()) - 1;
+	add_entity(setup, airport, {Fixed::from_int(16), Fixed::from_int(16)});
+	const World world(setup);
+	const sim::EntityType& house_type = setup.rules.types[house];
+	CHECK(!world.can_build_at(house_type, at(15, 17)));
+	CHECK(!world.can_build_at(house_type, at(16, 20)));
+	CHECK(world.can_build_at(house_type, at(16, 21)));
+	CHECK(world.can_build_at(house_type, at(17, 20)));
+	CHECK(world.can_build_at(house_type, at(16, 14)));
+	// units can walk over it
+	CHECK(world.get_grid().is_free(16, 18, sim::Terrain::Land));
+	// the tree would be on it, then the map would end
+	const auto can_build = [&](int64_t x, int64_t y) { return world.can_build_at(airport_type, {Fixed::from_int(x), Fixed::from_int(y)}); };
+	CHECK(!can_build(21, 22));
+	CHECK(can_build(21, 20));
+	CHECK(can_build(25, 25));
+	CHECK(!can_build(25, 26));
+}

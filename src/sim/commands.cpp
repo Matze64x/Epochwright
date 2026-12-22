@@ -77,7 +77,7 @@ void World::execute(const InteractCommand& command)
 		}
 		else if (!type.is_worker) continue;
 		else if (target.player == command.player && target_type.is_building && (target.ticks_to_build > 0 || target.hit_points < target_type.hit_points)) set_order(entity, Order::Build, command.target);
-		else if (target_type.resource && (target_type.medium == Medium::Water) == (type.medium == Medium::Water) && (target.player == 0 || target.player == command.player)) set_order(entity, Order::Gather, command.target);
+		else if (target_type.resource && (target_type.medium == Medium::Water) == (type.medium == Medium::Water) && (target.player == 0 || target.player == command.player)) start_gathering(id, command.target);
 		else if (target.player == command.player && entity.carried_resource && entity.carried_amount > 0 && target_type.accepts[std::size_t(*entity.carried_resource)])
 		{
 			// afterwards it goes on with what it did

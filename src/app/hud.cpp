@@ -314,6 +314,8 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	}
 	if (const uint32_t morale = type.speed > sim::Fixed() ? state.world.get_morale(entity) : 0; morale > 0) add_line(std::format("Morale +{}", morale), dim_text_color);
 	if (type.damage > 0) add_line(std::format("Attack {}", type.damage), dim_text_color);
+	if (type.ammunition > 0) add_line(std::format("Bombs {} / {}{}", entity.attacks_left, type.ammunition, entity.is_rearming ? ", getting new ones" : ""), dim_text_color);
+	if (type.max_workers > 0 && entity.ticks_to_build == 0) add_line(std::format("Workers {} / {}", state.world.count_workers(state.selection[0]), type.max_workers), dim_text_color);
 	if (entity.carried_amount > 0 && entity.carried_resource) add_line(std::format("Carries {} {}", entity.carried_amount, resource_names[std::size_t(*entity.carried_resource)]), dim_text_color);
 	if (type.resource && type.resource_amount > 0) add_line(std::format("{} {}", entity.resource_left, resource_names[std::size_t(*type.resource)]), dim_text_color);
 	if (entity.ticks_to_build > 0) add_line(std::format("Under construction, {} %", 100 - 100 * uint64_t(entity.ticks_to_build) / entity.total_ticks_to_build), dim_text_color);

@@ -460,33 +460,42 @@ void ComputerPlayer::assign_workers(const World& world, Overview& overview, std:
 	const std::vector<EntityType>& types = world.get_rules().types;
 	const std::array<uint32_t, sim::resource_count> gatherer_weights = get_gatherer_weights(world);
 	const Vec2 town = entities[overview.center.value_or(overview.idle_workers[0])].position;
-	// the closest ones to the town
-	std::array<std::optional<EntityId>, sim::resource_count> closest;
-	std::array<Fixed, sim::resource_count> distances;
-	distances.fill(max_resource_distance);
+	// with room for more, the closest ones to the town first
+	struct Source
+	{
+		Fixed distance;
+		EntityId id;
+		uint32_t room;
+	};
+	std::array<std::vector<Source>, sim::resource_count> sources;
 	for (EntityId id = 0; id < entities.size(); id++)
 	{
 		const Entity& entity = entities[id];
 		const EntityType& type = types[entity.type];
 		if (!type.resource || !entity.is_alive || entity.ticks_to_build > 0 || type.medium != sim::Medium::Land || (entity.player != 0 && entity.player != player)) continue;
-		const std::size_t resource = std::size_t(*type.resource);
+		std::vector<Source>& others = sources[std::size_t(*type.resource)];
 		const Fixed distance = sim::get_length(entity.position - town);
-		if (distance >= distances[resource] || !world.can_reach(entities[overview.idle_workers[0]], entity)) continue;
-		closest[resource] = id;
-		distances[resource] = distance;
+		// one with endless room is enough
+		if (distance >= max_resource_distance || std::ranges::any_of(others, [&](const Source& other) { return other.room == UINT32_MAX && other.distance <= distance; })) continue;
+		const uint32_t worker_count = type.max_workers > 0 ? world.count_workers(id) : 0;
+		if ((type.max_workers > 0 && worker_count >= type.max_workers) || !world.can_reach(entities[overview.idle_workers[0]], entity)) continue;
+		others.push_back({.distance = distance, .id = id, .room = type.max_workers > 0 ? type.max_workers - worker_count : UINT32_MAX});
 	}
+	for (std::vector<Source>& others : sources) std::ranges::stable_sort(others, {}, &Source::distance);
 	for (const EntityId worker : overview.idle_workers)
 	{
 		std::optional<std::size_t> best;
 		for (std::size_t i = 0; i < sim::resource_count; i++)
 		{
-			if (!closest[i]) continue;
+			if (sources[i].empty()) continue;
 			// the fewest workers for how much it matters
 			if (!best || (overview.gatherer_counts[i] + 1) * gatherer_weights[*best] < (overview.gatherer_counts[*best] + 1) * gatherer_weights[i]) best = i;
 		}
 		if (!best) return;
 		overview.gatherer_counts[*best]++;
-		commands.push_back(sim::InteractCommand{.player = player, .entities = {worker}, .target = *closest[*best]});
+		Source& source = sources[*best].front();
+		commands.push_back(sim::InteractCommand{.player = player, .entities = {worker}, .target = source.id});
+		if (source.room != UINT32_MAX && --source.room == 0) sources[*best].erase(sources[*best].begin());
 	}
 	overview.idle_workers.clear();
 }

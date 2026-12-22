@@ -23,6 +23,13 @@ sim::Fixed to_fixed(float value)
 	return sim::Fixed::from_raw(std::llround(double(value) * double(int64_t(1) << sim::Fixed::fraction_bits)));
 }
 
+// our own choice
+constexpr uint32_t bombs_per_flight = 10;
+constexpr double seconds_per_bomb = 1.0;
+constexpr double seconds_per_nuclear_bomb = 30.0;
+// that of the model, beyond the cells in the table
+constexpr uint32_t airport_runway_length = 6;
+
 // The table doesn't seem to tell, but every kind of unit has its own AI scripts.
 sim::Medium get_medium(std::string_view script_name)
 {
@@ -156,6 +163,19 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 	{
 		type.resource = sim::Resource::Wood;
 		type.resource_amount = 400;
+	}
+	// one for each of its cells
+	if (is_building && type.resource) type.max_workers = object.tile_count * object.tile_count;
+	if (object.ai_script_name == "Bomber" && type.damage > 0)
+	{
+		const bool is_nuclear = object.name.contains("BomberNuc");
+		type.ammunition = is_nuclear ? 1 : bombs_per_flight;
+		type.ticks_to_rearm = to_ticks(is_nuclear ? seconds_per_nuclear_bomb : seconds_per_bomb);
+	}
+	if (object.ai_script_name == "Airport")
+	{
+		type.rearms = true;
+		type.runway_length = airport_runway_length;
 	}
 	// what grows or lies around can't be attacked
 	if (!is_building && speed == sim::Fixed()) type.hit_points = 0;

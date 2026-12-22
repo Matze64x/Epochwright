@@ -388,6 +388,11 @@ std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId ta
 		if (is_own_building && (target.ticks_to_build > 0 || target.hit_points < type.hit_points)) return FoundOrder{.pointer = Pointer::Build, .target = target_id, .problem = {}};
 		const bool is_source = type.resource && (target.player == player || target.player == 0) && (type.medium == sim::Medium::Water) == (own_type.medium == sim::Medium::Water);
 		const bool is_storage = is_own_building && entity.carried_amount > 0 && entity.carried_resource && type.accepts[std::size_t(*entity.carried_resource)];
+		if (is_source && !is_storage && !world.has_room_for_worker(target_id, id))
+		{
+			if (!best) best = FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = std::format("Only {} citizens can work there", type.max_workers)};
+			continue;
+		}
 		if (is_source || is_storage) return FoundOrder{.pointer = Pointer::Gather, .target = target_id, .problem = {}};
 	}
 	return best;
@@ -736,7 +741,7 @@ void GameView::level_ground()
 		if (leveled_entities[i] || !entity.is_on_map() || !type.is_building || type.size < 2 || type.medium == sim::Medium::Water || !fog.is_visible(sim::EntityId(i)) || !fog.is_seen_now(entity)) continue;
 		leveled_entities[i] = true;
 		const glm::ivec2 lower = glm::max(glm::ivec2(glm::round(to_vec2(entity.position) - float(type.size) / 2.0f)), glm::ivec2(0));
-		const glm::ivec2 upper = glm::min(lower + int(type.size), glm::ivec2(int(terrain.size)));
+		const glm::ivec2 upper = glm::min(lower + glm::ivec2(int(type.size), int(type.size + type.runway_length)), glm::ivec2(int(terrain.size)));
 		// other buildings that share corners keep theirs
 		float sum = 0.0f;
 		float leveled_sum = 0.0f;

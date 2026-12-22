@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+A modern engine for Empire Earth (2001) that reads the user's own copy of the game. Windows is the primary target; it is
+developed on Linux. "engine" is a placeholder name.
+
+## Ground rules
+
+- Nothing of the original game goes into git: no game files, no extracted assets, no decompiled code. `Spiele.7z` and
+  `gamedata/` are ignored; keep it that way and check the staged files before every commit.
+- What the original executable teaches us is written down in our own words, and the code is written from those notes, not
+  translated from the disassembly.
+- The original is a reference, not a specification. Improving behavior, physics or AI is welcome, as is designing our own
+  solution where the original can't be worked out.
+- Only the first game is a target, not the expansion or the sequels.
+
+## Committing
+
+Claude commits here on its own: one self-contained, working change per commit. Never push. The same goes for the vkte
+submodule (below).
+
+## Structure
+
+- `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
+- `src/app`: the executable; options and main loop.
+- `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
+
+Add a library (own directory, own CMake target) when its first code exists, not before. The simulation will be
+deterministic: fixed tick, no floating point, no rendering, no wall clock.
+
+## vkte
+
+Gaps in vkte are fixed directly in the submodule, on its branch `engine`, one commit per change so that the user can port
+them to `~/Projects/vkTurboEngine` by hand. Existing behavior stays the default, since other apps use vkte. Its commits are
+not pushed: a fresh clone of this repo can't check out the pinned commit until the user has ported and pushed them.
+
+## Building and checking
+
+```sh
+cmake --preset debug && cmake --build --preset debug      # own code with ASan and UBSan
+cmake --preset release && cmake --build --preset release
+```
+
+The first build compiles Slang and takes several minutes; later ones are fast. To check rendering without watching:
+
+```sh
+./build/debug/src/app/engine --validation --frames 60 --screenshot .claude/scratchpad/frame.ppm
+```
+
+Validation messages appear on the console as `Vulkan: ...`; there must be none. Test on both GPUs of the laptop with
+`--gpu NVIDIA` and `--gpu Intel`.
+
+Always run the app with a timeout (`timeout -k 5 40 ...`). Present with mailbox, not FIFO: on Wayland a FIFO present blocks
+for as long as the window isn't visible, which freezes the whole process.

@@ -1,0 +1,3 @@
+[submodule "dependencies/vkTurboEngine"]
+	path = dependencies/vkTurboEngine
+	url = git@github.com:Matze64x/vkTurboEngine.git

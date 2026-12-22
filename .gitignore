@@ -1,0 +1,18 @@
+# original game files and anything unpacked from them never go into git
+*.7z
+/gamedata/
+*.ssa
+*.sst
+*.cem
+*.bik
+
+# local notes, plans, scratch files
+/.claude/
+
+# build output and files written at runtime
+/build*/
+/.cache/
+/compile_commands.json
+*.log
+imgui.ini
+vkte_key_remap

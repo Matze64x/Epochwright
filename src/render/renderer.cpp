@@ -1,0 +1,254 @@
+#include "render/renderer.hpp"
+
+#include <cstddef>
+#include <fstream>
+#include <stdexcept>
+
+#include "vkte/image.hpp"
+#include "vkte/vkte_log.hpp"
+
+namespace render
+{
+namespace
+{
+constexpr std::array<float, 4> background_color{0.05f, 0.08f, 0.12f, 1.0f};
+
+// FIFO would block for as long as the window isn't visible on Wayland, and the whole game with it
+constexpr vkte::PresentSettings present_settings{.mode = vk::PresentModeKHR::eMailbox, .limit_to_refresh_rate = true};
+
+vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
+{
+	vkte::EngineSettings engine_settings;
+	engine_settings.window_title = settings.window_title;
+	engine_settings.window_width = settings.window_width;
+	engine_settings.window_height = settings.window_height;
+	engine_settings.present_settings = present_settings;
+	engine_settings.features.swapchain = true;
+	engine_settings.features.khronos_validation = settings.validation;
+	engine_settings.features.synchronization_validation = settings.validation;
+	engine_settings.features.device_selection.mode = vkte::DeviceSelection::Mode::Automatic;
+	engine_settings.features.device_selection.preferred_name = settings.gpu_name;
+	return engine_settings;
+}
+} // namespace
+
+Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings(settings))
+{
+	for (FrameResources& frame : frames)
+	{
+		frame.image_available = engine.add_semaphore();
+		frame.command_buffer = engine.get_command().add_command_buffer(QueueFamilyFlags::Graphics);
+	}
+	ensure_render_finished_semaphores();
+}
+
+Renderer::~Renderer()
+{
+	engine.wait_idle();
+}
+
+bool Renderer::draw_frame(const std::function<void()>& draw_debug_ui)
+{
+	if (resize_requested && !resize()) return false;
+
+	const FrameResources& frame = frames[engine.get_current_frame()];
+	engine.begin_frame();
+	const std::optional<uint32_t> image_idx = acquire_image(frame);
+	if (!image_idx)
+	{
+		engine.end_frame();
+		return false;
+	}
+
+	std::optional<vkte::ResourceHandle> screenshot_buffer;
+	if (screenshot_path) screenshot_buffer = create_screenshot_buffer();
+
+	vkte::Command& command = engine.get_command();
+	const vk::CommandBuffer cb = command.begin(frame.command_buffer);
+	record(cb, *image_idx, draw_debug_ui, screenshot_buffer);
+	cb.end();
+
+	const vk::SemaphoreSubmitInfo wait_info(engine.get(frame.image_available), 0, vk::PipelineStageFlagBits2::eColorAttachmentOutput);
+	const vk::SemaphoreSubmitInfo signal_info(engine.get(render_finished[*image_idx]), 0, vk::PipelineStageFlagBits2::eAllCommands);
+	const vk::CommandBufferSubmitInfo command_buffer_info(cb);
+	command.submit_graphics(vk::SubmitInfo2({}, wait_info, command_buffer_info, signal_info));
+	present(*image_idx);
+
+	if (screenshot_buffer)
+	{
+		engine.wait_idle();
+		write_screenshot(*screenshot_buffer, *screenshot_path);
+		engine.get_storage().destroy(*screenshot_buffer);
+		screenshot_path.reset();
+	}
+	engine.end_frame();
+	return true;
+}
+
+std::string Renderer::get_gpu_name() const
+{
+	return engine.get_physical_device_properties().deviceName.data();
+}
+
+vk::Extent2D Renderer::get_resolution()
+{
+	return engine.get_swapchain().get_extent();
+}
+
+bool Renderer::resize()
+{
+	// a minimized window has no size that a swapchain could have
+	const vk::Extent2D window_size = engine.get_window().get_pixel_size();
+	if (window_size.width == 0 || window_size.height == 0) return false;
+	engine.wait_idle();
+	engine.resize(present_settings);
+	ensure_render_finished_semaphores();
+	resize_requested = false;
+	return true;
+}
+
+void Renderer::ensure_render_finished_semaphores()
+{
+	while (render_finished.size() < engine.get_swapchain().get_image_count()) render_finished.push_back(engine.add_semaphore());
+}
+
+std::optional<uint32_t> Renderer::acquire_image(const FrameResources& frame)
+{
+	try
+	{
+		const vk::ResultValue<uint32_t> image_idx = engine.acquire_next_image(engine.get(frame.image_available));
+		// still usable, and its semaphore will be signaled, so this frame has to be drawn
+		if (image_idx.result == vk::Result::eSuboptimalKHR) resize_requested = true;
+		else if (image_idx.result != vk::Result::eSuccess) throw std::runtime_error("Failed to acquire a swapchain image: " + vk::to_string(image_idx.result));
+		return image_idx.value;
+	}
+	catch (const vk::OutOfDateKHRError&)
+	{
+		resize_requested = true;
+		return std::nullopt;
+	}
+}
+
+void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const std::function<void()>& draw_debug_ui, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
+{
+	const vkte::Swapchain& swapchain = engine.get_swapchain();
+	const vk::Image color_image = swapchain.get_image(image_idx);
+
+	vkte::perform_image_layout_transition(cb, vkte::ImageTransitionDescription{
+		.image = color_image,
+		.old_layout = vk::ImageLayout::eUndefined,
+		.new_layout = vk::ImageLayout::eColorAttachmentOptimal,
+		.src_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+		.dst_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+		.dst_access = vk::AccessFlagBits2::eColorAttachmentWrite
+	});
+
+	vk::RenderingAttachmentInfo color_attachment;
+	color_attachment.imageView = swapchain.get_view(image_idx);
+	color_attachment.imageLayout = vk::ImageLayout::eColorAttachmentOptimal;
+	color_attachment.loadOp = vk::AttachmentLoadOp::eClear;
+	color_attachment.storeOp = vk::AttachmentStoreOp::eStore;
+	color_attachment.clearValue.color = vk::ClearColorValue(background_color);
+	vk::RenderingAttachmentInfo depth_attachment;
+	depth_attachment.imageView = swapchain.get_depth_view();
+	depth_attachment.imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+	depth_attachment.loadOp = vk::AttachmentLoadOp::eClear;
+	depth_attachment.storeOp = vk::AttachmentStoreOp::eDontCare;
+	depth_attachment.clearValue.depthStencil = vk::ClearDepthStencilValue(1.0f, 0);
+
+	vk::RenderingInfo rendering_info;
+	rendering_info.renderArea = vk::Rect2D(vk::Offset2D(0, 0), swapchain.get_extent());
+	rendering_info.layerCount = 1;
+	rendering_info.setColorAttachments(color_attachment);
+	rendering_info.pDepthAttachment = &depth_attachment;
+	rendering_info.pStencilAttachment = vkte::has_stencil(swapchain.get_depth_format()) ? &depth_attachment : nullptr;
+	cb.beginRendering(rendering_info);
+	if (draw_debug_ui)
+	{
+		engine.get_ui().new_frame("Debug");
+		draw_debug_ui();
+		engine.get_ui().end_frame(cb);
+	}
+	cb.endRendering();
+
+	vkte::ImageTransitionDescription to_present{
+		.image = color_image,
+		.old_layout = vk::ImageLayout::eColorAttachmentOptimal,
+		.new_layout = vk::ImageLayout::ePresentSrcKHR,
+		.src_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+		.src_access = vk::AccessFlagBits2::eColorAttachmentWrite
+	};
+	if (screenshot_buffer)
+	{
+		vkte::perform_image_layout_transition(cb, vkte::ImageTransitionDescription{
+			.image = color_image,
+			.old_layout = vk::ImageLayout::eColorAttachmentOptimal,
+			.new_layout = vk::ImageLayout::eTransferSrcOptimal,
+			.src_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+			.src_access = vk::AccessFlagBits2::eColorAttachmentWrite,
+			.dst_stage = vk::PipelineStageFlagBits2::eCopy,
+			.dst_access = vk::AccessFlagBits2::eTransferRead
+		});
+		const vk::Extent2D extent = swapchain.get_extent();
+		const vk::BufferImageCopy region(0, 0, 0, vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eColor, 0, 0, 1), vk::Offset3D(), vk::Extent3D(extent, 1));
+		cb.copyImageToBuffer(color_image, vk::ImageLayout::eTransferSrcOptimal, engine.get_storage().get_buffer(*screenshot_buffer).get(), region);
+		const vk::MemoryBarrier2 host_barrier(vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferWrite, vk::PipelineStageFlagBits2::eHost, vk::AccessFlagBits2::eHostRead);
+		cb.pipelineBarrier2(vk::DependencyInfo({}, host_barrier, {}, {}));
+		to_present.old_layout = vk::ImageLayout::eTransferSrcOptimal;
+		to_present.src_stage = vk::PipelineStageFlagBits2::eCopy;
+		to_present.src_access = vk::AccessFlagBits2::eNone;
+	}
+	vkte::perform_image_layout_transition(cb, to_present);
+}
+
+void Renderer::present(uint32_t image_idx)
+{
+	const vk::Semaphore wait_semaphore = engine.get(render_finished[image_idx]);
+	const vk::PresentInfoKHR present_info(wait_semaphore, engine.get_swapchain().get(), image_idx);
+	try
+	{
+		if (engine.present(present_info) == vk::Result::eSuboptimalKHR) resize_requested = true;
+	}
+	catch (const vk::OutOfDateKHRError&)
+	{
+		resize_requested = true;
+	}
+}
+
+vkte::ResourceHandle Renderer::create_screenshot_buffer()
+{
+	const vk::Extent2D extent = engine.get_swapchain().get_extent();
+	vkte::Buffer::Settings settings;
+	settings.byte_size = std::size_t(extent.width) * extent.height * 4;
+	settings.usage_flags = vk::BufferUsageFlagBits::eTransferDst;
+	settings.location = vkte::MemoryLocation::HostCached;
+	settings.queues = QueueFamilyFlags::Graphics;
+	return engine.get_storage().add_buffer("screenshot", settings);
+}
+
+void Renderer::write_screenshot(vkte::ResourceHandle buffer, const std::filesystem::path& path)
+{
+	const vk::Format format = engine.get_swapchain().get_color_format();
+	const bool is_bgra = format == vk::Format::eB8G8R8A8Unorm || format == vk::Format::eB8G8R8A8Srgb;
+	const bool is_rgba = format == vk::Format::eR8G8B8A8Unorm || format == vk::Format::eR8G8B8A8Srgb;
+	if (!is_bgra && !is_rgba) throw std::runtime_error("Screenshots don't support the swapchain format " + vk::to_string(format));
+
+	const vk::Extent2D extent = engine.get_swapchain().get_extent();
+	std::vector<char> pixels(std::size_t(extent.width) * extent.height * 4);
+	engine.get_storage().get_buffer(buffer).obtain_data_bytes(pixels.data(), pixels.size());
+	std::vector<char> rgb;
+	rgb.reserve(pixels.size() / 4 * 3);
+	for (std::size_t i = 0; i < pixels.size(); i += 4)
+	{
+		rgb.push_back(pixels[i + (is_bgra ? 2 : 0)]);
+		rgb.push_back(pixels[i + 1]);
+		rgb.push_back(pixels[i + (is_bgra ? 0 : 2)]);
+	}
+
+	std::ofstream file(path, std::ios::binary);
+	file << "P6\n" << extent.width << ' ' << extent.height << "\n255\n";
+	file.write(rgb.data(), std::streamsize(rgb.size()));
+	if (!file) throw std::runtime_error("Failed to write the screenshot to " + path.string());
+	VKTE_INFO("Wrote a screenshot to {}", path.string());
+}
+} // namespace render

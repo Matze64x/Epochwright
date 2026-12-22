@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.25)
+project(engine LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(ENGINE_SANITIZE "Build the engine's own code with address and undefined behavior sanitizers" OFF)
+
+find_program(CCACHE_PROGRAM ccache)
+if (CCACHE_PROGRAM)
+	set(CMAKE_C_COMPILER_LAUNCHER ${CCACHE_PROGRAM})
+	set(CMAKE_CXX_COMPILER_LAUNCHER ${CCACHE_PROGRAM})
+endif()
+
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+	find_program(MOLD_PROGRAM mold)
+	if (MOLD_PROGRAM)
+		add_link_options(-fuse-ld=mold)
+	endif()
+endif()
+
+set(ENABLE_VKTE_LOGGING ON CACHE BOOL "Enable vkte logging")
+add_subdirectory(dependencies/vkTurboEngine)
+
+# warnings and sanitizers for the engine's own targets, not for the dependencies
+add_library(engine_options INTERFACE)
+if (MSVC)
+	target_compile_options(engine_options INTERFACE /W4 /permissive- /utf-8)
+else()
+	target_compile_options(engine_options INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+	if (ENGINE_SANITIZE)
+		target_compile_options(engine_options INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+		target_link_options(engine_options INTERFACE -fsanitize=address,undefined)
+	endif()
+endif()
+
+add_subdirectory(src/render)
+add_subdirectory(src/app)

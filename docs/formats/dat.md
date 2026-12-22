@@ -79,6 +79,7 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 412 | how much of it there is, a float. Buildings that only accept a resource have 0, and those that accept all have resource 1 |
 | 428 | population |
 | 432 | how many units fit into it |
+| 468 | how many cells above the ground it flies, a float; for submarines, how deep they dive |
 | 472 | its name for the player, a string resource of `Language.dll` |
 | 516 | radius for collisions, a float |
 | 568 | index in dbupgrade; 0 for none |

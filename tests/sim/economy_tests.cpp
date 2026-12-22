@@ -371,3 +371,21 @@ TEST_CASE("nothing is built on a runway")
 	CHECK(can_build(25, 25));
 	CHECK(!can_build(25, 26));
 }
+
+TEST_CASE("players can destroy what is theirs")
+{
+	sim::Setup setup = make_town();
+	const EntityId worker_id = add_entity(setup, worker, at(14, 10));
+	const EntityId other = add_entity(setup, worker, at(20, 10), 2);
+	World world(setup);
+	run(world, {sim::BuildCommand{.player = 1, .entities = {worker_id}, .tech = build_farm, .position = at(16, 20)}}, 1);
+	const EntityId foundation = EntityId(world.get_entities().size() - 1);
+	REQUIRE(foundation > other);
+	CHECK(get_amount(world, Resource::Wood) == 50);
+	run(world, {sim::DestroyCommand{.player = 1, .entities = {other, foundation, worker_id, 1000}}}, 2);
+	CHECK(world.get_entities()[other].is_alive);
+	CHECK(!world.get_entities()[foundation].is_alive);
+	CHECK(!world.get_entities()[worker_id].is_alive);
+	// it wasn't built yet
+	CHECK(get_amount(world, Resource::Wood) == 60);
+}

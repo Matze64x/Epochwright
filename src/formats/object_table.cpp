@@ -39,6 +39,7 @@ constexpr std::size_t projectile_id_offset = 220;
 constexpr std::size_t scale_offset = 232;
 constexpr std::size_t population_offset = 428;
 constexpr std::size_t capacity_offset = 432;
+constexpr std::size_t elevation_offset = 468;
 constexpr std::size_t name_string_id_offset = 472;
 constexpr std::size_t collision_radius_offset = 516;
 constexpr std::size_t tech_id_offset = 888;
@@ -106,6 +107,7 @@ std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
 		entry.resource_amount = read_at(resource_amount_offset).read_f32();
 		entry.population = read_at(population_offset).read_u32();
 		entry.capacity = read_at(capacity_offset).read_u32();
+		entry.elevation = read_at(elevation_offset).read_f32();
 		entry.name_string_id = read_at(name_string_id_offset).read_u32();
 		entry.collision_radius = read_at(collision_radius_offset).read_f32();
 		// both have an unused first entry

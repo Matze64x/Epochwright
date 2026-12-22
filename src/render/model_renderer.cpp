@@ -32,7 +32,7 @@ struct PushConstants
 	uint32_t first_vertex;
 	uint32_t vertex_count;
 	uint32_t frame_count;
-	// 1 for the player's color, 2 for coverage
+	// 1 for the player's color, 2 for coverage, 4 for being under water
 	uint32_t flags;
 	glm::vec3 player_color;
 	uint32_t shadow_map_id;
@@ -51,8 +51,9 @@ struct GpuInstance
 	uint32_t next_frame;
 	float frame_blend;
 	float brightness;
+	glm::vec3 tint;
 };
-static_assert(sizeof(GpuInstance) == 76);
+static_assert(sizeof(GpuInstance) == 88);
 static_assert(sizeof(formats::CemVertex) == 32);
 
 // after that many seconds everything has turned a whole number of times, as the speeds are whole degrees per second
@@ -154,22 +155,24 @@ void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryMan
 	first_instances.clear();
 	if (models.empty() || view.instances.empty()) return;
 
-	// sorted by model, so that each of its draws covers all of its instances
-	first_instances.resize(models.size() + 1);
-	for (const ModelInstance& instance : view.instances) first_instances.at(instance.model_index + 1)++;
+	// sorted by model and layer, so that each draw covers all of its instances
+	const auto get_group = [](const ModelInstance& instance) { return instance.model_index * model_layer_count + std::size_t(instance.layer); };
+	first_instances.resize(models.size() * model_layer_count + 1);
+	for (const ModelInstance& instance : view.instances) first_instances.at(get_group(instance) + 1)++;
 	for (std::size_t i = 1; i < first_instances.size(); i++) first_instances[i] += first_instances[i - 1];
 	std::vector<uint32_t> next_instances = first_instances;
 	std::vector<GpuInstance> instances(view.instances.size());
 	for (const ModelInstance& instance : view.instances)
 	{
 		const glm::mat4 rows = glm::transpose(instance.transform);
-		instances[next_instances[instance.model_index]++] = GpuInstance{
+		instances[next_instances[get_group(instance)]++] = GpuInstance{
 			.transform = {rows[0], rows[1], rows[2]},
 			.player_color = instance.player_color,
 			.frame = instance.frame,
 			.next_frame = instance.next_frame,
 			.frame_blend = instance.frame_blend,
-			.brightness = instance.brightness
+			.brightness = instance.brightness,
+			.tint = instance.tint
 		};
 	}
 	memory_manager.get_buffer(instance_buffers[engine.get_current_frame()].handle).update_data(instances);
@@ -177,28 +180,36 @@ void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryMan
 
 void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const
 {
-	draw_models(engine, memory_manager, cb, view, shadow_map, sample_count, false);
+	draw_models(engine, memory_manager, cb, view, shadow_map, sample_count, Pass::Normal);
+}
+
+void ModelRenderer::draw_submerged(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const
+{
+	draw_models(engine, memory_manager, cb, view, shadow_map, sample_count, Pass::Submerged);
 }
 
 void ModelRenderer::draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, const glm::mat4& light_view_projection, vkte::BufferHandle shadow_map) const
 {
-	draw_models(engine, memory_manager, cb, ModelView{.view_projection = light_view_projection, .seconds = view.seconds}, shadow_map, vk::SampleCountFlagBits::e1, true);
+	draw_models(engine, memory_manager, cb, ModelView{.view_projection = light_view_projection, .seconds = view.seconds}, shadow_map, vk::SampleCountFlagBits::e1, Pass::Shadows);
 }
 
-void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, bool only_shadows) const
+void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, Pass pass) const
 {
 	if (first_instances.empty()) return;
 	const vkte::BufferHandle instance_buffer = instance_buffers[engine.get_current_frame()].handle;
-	const vkte::PipelineHandle used_pipeline = only_shadows ? shadow_pipeline : pipeline;
+	const vkte::PipelineHandle used_pipeline = pass == Pass::Shadows ? shadow_pipeline : pipeline;
 	engine.bind(cb, used_pipeline);
 	const bool has_coverage = sample_count != vk::SampleCountFlagBits::e1;
 	set_sample_count(cb, sample_count, has_coverage);
 	for (std::size_t i = 0; i < models.size(); i++)
 	{
 		const Model& model = models[i];
-		const uint32_t first_instance = first_instances[i];
-		const uint32_t instance_count = first_instances[i + 1] - first_instance;
-		if (instance_count == 0 || model.draws.empty() || (only_shadows && !model.casts_shadow)) continue;
+		// shadows come from all layers
+		const std::size_t first_group = i * model_layer_count + (pass == Pass::Submerged ? std::size_t(ModelLayer::Submerged) : 0);
+		const std::size_t group_count = pass == Pass::Shadows ? model_layer_count : 1;
+		const uint32_t first_instance = first_instances[first_group];
+		const uint32_t instance_count = first_instances[first_group + group_count] - first_instance;
+		if (instance_count == 0 || model.draws.empty() || (pass == Pass::Shadows && !model.casts_shadow)) continue;
 		cb.bindIndexBuffer(memory_manager.get_buffer(model.index_buffer).get(), 0, vk::IndexType::eUint32);
 		for (const Draw& draw : model.draws)
 		{
@@ -213,7 +224,7 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 				.first_vertex = draw.first_vertex,
 				.vertex_count = draw.vertex_count,
 				.frame_count = draw.frame_count,
-				.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u),
+				.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u) | (pass == Pass::Submerged ? 4u : 0u),
 				.player_color = view.player_color,
 				.shadow_map_id = shadow_map.id,
 				.shadow_map_generation = shadow_map.generation,

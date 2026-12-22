@@ -105,6 +105,15 @@ struct UnloadCommand
 	bool operator==(const UnloadCommand&) const = default;
 };
 
+// own units and buildings, for good
+struct DestroyCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+
+	bool operator==(const DestroyCommand&) const = default;
+};
+
 enum class Cheat : uint32_t
 {
 	// adds the value to every resource
@@ -132,5 +141,5 @@ struct CheatCommand
 };
 
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand>;
 } // namespace sim

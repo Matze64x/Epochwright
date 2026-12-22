@@ -23,9 +23,9 @@ namespace app
 namespace
 {
 // in parts of the distance to the ground
+constexpr float destruction_seconds = 1.0f;
 constexpr float move_per_second = 0.8f;
 constexpr float move_per_pixel = 0.0007f;
-constexpr float flight_height = 2.0f;
 // their lowest parts are flat and would flicker on the ground
 constexpr float building_elevation = 0.04f;
 constexpr float double_click_seconds = 0.35f;
@@ -347,11 +347,23 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 		if (is_again) select_same_kind();
 		if (!selection.empty()) sounds.play_selection(get_world(), get_world().get_entities()[selection[0]]);
 	}
-	if (!can_command()) return;
+	if (!can_command())
+	{
+		destruction_start.reset();
+		return;
+	}
 	if (event_handler.was_key_pressed(vkte::Key::MouseRight)) give_order(mouse_position, is_shift_down);
 	if (event_handler.was_key_pressed(vkte::Key::U))
 	{
 		if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) unload(to_sim(*ground));
+	}
+	// held for a while, so that it doesn't happen by accident
+	if (event_handler.was_key_pressed(vkte::Key::Delete)) destruction_start = elapsed_seconds;
+	if (!event_handler.is_key_down(vkte::Key::Delete)) destruction_start.reset();
+	if (destruction_start && elapsed_seconds - *destruction_start >= destruction_seconds)
+	{
+		destruction_start.reset();
+		pending_commands.push_back(sim::DestroyCommand{.player = get_player(), .entities = selection});
 	}
 	if (event_handler.was_key_pressed(vkte::Key::X)) pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
 }
@@ -849,6 +861,13 @@ void GameView::update_instances(float seconds)
 			// the models look along their second axis
 			instance.transform = glm::mat4(glm::vec4(facing.y, -facing.x, 0.0f, 0.0f), glm::vec4(facing, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(get_position(entity), 1.0f));
 			if (type.is_plane) lean(entity, i, seconds, instance.transform);
+			if (is_submarine(entity))
+			{
+				// not into the ground, where it is shallow
+				constexpr float min_distance_to_ground = 0.3f;
+				instance.layer = render::ModelLayer::Submerged;
+				instance.transform[3].z = std::clamp(get_height(glm::vec2(instance.transform[3])) + min_distance_to_ground, -get_elevation(entity.type), 0.0f);
+			}
 		}
 		else if (i < match.scenario.objects.size()) instance.transform = get_transform(match.scenario.objects[i], terrain);
 		else
@@ -870,7 +889,7 @@ void GameView::update_instances(float seconds)
 		}
 		animate(entity, i, *graphics, activity.action, seconds, instance);
 		instances.push_back(instance);
-		drawn_entities[i] = DrawnEntity{.instance = instance, .graphics = graphics, .height = type.medium == sim::Medium::Air ? flight_height * to_float(entity.altitude) : 0.0f, .usual_model = look == activity.look && look != UINT32_MAX && type.is_worker ? models.find(entity.type, UINT32_MAX, epoch).value_or(*model) : *model};
+		drawn_entities[i] = DrawnEntity{.instance = instance, .graphics = graphics, .height = type.medium == sim::Medium::Air ? get_elevation(entity.type) * to_float(entity.altitude) : 0.0f, .usual_model = look == activity.look && look != UINT32_MAX && type.is_worker ? models.find(entity.type, UINT32_MAX, epoch).value_or(*model) : *model};
 		if (is_remembered) remembered_entities[i] = drawn_entities[i];
 	}
 	effects.draw(seconds, instances);
@@ -1026,7 +1045,7 @@ void GameView::draw_ways()
 		const auto [way, is_new] = ways.try_emplace(id);
 		if (is_new) way->second = world.get_way(entity);
 		const bool is_flying = world.get_type(entity).medium == sim::Medium::Air;
-		draw_way(glm::vec2(get_position(entity)), way->second, get_order_color(get_pointer(entity.order)), is_flying ? flight_height : 0.0f);
+		draw_way(glm::vec2(get_position(entity)), way->second, get_order_color(get_pointer(entity.order)), is_flying ? get_elevation(entity.type) : 0.0f);
 	}
 }
 
@@ -1052,6 +1071,25 @@ void GameView::show_message(std::string text)
 {
 	message = std::move(text);
 	message_end = elapsed_seconds + message_seconds;
+}
+
+// how long Delete has to be held on
+void GameView::draw_destruction()
+{
+	if (!destruction_start || selection.empty()) return;
+	const float scale = Ui::get_scale();
+	const std::string text = selection.size() == 1 ? "Hold to destroy it" : std::format("Hold to destroy all {}", selection.size());
+	const float part = std::min((elapsed_seconds - *destruction_start) / destruction_seconds, 1.0f);
+	ImGui::PushFont(ui.get_text_font());
+	const ImVec2 text_size = ImGui::CalcTextSize(text.c_str());
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const ImVec2 size(text_size.x + 36.0f * scale, text_size.y + 16.0f * scale);
+	const ImVec2 position((screen.x - size.x) / 2.0f, screen.y - 340.0f * scale);
+	ImDrawList* const list = ImGui::GetBackgroundDrawList();
+	list->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(35, 20, 14, 235), 6.0f * scale);
+	list->AddRectFilled(position, ImVec2(position.x + size.x * part, position.y + size.y), IM_COL32(150, 35, 20, 255), 6.0f * scale);
+	list->AddText(ImVec2(position.x + 18.0f * scale, position.y + 8.0f * scale), IM_COL32(255, 235, 215, 255), text.c_str());
+	ImGui::PopFont();
 }
 
 void GameView::draw_message()
@@ -1101,8 +1139,11 @@ void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits)
 {
 	const glm::vec2 position = to_vec2(place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
-	const glm::vec3 color = fits ? glm::vec3(0.2f, 1.0f, 0.2f) : glm::vec3(1.0f, 0.15f, 0.1f);
-	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = color});
+	// red all over, as somebody's color may be red as well
+	const glm::vec3 tint = fits ? glm::vec3(1.0f) : glm::vec3(1.6f, 0.3f, 0.25f);
+	const glm::vec3 player_color = get_player_color(ui.get_data(), get_player());
+	const glm::vec3 color = fits ? player_color : glm::vec3(1.0f, 0.15f, 0.1f);
+	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = player_color, .tint = tint});
 	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(rules.rules.types[type].size > 0 ? float(rules.rules.types[type].size) * building_ring_size : 0.5f)), .player_color = color});
 }
 
@@ -1204,13 +1245,24 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position,
 	return best;
 }
 
+float GameView::get_elevation(uint32_t type) const
+{
+	const std::vector<formats::ObjectEntry>& objects = ui.get_data().objects;
+	return type < objects.size() ? objects[type].elevation : 0.0f;
+}
+
+bool GameView::is_submarine(const sim::Entity& entity) const
+{
+	return get_world().get_type(entity).medium == sim::Medium::Water && get_elevation(entity.type) > 0.0f;
+}
+
 glm::vec3 GameView::get_position(const sim::Entity& entity) const
 {
 	const glm::vec2 position = glm::mix(to_vec2(entity.previous_position), to_vec2(entity.position), tick_seconds / seconds_per_tick);
 	// ships and planes stay above the water
 	const sim::Medium medium = get_world().get_type(entity).medium;
 	const float ground = medium == sim::Medium::Water ? 0.0f : std::max(get_height(position), 0.0f);
-	return {position, medium == sim::Medium::Air ? ground + flight_height * glm::mix(to_float(entity.previous_altitude), to_float(entity.altitude), tick_seconds / seconds_per_tick) : ground};
+	return {position, medium == sim::Medium::Air ? ground + get_elevation(entity.type) * glm::mix(to_float(entity.previous_altitude), to_float(entity.altitude), tick_seconds / seconds_per_tick) : ground};
 }
 
 float GameView::get_height(glm::vec2 position) const
@@ -1276,6 +1328,7 @@ void GameView::draw_overlay()
 	draw_health_bars();
 	draw_confirmations();
 	draw_message();
+	draw_destruction();
 	ui.show_pointer(find_pointer());
 	if (selection_start)
 	{

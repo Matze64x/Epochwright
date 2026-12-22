@@ -32,6 +32,14 @@ struct ModelAsset
 	bool casts_shadow = true;
 };
 
+enum class ModelLayer : uint8_t
+{
+	Normal,
+	// is seen through the water
+	Submerged
+};
+constexpr std::size_t model_layer_count = 2;
+
 // a model somewhere in the world
 struct ModelInstance
 {
@@ -44,6 +52,9 @@ struct ModelInstance
 	uint32_t next_frame = 0;
 	float frame_blend = 0.0f;
 	float brightness = 1.0f;
+	// colors all of it
+	glm::vec3 tint{1.0f};
+	ModelLayer layer = ModelLayer::Normal;
 };
 
 struct ModelView
@@ -74,10 +85,19 @@ public:
 	// has to come before the others, once per frame
 	void update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view);
 	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
+	// those that are under water, after the water
+	void draw_submerged(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
 	// into the shadow map
 	void draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, const glm::mat4& light_view_projection, vkte::BufferHandle shadow_map) const;
 
 private:
+	enum class Pass : uint8_t
+	{
+		Normal,
+		Submerged,
+		Shadows
+	};
+
 	struct Draw
 	{
 		uint32_t first_index;
@@ -122,7 +142,7 @@ private:
 		std::vector<uint32_t> indices;
 	};
 
-	void draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, bool only_shadows) const;
+	void draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, Pass pass) const;
 	// with the transforms of the parent's frames, which its parts follow
 	void add_draws(const formats::CemModel& part, std::span<const glm::mat4> parent_transforms, Model& model, Geometry& geometry) const;
 };

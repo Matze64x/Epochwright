@@ -349,6 +349,7 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	cb.setScissorWithCount(vk::Rect2D(vk::Offset2D(0, 0), resolution));
 	model_renderer.draw(engine, memory_manager, cb, view.model, shadow_buffer, sample_count);
 	terrain_renderer.draw(engine, memory_manager, cb, view.terrain, shadow_buffer, sample_count);
+	model_renderer.draw_submerged(engine, memory_manager, cb, view.model, shadow_buffer, sample_count);
 	particle_renderer.draw(engine, memory_manager, cb, view.model.view_projection, view.particles, sample_count);
 	if (has_samples)
 	{

@@ -120,6 +120,8 @@ private:
 	uint64_t ways_tick = UINT64_MAX;
 	std::string message;
 	float message_end = 0.0f;
+	// since when Delete is held
+	std::optional<float> destruction_start;
 	bool is_result_hidden = false;
 	bool is_end_known = false;
 	glm::vec2 last_click{0.0f};
@@ -169,6 +171,7 @@ private:
 	void draw_confirmations();
 	void show_message(std::string text);
 	void draw_message();
+	void draw_destruction();
 	// where the selected ones go and what they work on
 	void add_target_rings();
 	// and the lines along which they get there
@@ -218,6 +221,8 @@ private:
 	std::optional<sim::EntityId> find_entity_at(glm::vec2 window_position, const std::function<bool(sim::EntityId)>& filter = {}) const;
 	std::optional<sim::Vec2> find_building_place() const;
 	// between the last two ticks
+	float get_elevation(uint32_t type) const;
+	bool is_submarine(const sim::Entity& entity) const;
 	glm::vec3 get_position(const sim::Entity& entity) const;
 	float get_height(glm::vec2 position) const;
 	std::optional<glm::vec2> find_ground(glm::vec2 window_position) const;

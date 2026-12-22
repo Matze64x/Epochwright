@@ -14,7 +14,7 @@ model.Varyings main(uint vertex_index : SV_VulkanVertexID, uint instance_index :
 	output.normal = vertex.normal;
 	output.uv = vertex.uv;
 	output.player_color = instance.player_color * pc.player_color;
-	output.brightness = instance.brightness;
+	output.brightness = instance.brightness * instance.tint;
 	output.world_position = vertex.position;
 	return output;
 }

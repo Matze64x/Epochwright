@@ -175,6 +175,12 @@ void visit_fields(Archive& archive, UnloadCommand& command)
 }
 
 template<class Archive>
+void visit_fields(Archive& archive, DestroyCommand& command)
+{
+	archive.visit(command.entities);
+}
+
+template<class Archive>
 void visit_fields(Archive& archive, CheatCommand& command)
 {
 	uint32_t cheat = uint32_t(command.cheat);

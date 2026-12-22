@@ -21,6 +21,7 @@ namespace model
 		public uint next_frame;
 		public float frame_blend;
 		public float brightness;
+		public float3 tint;
 	};
 
 	public struct PushConstants
@@ -45,6 +46,7 @@ namespace model
 	public static const uint has_player_color = 1;
 	// the alpha that is written tells how much of the pixel is covered
 	public static const uint has_coverage = 2;
+	public static const uint is_submerged = 4;
 
 	float3 turn(float3 v, float3 axis, float angle)
 	{
@@ -57,7 +59,7 @@ namespace model
 		public float3 normal : NORMAL0;
 		public float2 uv : TEXCOORD0;
 		public nointerpolation float3 player_color : COLOR0;
-		public nointerpolation float brightness : COLOR1;
+		public nointerpolation float3 brightness : COLOR1;
 		public float3 world_position : TEXCOORD1;
 	};
 

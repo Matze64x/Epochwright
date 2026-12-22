@@ -59,7 +59,8 @@ std::vector<std::byte> make_record(std::string_view name, uint32_t id, const Ref
 	append_padding(record, 428);
 	append_u32(record, 2);
 	append_u32(record, 14);
-	append_padding(record, 472);
+	append_padding(record, 468);
+	append_f32(record, {0.9f});
 	append_u32(record, 1145);
 	append_padding(record, 516);
 	append_f32(record, {0.75f});
@@ -117,6 +118,7 @@ TEST_CASE("an object table has the confirmed columns")
 	CHECK(entries[1].resource_amount == 500.0f);
 	CHECK(entries[1].population == 2);
 	CHECK(entries[1].capacity == 14);
+	CHECK(entries[1].elevation == 0.9f);
 	CHECK(entries[1].name_string_id == 1145);
 	CHECK(entries[1].collision_radius == 0.75f);
 	CHECK(entries[1].tech_id == 1007);

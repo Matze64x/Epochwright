@@ -272,6 +272,9 @@ private:
 	void execute(const RallyCommand& command);
 	void execute(const ImproveCommand& command);
 	void execute(const UnloadCommand& command);
+	void execute(const DestroyCommand& command);
+	// pays back what isn't built yet
+	void abandon(EntityId foundation);
 	void execute(const CheatCommand& command);
 	// the movable ones among them that the player owns, each once
 	std::vector<EntityId> select_entities(PlayerId player, std::span<const EntityId> ids) const;

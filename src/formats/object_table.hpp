@@ -74,6 +74,8 @@ struct ObjectEntry
 	uint32_t population;
 	// how many units fit into it
 	uint32_t capacity;
+	// how high it flies, or how deep it dives
+	float elevation;
 	// its name for the player, in the game's Language.dll
 	uint32_t name_string_id;
 	float collision_radius;

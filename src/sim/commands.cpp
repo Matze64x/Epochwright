@@ -140,16 +140,35 @@ void World::execute(const TrainCommand& command)
 	building->queue.push_back(command.tech);
 }
 
+void World::abandon(EntityId id)
+{
+	const Entity& foundation = entities[id];
+	const auto origin = std::ranges::find(rules.techs, std::optional(foundation.type), &Tech::type);
+	const Resources costs = origin == rules.techs.end() ? Resources() : get_costs(foundation.player, *origin);
+	for (std::size_t i = 0; i < resource_count; i++) players[foundation.player].resources[i] += uint32_t(uint64_t(costs[i]) * foundation.ticks_to_build / foundation.total_ticks_to_build);
+	remove_entity(id);
+}
+
+void World::execute(const DestroyCommand& command)
+{
+	// nature belongs to nobody
+	if (command.player == 0) return;
+	for (const EntityId id : command.entities)
+	{
+		if (id >= entities.size()) continue;
+		const Entity& entity = entities[id];
+		if (!entity.is_alive || entity.player != command.player || get_type(entity).hit_points == 0) continue;
+		if (entity.ticks_to_build > 0) abandon(id);
+		else remove_entity(id);
+	}
+}
+
 void World::execute(const CancelCommand& command)
 {
 	if (command.building >= entities.size()) return;
 	if (const Entity& foundation = entities[command.building]; foundation.is_alive && foundation.player == command.player && foundation.ticks_to_build > 0)
 	{
-		// what isn't built yet is paid back
-		const auto origin = std::ranges::find(rules.techs, std::optional(foundation.type), &Tech::type);
-		const Resources costs = origin == rules.techs.end() ? Resources() : get_costs(command.player, *origin);
-		for (std::size_t i = 0; i < resource_count; i++) players[command.player].resources[i] += uint32_t(uint64_t(costs[i]) * foundation.ticks_to_build / foundation.total_ticks_to_build);
-		remove_entity(command.building);
+		abandon(command.building);
 		return;
 	}
 	Entity* const building = find_building(command.player, command.building);

@@ -19,5 +19,5 @@ float4 main(model.Varyings input) : SV_Target0
 	// some normals of the game's models are zero
 	const float normal_length = length(input.normal);
 	const float diffuse = normal_length > 0.0 ? saturate(dot(input.normal / normal_length, light_direction)) : 1.0;
-	return float4(color * (ambient + (1.0 - ambient) * diffuse), 1.0);
+	return float4(input.brightness * color * (ambient + (1.0 - ambient) * diffuse), 1.0);
 }

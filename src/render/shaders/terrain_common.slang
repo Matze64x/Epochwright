@@ -32,7 +32,29 @@ namespace terrain
 		public uint first_water_texture;
 		public uint water_frame_count;
 		public float seconds;
+		// per cell, only if there is one
+		public vkte.BufferHandle brightness;
+		public uint has_brightness;
 	};
+
+	// between the middles of the cells around the position
+	public float get_brightness(PushConstants constants, float2 map_position)
+	{
+		if (constants.has_brightness == 0) return 1.0;
+		const vkte.ROBuffer<float> cells = vkte.get_ro_buffer<float>(constants.brightness);
+		const float2 position = map_position - 0.5;
+		const int2 first_cell = int2(floor(position));
+		const float2 blend = position - floor(position);
+		float brightness = 0.0;
+		for (int i = 0; i < 4; i++)
+		{
+			const int2 offset = int2(i & 1, i >> 1);
+			const uint2 cell = uint2(clamp(first_cell + offset, 0, int(constants.map_size) - 1));
+			const float2 weights = lerp(1.0 - blend, blend, float2(offset));
+			brightness += weights.x * weights.y * cells[cell.y * constants.map_size + cell.x];
+		}
+		return brightness;
+	}
 
 	public struct GroundVaryings
 	{

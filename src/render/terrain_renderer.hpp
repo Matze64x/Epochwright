@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -9,6 +11,7 @@
 #include "formats/scenario.hpp"
 #include "formats/sst.hpp"
 #include "vkte/component.hpp"
+#include "vkte/global_constants.hpp"
 #include "vkte/resource_handles.hpp"
 #include "vulkan/vulkan.hpp"
 
@@ -40,6 +43,8 @@ struct TerrainView
 	glm::mat4 view_projection{1.0f};
 	// for the water
 	float seconds = 0.0f;
+	// per cell of the map's square; empty for everywhere the same. It has to exist until the frame is recorded.
+	std::span<const float> brightness;
 };
 
 // Draws the ground of a map, whose kinds of terrain blend into each other, and the water above it.
@@ -52,9 +57,17 @@ public:
 
 	// replaces the previous one, whose resources live on until no frame uses them
 	void set_terrain(vkte::MemoryManager& memory_manager, const TerrainAsset& asset);
+	// makes room for the brightness; has to come before the engine begins the frame
+	void reserve_brightness(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t cell_count);
 	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view) const;
 
 private:
+	struct BrightnessBuffer
+	{
+		vkte::BufferHandle handle;
+		std::size_t capacity = 0;
+	};
+
 	vkte::PipelineHandle ground_pipeline;
 	vkte::PipelineHandle water_pipeline;
 	vkte::ImageHandle fallback_texture;
@@ -65,6 +78,8 @@ private:
 	vkte::BufferHandle vertex_buffer;
 	// the triangles of the ground, then those of the water
 	vkte::BufferHandle index_buffer;
+	// for each frame in flight
+	std::array<BrightnessBuffer, vkte::frames_in_flight> brightness_buffers;
 	uint32_t map_size = 0;
 	uint32_t ground_index_count = 0;
 	uint32_t water_index_count = 0;

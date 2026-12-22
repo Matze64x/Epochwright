@@ -21,5 +21,5 @@ float4 main(terrain.WaterVaryings input) : SV_Target0
 		vkte.get_texture(textures[pc.first_water_texture + next_frame].texture).Sample(input.map_position).rgb,
 		frac(position)
 	);
-	return float4(color, min(shore_opacity + max(input.depth, 0.0) * opacity_per_depth, max_opacity));
+	return float4(terrain.get_brightness(pc, input.map_position) * color, min(shore_opacity + max(input.depth, 0.0) * opacity_per_depth, max_opacity));
 }

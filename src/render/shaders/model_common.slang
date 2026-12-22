@@ -17,6 +17,7 @@ namespace model
 		public float4 transform[3];
 		public float3 player_color;
 		public float animation_position;
+		public float brightness;
 	};
 
 	public struct PushConstants
@@ -41,5 +42,6 @@ namespace model
 		public float3 normal : NORMAL0;
 		public float2 uv : TEXCOORD0;
 		public nointerpolation float3 player_color : COLOR0;
+		public nointerpolation float brightness : COLOR1;
 	};
 }

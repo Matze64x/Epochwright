@@ -26,5 +26,6 @@ model.Varyings main(uint vertex_index : SV_VulkanVertexID, uint instance_index :
 	output.normal = float3(dot(instance.transform[0].xyz, normal), dot(instance.transform[1].xyz, normal), dot(instance.transform[2].xyz, normal));
 	output.uv = lerp(current.uv, next.uv, frame_blend);
 	output.player_color = instance.player_color * pc.player_color;
+	output.brightness = instance.brightness;
 	return output;
 }

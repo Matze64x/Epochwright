@@ -17,7 +17,7 @@ namespace render
 {
 namespace
 {
-constexpr std::array<float, 4> background_color{0.05f, 0.08f, 0.12f, 1.0f};
+constexpr std::array<float, 4> background_color{0.0f, 0.0f, 0.0f, 1.0f};
 
 // FIFO would block for as long as the window isn't visible on Wayland, and the whole game with it
 constexpr vkte::PresentSettings present_settings{.mode = vk::PresentModeKHR::eMailbox, .limit_to_refresh_rate = true};
@@ -91,6 +91,7 @@ bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui
 
 	const FrameResources& frame = frames[engine.get_current_frame()];
 	model_renderer.reserve_instances(engine.get_memory_manager(), engine.get_current_frame(), view.model.instances.size());
+	terrain_renderer.reserve_brightness(engine.get_memory_manager(), engine.get_current_frame(), view.terrain.brightness.size());
 	engine.begin_frame();
 	const std::optional<uint32_t> image_idx = acquire_image(frame);
 	if (!image_idx)

@@ -42,8 +42,11 @@ struct PushConstants
 	uint32_t first_water_texture;
 	uint32_t water_frame_count;
 	float seconds;
+	uint32_t brightness_id;
+	uint32_t brightness_generation;
+	uint32_t has_brightness;
 };
-static_assert(sizeof(PushConstants) == 104);
+static_assert(sizeof(PushConstants) == 116);
 
 struct Mesh
 {
@@ -115,6 +118,24 @@ void TerrainRenderer::destruct(vkte::MemoryManager& memory_manager)
 {
 	destroy_terrain(memory_manager);
 	memory_manager.destroy(fallback_texture);
+	for (const BrightnessBuffer& buffer : brightness_buffers)
+	{
+		if (buffer.handle.valid()) memory_manager.destroy(buffer.handle);
+	}
+}
+
+void TerrainRenderer::reserve_brightness(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t cell_count)
+{
+	BrightnessBuffer& buffer = brightness_buffers[frame_index];
+	if (cell_count <= buffer.capacity) return;
+	if (buffer.handle.valid()) memory_manager.destroy(buffer.handle);
+	buffer.capacity = cell_count;
+	vkte::Buffer::Settings settings;
+	settings.byte_size = cell_count * sizeof(float);
+	settings.usage_flags = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+	settings.location = vkte::MemoryLocation::HostVisible;
+	settings.queues = QueueFamilyFlags::Graphics;
+	buffer.handle = memory_manager.add_bindless_buffer("terrain brightness", settings);
 }
 
 void TerrainRenderer::set_terrain(vkte::MemoryManager& memory_manager, const TerrainAsset& asset)
@@ -155,6 +176,9 @@ void TerrainRenderer::set_terrain(vkte::MemoryManager& memory_manager, const Ter
 void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view) const
 {
 	if (ground_index_count == 0) return;
+	const vkte::BufferHandle brightness_buffer = brightness_buffers[engine.get_current_frame()].handle;
+	const bool has_brightness = view.brightness.size() == std::size_t(map_size) * map_size;
+	if (has_brightness) memory_manager.get_buffer(brightness_buffer).update_data(std::vector<float>(view.brightness.begin(), view.brightness.end()));
 	const PushConstants push_constants{
 		.view_projection = view.view_projection,
 		.vertices_id = vertex_buffer.id,
@@ -166,7 +190,10 @@ void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memo
 		.map_size = map_size,
 		.first_water_texture = first_water_texture,
 		.water_frame_count = water_frame_count,
-		.seconds = view.seconds
+		.seconds = view.seconds,
+		.brightness_id = has_brightness ? brightness_buffer.id : cell_buffer.id,
+		.brightness_generation = has_brightness ? brightness_buffer.generation : cell_buffer.generation,
+		.has_brightness = has_brightness ? 1u : 0u
 	};
 	const auto draw_part = [&](vkte::PipelineHandle pipeline, uint32_t first_index, uint32_t index_count)
 	{

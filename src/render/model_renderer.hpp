@@ -40,6 +40,7 @@ struct ModelInstance
 	glm::vec3 player_color{1.0f};
 	// is added to that of the view, so that not everything moves in step
 	float animation_position = 0.0f;
+	float brightness = 1.0f;
 };
 
 struct ModelView

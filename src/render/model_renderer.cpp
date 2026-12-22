@@ -39,8 +39,9 @@ struct GpuInstance
 	std::array<glm::vec4, 3> transform;
 	glm::vec3 player_color;
 	float animation_position;
+	float brightness;
 };
-static_assert(sizeof(GpuInstance) == 64);
+static_assert(sizeof(GpuInstance) == 68);
 static_assert(sizeof(formats::CemVertex) == 32);
 } // namespace
 
@@ -130,7 +131,8 @@ void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory
 		instances[next_instances[instance.model_index]++] = GpuInstance{
 			.transform = {rows[0], rows[1], rows[2]},
 			.player_color = instance.player_color,
-			.animation_position = instance.animation_position
+			.animation_position = instance.animation_position,
+			.brightness = instance.brightness
 		};
 	}
 	const vkte::BufferHandle instance_buffer = instance_buffers[engine.get_current_frame()].handle;

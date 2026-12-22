@@ -4,9 +4,9 @@
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "app/match.hpp"
+#include "app/saved_games.hpp"
 #include "app/ui.hpp"
 #include "app/updates.hpp"
 #include "app/viewer.hpp"
@@ -28,6 +28,8 @@ public:
 	// what the player wants, once
 	std::optional<SkirmishSettings> take_start();
 	std::optional<std::filesystem::path> take_saved_game();
+	// as if the player had chosen it here
+	void load(std::filesystem::path game);
 	// something that went wrong
 	void show_message(std::string new_message) { message = std::move(new_message); }
 	bool is_done() const override { return is_quitting || is_changing_game; }
@@ -51,9 +53,7 @@ private:
 	bool is_loading_shown = false;
 	bool is_quitting = false;
 	bool is_changing_game = false;
-	std::filesystem::path save_directory;
-	// the newest one first
-	std::vector<std::filesystem::path> saved_games;
+	SavedGames saved_games;
 	std::optional<std::filesystem::path> chosen_game;
 	std::string message;
 
@@ -61,7 +61,6 @@ private:
 	void draw_installation();
 	void draw_updates();
 	void draw_skirmish();
-	void find_saved_games();
 	void draw_load();
 };
 } // namespace app

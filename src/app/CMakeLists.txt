@@ -48,6 +48,8 @@ add_executable(engine
 	replay_file.hpp
 	rts_camera.cpp
 	rts_camera.hpp
+	saved_games.cpp
+	saved_games.hpp
 	settings.cpp
 	settings.hpp
 	setup_screen.cpp

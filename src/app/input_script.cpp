@@ -61,6 +61,16 @@ InputScript::InputScript(const std::string& path)
 			if (command != "release") add_key(frame, key, true);
 			if (command != "hold") add_key(command == "key" ? frame + 1 : frame, key, false);
 		}
+		else if (command == "type")
+		{
+			std::string text;
+			std::getline(words >> std::ws, text);
+			if (text.empty()) throw fail();
+			SDL_Event event{};
+			event.type = SDL_EVENT_TEXT_INPUT;
+			event.text.text = texts.emplace_back(std::move(text)).c_str();
+			events[frame].push_back(event);
+		}
 		else if (command == "wheel")
 		{
 			SDL_Event event{};

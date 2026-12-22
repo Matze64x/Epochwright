@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <map>
 #include <string>
 #include <vector>
@@ -19,6 +20,7 @@ namespace app
 //   50 hold Left Shift     (until "release")
 //   60 release Left Shift
 //   70 wheel 2
+//   75 type some text
 //   80 screenshot frame.ppm
 class InputScript
 {
@@ -35,6 +37,8 @@ public:
 private:
 	std::map<uint32_t, std::vector<SDL_Event>> events;
 	std::map<uint32_t, std::string> screenshots;
+	// what the events refer to, which must not move
+	std::list<std::string> texts;
 
 	void add_motion(uint32_t frame, float x, float y);
 	void add_button(uint32_t frame, uint8_t button, bool is_down, float x, float y);

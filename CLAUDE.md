@@ -38,7 +38,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
   skirmish:<numbers>` with a certain skirmish, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables.
-  Saved games are replays that are run again, so they only work as long as the rules and the computer player don't change.
+  Saved games (`saved_games`) are replays that are run again, so they only work as long as the rules and the computer player don't change.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
 Add a library (own directory, own CMake target) when its first code exists, not before. The simulation stays

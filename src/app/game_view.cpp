@@ -1,7 +1,6 @@
 #include "app/game_view.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -163,6 +162,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 	music_box(music_box),
 	sounds(sound_player, ui.get_data(), game.get_world()),
 	speed(start.speed),
+	saved_games(ui, start.save_directory),
 	selection_model_index(renderer.add_model(make_ring()))
 {
 	if (start.saved_game) resume(*start.saved_game);
@@ -210,9 +210,9 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	{
 		if (building_tech) stop_placing();
 		else if (cheats.get_creation()) cheats.stop_creating();
+		else if (saved_games.is_open()) saved_games.close();
 		else is_menu_open = !is_menu_open;
 		selection_start.reset();
-		save_message.clear();
 	}
 	if (!is_menu_open)
 	{
@@ -583,19 +583,19 @@ void GameView::resume(const sim::Replay& saved_game)
 	effects.skip_to(get_world());
 }
 
-void GameView::save_game()
+void GameView::draw_saved_games()
 {
-	try
+	const SavedGames::Result result = saved_games.draw();
+	if (result.is_saving)
 	{
-		std::filesystem::create_directories(start.save_directory);
-		const std::string name = std::format("{:%Y-%m-%d %H.%M.%S}.save", std::chrono::floor<std::chrono::seconds>(std::chrono::current_zone()->to_local(std::chrono::system_clock::now())));
-		save_replay(game.get_replay(), start.save_directory / name);
-		save_message = "Saved";
+		saved_games.write_game(game.get_replay());
+		if (!saved_games.is_open())
+		{
+			show_message("The game is saved");
+			is_menu_open = false;
+		}
 	}
-	catch (const std::exception& e)
-	{
-		save_message = e.what();
-	}
+	chosen_game = result.loaded_game;
 }
 
 // the next one after the last one, so that all of them can be visited
@@ -1267,7 +1267,8 @@ void GameView::draw_overlay()
 	CheatWindow::Actions cheat_actions = cheats.draw(get_world(), get_player(), fog.is_enabled());
 	for (sim::Command& command : cheat_actions.commands) pending_commands.push_back(std::move(command));
 	if (cheat_actions.reveals_map) fog.disable();
-	if (is_menu_open) draw_menu();
+	if (saved_games.is_open()) draw_saved_games();
+	else if (is_menu_open) draw_menu();
 	else draw_result();
 }
 
@@ -1299,7 +1300,7 @@ void GameView::draw_menu()
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 button(460.0f * scale, 84.0f * scale);
-	const ImVec2 size(button.x + 60.0f * scale, 3.0f * button.y + 210.0f * scale);
+	const ImVec2 size(button.x + 60.0f * scale, 4.0f * button.y + 220.0f * scale);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
@@ -1310,9 +1311,9 @@ void GameView::draw_menu()
 	ImGui::SetCursorPos(ImVec2(30.0f * scale, 30.0f * scale));
 	if (ui.draw_button("Continue", button)) is_menu_open = false;
 	ImGui::SetCursorPosX(30.0f * scale);
-	ImGui::PushID("save");
-	if (ui.draw_button(save_message.empty() ? "Save the game" : save_message.c_str(), button, !match.computers.empty()) && save_message.empty()) save_game();
-	ImGui::PopID();
+	if (ui.draw_button("Save the game", button, !match.computers.empty())) saved_games.open_for_saving(suggest_name(start.save_directory, match.name, get_world().get_tick_count()));
+	ImGui::SetCursorPosX(30.0f * scale);
+	if (ui.draw_button("Load a game", button)) saved_games.open_for_loading();
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
 	ImGui::PopFont();

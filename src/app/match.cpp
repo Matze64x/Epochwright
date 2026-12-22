@@ -40,6 +40,7 @@ FoundScenario load_scenario(const std::filesystem::path& game_directory, std::st
 	}
 	throw std::runtime_error(std::format("There is no scenario with \"{}\" in its name", name));
 }
+} // namespace
 
 std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 {
@@ -71,7 +72,6 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 		.has_fog = has_fog != 0
 	};
 }
-} // namespace
 
 Match make_skirmish(const SkirmishSettings& settings)
 {

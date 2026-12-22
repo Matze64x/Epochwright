@@ -22,6 +22,7 @@
 #include "app/match.hpp"
 #include "app/music_box.hpp"
 #include "app/rts_camera.hpp"
+#include "app/saved_games.hpp"
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
 #include "app/viewer.hpp"
@@ -60,6 +61,8 @@ public:
 	void draw_debug_ui() override;
 	void draw_overlay() override;
 	bool is_done() const override { return is_closing; }
+	// the player wants to continue this one instead, once
+	std::optional<std::filesystem::path> take_saved_game() { return std::exchange(chosen_game, std::nullopt); }
 
 private:
 	// what a right click does with the selected ones
@@ -121,8 +124,8 @@ private:
 	std::size_t last_group = 0;
 	float last_group_time = -1.0f;
 	bool is_closing = false;
-	// about the last attempt to save the game
-	std::string save_message;
+	SavedGames saved_games;
+	std::optional<std::filesystem::path> chosen_game;
 	sim::EntityId last_idle_worker = 0;
 	// since the last tick
 	float tick_seconds = 0.0f;
@@ -187,7 +190,7 @@ private:
 	// throws a std::runtime_error if it leads to a different game
 	void resume(const sim::Replay& saved_game);
 	void select_idle_worker();
-	void save_game();
+	void draw_saved_games();
 	void update_instances(float seconds);
 	void add_ghost();
 	void add_ghost_at(uint32_t type, sim::Vec2 place, bool fits);

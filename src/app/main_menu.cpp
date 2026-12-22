@@ -3,10 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <random>
 #include <string>
-#include <system_error>
 #include <utility>
 
 #include "app/product.hpp"
@@ -50,7 +48,7 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates) : ui(ui), updates(updates), save_directory(std::move(save_directory))
+MainMenu::MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates) : ui(ui), updates(updates), saved_games(ui, std::move(save_directory))
 {
 	const uint32_t seed = std::random_device()();
 	if (last_settings)
@@ -135,7 +133,7 @@ void MainMenu::draw_title()
 	if (ui.draw_button(data.get_text(single_player_text, "Single Player").c_str(), button)) screen = Screen::Skirmish;
 	if (ui.draw_button("Load Game", button))
 	{
-		find_saved_games();
+		saved_games.open_for_loading();
 		screen = Screen::Load;
 	}
 	if (ui.draw_button("Demo", button))
@@ -221,54 +219,19 @@ void MainMenu::draw_updates()
 	ImGui::PopFont();
 }
 
-void MainMenu::find_saved_games()
+void MainMenu::load(std::filesystem::path game)
 {
-	saved_games.clear();
-	std::error_code error;
-	for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(save_directory, error))
-	{
-		if (entry.path().extension() == ".save") saved_games.push_back(entry.path());
-	}
-	// they are named after the time
-	std::ranges::sort(saved_games, std::greater());
+	chosen_game = std::move(game);
+	message.clear();
+	screen = Screen::Loading;
 }
 
 void MainMenu::draw_load()
 {
 	ui.draw_background("textures/singleplayer");
-	const float scale = Ui::get_scale();
-	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(860.0f * scale, 760.0f * scale);
-	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
-	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
-	begin_window("load", center, size);
-	ImGui::PushFont(ui.get_title_font());
-	ImGui::SetCursorPos(ImVec2(40.0f * scale, 26.0f * scale));
-	ImGui::Text("Load Game");
-	ImGui::PopFont();
-	ImGui::PushFont(ui.get_text_font());
-	ImGui::SetCursorPos(ImVec2(40.0f * scale, 100.0f * scale));
-	ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(120, 85, 40, 255));
-	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f * scale, 16.0f * scale));
-	ImGui::BeginChild("games", ImVec2(size.x - 80.0f * scale, size.y - 230.0f * scale));
-	if (saved_games.empty()) ImGui::Text("There are no saved games. Save one with Escape during a game.");
-	for (const std::filesystem::path& game : saved_games)
-	{
-		if (!ImGui::Selectable(game.stem().string().c_str())) continue;
-		chosen_game = game;
-		message.clear();
-		screen = Screen::Loading;
-	}
-	ImGui::EndChild();
-	ImGui::PopStyleVar();
-	ImGui::PopStyleColor();
-	ImGui::PopFont();
-	ImGui::PushFont(ui.get_title_font());
-	const ImVec2 button(360.0f * scale, 84.0f * scale);
-	ImGui::SetCursorPos(ImVec2(40.0f * scale, size.y - button.y - 30.0f * scale));
-	if (ui.draw_button(ui.get_data().get_text(cancel_text, "Cancel").c_str(), button)) screen = Screen::Title;
-	ImGui::PopFont();
-	ImGui::End();
+	const SavedGames::Result result = saved_games.draw();
+	if (result.loaded_game) load(*result.loaded_game);
+	else if (!saved_games.is_open()) screen = Screen::Title;
 }
 
 void MainMenu::draw_skirmish()

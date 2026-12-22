@@ -55,6 +55,8 @@ struct Match
 	bool has_fog = true;
 };
 
+// what the name of a skirmish stands for; none if it is another name, a std::runtime_error if it is invalid
+std::optional<SkirmishSettings> parse_skirmish(std::string_view name);
 // against the computer on a random map; the human is player 1
 Match make_skirmish(const SkirmishSettings& settings);
 // The map of the first scenario in the campaigns with this in its name, or a skirmish if it is the name of one. Throws a

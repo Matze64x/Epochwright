@@ -236,12 +236,14 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	std::unique_ptr<app::Viewer> viewer;
 	// what the viewer is as well while it is shown
 	app::MainMenu* menu = nullptr;
+	app::GameView* game_view = nullptr;
 	// those of the last game
 	std::optional<app::SkirmishSettings> skirmish_settings;
 	const auto show_menu = [&]
 	{
 		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, save_directory, skirmish_settings, updates);
 		menu = new_menu.get();
+		game_view = nullptr;
 		viewer = std::move(new_menu);
 	};
 	const bool starts_with_menu = options.map_name.empty() && options.model_name.empty();
@@ -250,7 +252,9 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		app::Match match = app::make_match(data, options.map_name);
 		app::GameView::Start start = make_start(options);
 		start.has_fog = start.has_fog && match.has_fog;
-		viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
+		std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
+		game_view = game.get();
+		viewer = std::move(game);
 	}
 	else if (!options.model_name.empty()) viewer = std::make_unique<app::ModelViewer>(renderer, data.game_directory.string(), options.model_name);
 	else show_menu();
@@ -268,6 +272,14 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 			show_menu();
 			continue;
 		}
+		if (game_view)
+		{
+			// the menu shows that it is loading
+			std::optional<std::filesystem::path> saved_game = game_view->take_saved_game();
+			if (!saved_game) continue;
+			show_menu();
+			menu->load(std::move(*saved_game));
+		}
 		if (!menu) continue;
 		const std::optional<app::SkirmishSettings> skirmish = menu->take_start();
 		const std::optional<std::filesystem::path> saved_game = menu->take_saved_game();
@@ -279,8 +291,9 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 			if (saved_game) start.saved_game = app::load_replay(*saved_game);
 			app::Match match = saved_game ? app::make_match(data, start.saved_game->map_name) : app::make_skirmish(*skirmish);
 			start.has_fog = match.has_fog;
-			std::unique_ptr<app::Viewer> game = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
+			std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
 			menu = nullptr;
+			game_view = game.get();
 			viewer = std::move(game);
 		}
 		catch (const std::exception& e)

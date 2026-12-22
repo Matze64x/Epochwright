@@ -19,8 +19,8 @@
 		}
 	],
 	"buildPresets": [
-		{ "name": "debug", "configurePreset": "debug", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests"] },
-		{ "name": "release", "configurePreset": "release", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests"] }
+		{ "name": "debug", "configurePreset": "debug", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests", "ai_tests"] },
+		{ "name": "release", "configurePreset": "release", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests", "ai_tests"] }
 	],
 	"testPresets": [
 		{ "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true }, "execution": { "jobs": 0 } },

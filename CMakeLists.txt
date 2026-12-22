@@ -50,6 +50,7 @@ endif()
 
 add_subdirectory(src/formats)
 add_subdirectory(src/sim)
+add_subdirectory(src/ai)
 add_subdirectory(src/render)
 add_subdirectory(src/app)
 add_subdirectory(src/tools)

@@ -1,0 +1,73 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "sim/world.hpp"
+
+namespace ai
+{
+enum class Difficulty
+{
+	Easy,
+	Normal,
+	Hard
+};
+
+// Plays for a player with the same commands that a human has. It sees the whole map, but follows all other rules.
+class ComputerPlayer
+{
+public:
+	ComputerPlayer(sim::PlayerId player, Difficulty difficulty, uint32_t seed);
+
+	// Has to be called before every tick; it only thinks now and then.
+	std::vector<sim::Command> play(const sim::World& world);
+
+private:
+	struct Overview
+	{
+		std::vector<sim::EntityId> workers;
+		std::vector<sim::EntityId> idle_workers;
+		std::array<std::vector<sim::EntityId>, sim::resource_count> gatherers;
+		std::vector<sim::EntityId> soldiers;
+		std::vector<sim::EntityId> buildings;
+		std::vector<sim::EntityId> unfinished_buildings;
+		// where the town is
+		std::optional<sim::EntityId> center;
+		// with those that are about to start
+		std::array<uint32_t, sim::resource_count> gatherer_counts{};
+		std::vector<uint32_t> building_counts;
+	};
+
+	sim::PlayerId player;
+	Difficulty difficulty;
+	uint32_t random_state;
+	uint32_t wave_count = 0;
+	uint64_t last_attack_tick = 0;
+	uint64_t last_epoch_tick = 0;
+	uint32_t known_epoch = 0;
+	// what is left after the commands of this turn
+	sim::Resources budget{};
+
+	uint32_t get_random(uint32_t count);
+	Overview look_around(const sim::World& world) const;
+	void train_workers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	// moves somebody to what is missing most
+	void rebalance(const sim::World& world, Overview& overview);
+	void assign_workers(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
+	void build(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
+	bool build_storage(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
+	void advance(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	void train_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	void fight(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	bool is_saving(const sim::World& world) const;
+	bool can_pay(const sim::Tech& tech) const;
+	void pay(const sim::Tech& tech);
+	std::optional<sim::Vec2> find_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around, int64_t min_radius);
+	uint32_t get_worker_goal(const sim::World& world) const;
+	// how many workers it wants for each resource, relative to each other
+	std::array<uint32_t, sim::resource_count> get_gatherer_weights(const sim::World& world) const;
+};
+} // namespace ai

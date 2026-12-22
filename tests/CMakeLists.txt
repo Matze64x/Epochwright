@@ -46,3 +46,9 @@ add_executable(sim_tests
 target_include_directories(sim_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(sim_tests PRIVATE sim engine_options Catch2::Catch2WithMain)
 catch_discover_tests(sim_tests)
+
+add_executable(ai_tests
+	ai/computer_player_tests.cpp
+)
+target_link_libraries(ai_tests PRIVATE ai engine_options Catch2::Catch2WithMain)
+catch_discover_tests(ai_tests)

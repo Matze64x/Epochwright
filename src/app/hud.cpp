@@ -21,6 +21,11 @@ constexpr ImU32 dim_text_color = IM_COL32(230, 220, 195, 255);
 
 constexpr float improvement_icon_size = 66.0f;
 
+uint32_t get_epoch(const Hud::State& state, const sim::Entity& entity)
+{
+	return state.world.get_players()[entity.player].epoch;
+}
+
 ImU32 to_color(glm::vec3 color)
 {
 	return ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, 1.0f));
@@ -264,7 +269,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 			const sim::Entity& entity = entities[id];
 			ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % columns) * (icon_size + 8.0f * scale), position.y + float(i / columns) * (icon_size + 8.0f * scale)));
 			const ImVec2 corner = ImGui::GetCursorScreenPos();
-			if (draw_icon_button(std::format("unit{}", id).c_str(), find_type_icon(entity.type), get_type_name(entity.type), icon_size, true)) actions.selected_entity = id;
+			if (draw_icon_button(std::format("unit{}", id).c_str(), find_type_icon(entity.type, get_epoch(state, entity)), get_type_name(entity.type), icon_size, true)) actions.selected_entity = id;
 			draw_bar(list, ImVec2(corner.x + 2.0f, corner.y + icon_size - 7.0f * scale), ImVec2(icon_size - 4.0f, 5.0f * scale), float(entity.hit_points) / float(std::max(state.world.get_type(entity).hit_points, 1u)), IM_COL32(70, 200, 60, 255));
 		}
 		return;
@@ -273,7 +278,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	const sim::Entity& entity = entities[state.selection[0]];
 	const sim::EntityType& type = state.world.get_type(entity);
 	const float big_icon = 96.0f * scale;
-	if (const std::optional<UiImage> icon = find_type_icon(entity.type)) list->AddImage(icon->texture, position, ImVec2(position.x + big_icon, position.y + big_icon), icon->first, icon->second);
+	if (const std::optional<UiImage> icon = find_type_icon(entity.type, get_epoch(state, entity))) list->AddImage(icon->texture, position, ImVec2(position.x + big_icon, position.y + big_icon), icon->first, icon->second);
 	const float x = position.x + big_icon + 18.0f * scale;
 	float y = position.y;
 	const auto add_line = [&](const std::string& text, ImU32 color)
@@ -304,7 +309,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 		{
 			const sim::Entity& passenger = entities[entity.passengers[i]];
 			ImGui::SetCursorScreenPos(ImVec2(position.x + float(i) * (passenger_icon + 5.0f * scale), position.y + big_icon + 18.0f * scale));
-			draw_icon_button(std::format("passenger{}", i).c_str(), find_type_icon(passenger.type), get_type_name(passenger.type), passenger_icon, true);
+			draw_icon_button(std::format("passenger{}", i).c_str(), find_type_icon(passenger.type, get_epoch(state, passenger)), get_type_name(passenger.type), passenger_icon, true);
 		}
 	}
 	if (entity.queue.empty()) return;
@@ -313,7 +318,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	for (std::size_t i = 0; i < entity.queue.size(); i++)
 	{
 		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i) * (queue_icon + 5.0f * scale), queue_y));
-		if (draw_icon_button(std::format("queue{}", i).c_str(), find_icon(entity.queue[i]), get_tech_name(entity.queue[i]) + "\nClick to cancel the last one", queue_icon, true) && entity.player == state.player) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0]});
+		if (draw_icon_button(std::format("queue{}", i).c_str(), find_icon(entity.queue[i], get_epoch(state, entity)), get_tech_name(entity.queue[i]) + "\nClick to cancel the last one", queue_icon, true) && entity.player == state.player) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0]});
 	}
 	draw_bar(list, ImVec2(position.x, queue_y + queue_icon + 6.0f * scale), ImVec2(size.x * 0.7f, 10.0f * scale), float(entity.queue_ticks) / float(std::max(rules.rules.techs[entity.queue[0]].ticks, 1u)), IM_COL32(230, 180, 60, 255));
 }
@@ -361,7 +366,7 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 		}
 		text += std::format("\n{} seconds", tech.ticks / uint32_t(sim::ticks_per_second));
 		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % std::size_t(columns)) * step, position.y + float(i / std::size_t(columns)) * step));
-		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i]), text, icon_size, state.world.can_afford(state.player, tech.costs))) continue;
+		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i], get_epoch(state, first)), text, icon_size, state.world.can_afford(state.player, tech.costs))) continue;
 		if (!is_building) actions.building_tech = techs[i];
 		else
 		{
@@ -434,22 +439,36 @@ bool Hud::draw_text_button(const char* label, ImVec2 position, const char* descr
 	return is_pressed;
 }
 
-std::optional<UiImage> Hud::find_icon(uint32_t tech)
+std::optional<UiImage> Hud::find_icon(uint32_t tech, uint32_t epoch)
 {
 	const std::optional<uint32_t>& type = rules.rules.techs[tech].type;
 	// gates have the button of the wall
 	if (type && rules.rules.types[*type].is_gate) return ui.find_image("textures/but_gate");
 	const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;
-	const auto button = std::ranges::find(buttons, rules.techs[tech]->button_id, &formats::ButtonEntry::id);
+	const std::optional<uint32_t> new_button = type ? find_new_button(*type, epoch) : std::nullopt;
+	const auto button = std::ranges::find(buttons, new_button.value_or(rules.techs[tech]->button_id), &formats::ButtonEntry::id);
 	if (button != buttons.end() && !button->texture_path.empty() && !button->texture_path.contains(placeholder_icon)) return ui.find_image(button->texture_path);
 	return type ? find_named_icon(*type) : std::nullopt;
 }
 
-std::optional<UiImage> Hud::find_type_icon(uint32_t type)
+std::optional<UiImage> Hud::find_type_icon(uint32_t type, uint32_t epoch)
 {
 	const auto tech = std::ranges::find(rules.rules.techs, std::optional(type), &sim::Tech::type);
-	if (tech == rules.rules.techs.end()) return find_named_icon(type);
-	return find_icon(uint32_t(tech - rules.rules.techs.begin()));
+	if (tech == rules.rules.techs.end())
+	{
+		const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;
+		const std::optional<uint32_t> new_button = find_new_button(type, epoch);
+		const auto button = new_button ? std::ranges::find(buttons, *new_button, &formats::ButtonEntry::id) : buttons.end();
+		return button != buttons.end() ? ui.find_image(button->texture_path) : find_named_icon(type);
+	}
+	return find_icon(uint32_t(tech - rules.rules.techs.begin()), epoch);
+}
+
+std::optional<uint32_t> Hud::find_new_button(uint32_t type, uint32_t epoch) const
+{
+	const GameData& data = ui.get_data();
+	const GameData::EpochChanges* const changes = type < data.objects.size() ? data.find_changes(data.objects[type], epoch) : nullptr;
+	return changes ? changes->button_id : std::nullopt;
 }
 
 // Some buildings only have theirs in a button that is named after them.

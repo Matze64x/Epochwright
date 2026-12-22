@@ -179,6 +179,7 @@ dbeffects has no count either. Its 2,000 records are 17 numbers, of which 1 is t
 
 | Kind | Meaning |
 |---|---|
+| 1 | has the button with the number 13 |
 | 6 | looks like the entry of dbgraphics at position 9 |
 | 15, 20 | its two sounds for orders are the sound 12 |
 | 18, 21 | its two sounds for selecting it are the sound 12 |

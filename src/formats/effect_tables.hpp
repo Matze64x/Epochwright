@@ -19,6 +19,7 @@ struct EventEntry
 
 enum class EffectKind : uint32_t
 {
+	Button = 1,
 	Look = 6,
 	FirstOrderSound = 15,
 	DeathSound = 17,
@@ -35,7 +36,7 @@ struct EffectEntry
 	EffectKind kind;
 	// ObjectEntry::id
 	uint32_t object_id;
-	// ObjectEntry::id of what replaces it, the position in the graphics table, or SoundEntry::number
+	// ObjectEntry::id of what replaces it, the position in the graphics table, SoundEntry::number or ButtonEntry::id
 	uint32_t value;
 };
 

@@ -51,6 +51,8 @@ struct GameData
 	{
 		// as ObjectEntry has them
 		std::optional<uint32_t> graphics_index;
+		// ButtonEntry::id
+		std::optional<uint32_t> button_id;
 		std::array<std::optional<uint32_t>, 2> order_sounds;
 		std::array<std::optional<uint32_t>, 2> selection_sounds;
 		std::optional<uint32_t> death_sound;

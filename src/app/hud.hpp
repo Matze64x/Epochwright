@@ -65,8 +65,11 @@ private:
 	void draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	void draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
-	std::optional<UiImage> find_icon(uint32_t tech);
-	std::optional<UiImage> find_type_icon(uint32_t type);
+	// some change with the epoch of their player
+	std::optional<UiImage> find_icon(uint32_t tech, uint32_t epoch);
+	std::optional<UiImage> find_type_icon(uint32_t type, uint32_t epoch);
+	// ButtonEntry::id of what it has in the epoch instead of its usual one
+	std::optional<uint32_t> find_new_button(uint32_t type, uint32_t epoch) const;
 	std::optional<UiImage> find_named_icon(uint32_t type);
 	bool draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled);
 	std::string get_tech_name(uint32_t tech) const;

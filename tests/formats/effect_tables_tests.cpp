@@ -51,14 +51,16 @@ TEST_CASE("effects have the value that belongs to their kind")
 	// unknown, and one that has no value
 	append_effect(data, 14, 5, 8, {1, 2, 3});
 	append_effect(data, 15, 5, 19, {0xffffffff, 2, 3});
+	append_effect(data, 16, 5, 1, {1, 2, 3});
 	const std::vector<formats::EffectEntry> effects = formats::read_effect_table(data);
-	REQUIRE(effects.size() == 3);
+	REQUIRE(effects.size() == 4);
 	CHECK(effects[0].number == 11);
 	CHECK(effects[0].kind == formats::EffectKind::Look);
 	CHECK(effects[0].object_id == 5);
 	CHECK(effects[0].value == 2);
 	CHECK(effects[1].value == 1);
 	CHECK(effects[2].value == 3);
+	CHECK(effects[3].value == 15);
 	data.pop_back();
 	CHECK_THROWS_AS(formats::read_effect_table(data), formats::FormatError);
 }

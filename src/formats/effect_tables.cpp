@@ -40,6 +40,7 @@ std::vector<EffectEntry> read_effect_table(std::span<const std::byte> data)
 		uint32_t value = nothing;
 		switch (EffectKind(fields[8]))
 		{
+		case EffectKind::Button: value = fields[13]; break;
 		case EffectKind::Look: value = fields[9]; break;
 		case EffectKind::Replacement: value = fields[6]; break;
 		case EffectKind::FirstOrderSound:

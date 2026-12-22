@@ -67,6 +67,7 @@ void GameData::read_epoch_changes()
 				EpochChanges& object = changes[effect->object_id];
 				switch (effect->kind)
 				{
+				case formats::EffectKind::Button: object.button_id = effect->value; break;
 				case formats::EffectKind::Look: object.graphics_index = effect->value; break;
 				case formats::EffectKind::FirstOrderSound: object.order_sounds[0] = effect->value; break;
 				case formats::EffectKind::SecondOrderSound: object.order_sounds[1] = effect->value; break;

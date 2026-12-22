@@ -1,4 +1,6 @@
 add_executable(engine
+	game_setup.cpp
+	game_setup.hpp
 	main.cpp
 	map_loader.cpp
 	map_loader.hpp
@@ -12,11 +14,13 @@ add_executable(engine
 	options.hpp
 	orbit_camera.cpp
 	orbit_camera.hpp
+	replay_file.cpp
+	replay_file.hpp
 	rts_camera.cpp
 	rts_camera.hpp
 	viewer.hpp
 )
-target_link_libraries(engine PRIVATE render engine_options)
+target_link_libraries(engine PRIVATE render sim engine_options)
 if (MSVC)
 	target_sources(engine PRIVATE "${PROJECT_SOURCE_DIR}/src/utf8.manifest")
 endif()

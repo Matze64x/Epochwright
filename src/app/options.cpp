@@ -13,6 +13,9 @@ const char* const usage =
 	"  --map <name>         show the map of the scenario whose name contains <name> instead; needs --game\n"
 	"  --distance <cells>   look at the map from this distance; needs --map\n"
 	"  --look-at <x>,<y>    look at this cell instead of the middle of the map; needs --distance\n"
+	"  --record <file>      write the commands of the map's game to a file at the end; needs --map\n"
+	"  --replay <file>      give the commands from this file at first; needs --map\n"
+	"  --check-replay <file>  check that a recorded game leads to the same state, without a window; needs --game\n"
 	"  --gpu <name>         use the GPU whose name contains <name>\n"
 	"  --validation         enable the Vulkan validation layer\n"
 	"  --frames <count>     quit after <count> frames\n"
@@ -38,13 +41,16 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		const std::string_view name = arguments[i];
 		if (name == "--help") options.show_help = true;
 		else if (name == "--validation") options.validation = true;
-		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--gpu" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
 			if (name == "--game") options.game_directory = value;
 			else if (name == "--model") options.model_name = value;
 			else if (name == "--map") options.map_name = value;
+			else if (name == "--record") options.record_path = value;
+			else if (name == "--replay") options.replay_path = value;
+			else if (name == "--check-replay") options.check_replay_path = value;
 			else if (name == "--gpu") options.gpu_name = value;
 			else if (name == "--screenshot") options.screenshot_path = value;
 			else if (name == "--distance")
@@ -74,6 +80,8 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 	if (!options.model_name.empty() && !options.game_directory) return std::unexpected("--model needs --game");
 	if (!options.map_name.empty() && !options.game_directory) return std::unexpected("--map needs --game");
 	if (options.map_distance && options.map_name.empty()) return std::unexpected("--distance needs --map");
+	if ((options.record_path || options.replay_path) && options.map_name.empty()) return std::unexpected("--record and --replay need --map");
+	if (options.check_replay_path && !options.game_directory) return std::unexpected("--check-replay needs --game");
 	if (options.map_target && !options.map_distance) return std::unexpected("--look-at needs --distance");
 	if (!options.map_name.empty() && !options.model_name.empty()) return std::unexpected("--map and --model exclude each other");
 	return options;

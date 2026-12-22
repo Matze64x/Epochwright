@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -11,6 +12,7 @@
 #include "formats/cem.hpp"
 #include "formats/sst.hpp"
 #include "vkte/component.hpp"
+#include "vkte/global_constants.hpp"
 #include "vkte/resource_handles.hpp"
 #include "vulkan/vulkan.hpp"
 
@@ -32,18 +34,12 @@ struct ModelAsset
 // a model somewhere in the world
 struct ModelInstance
 {
-	// in the scene
+	// among the models of the renderer
 	uint32_t model_index = 0;
 	glm::mat4 transform{1.0f};
 	glm::vec3 player_color{1.0f};
 	// is added to that of the view, so that not everything moves in step
 	float animation_position = 0.0f;
-};
-
-struct ModelScene
-{
-	std::vector<ModelAsset> models;
-	std::vector<ModelInstance> instances;
 };
 
 struct ModelView
@@ -53,6 +49,8 @@ struct ModelView
 	float animation_position = 0.0f;
 	// is multiplied with that of the instances
 	glm::vec3 player_color{1.0f};
+	// has to exist until the frame is recorded
+	std::span<const ModelInstance> instances;
 };
 
 // Draws any number of models, each of them any number of times, in their finest level of detail.
@@ -63,9 +61,11 @@ public:
 	void declare_resources(vkte::ResourceDeclarations& declarations, vkte::MemoryManager& memory_manager, const vkte::FrameSettings& frame_settings) override;
 	void destruct(vkte::MemoryManager& memory_manager) override;
 
-	// replaces the previous scene, whose resources live on until no frame uses them
-	void set_scene(vkte::MemoryManager& memory_manager, const ModelScene& scene);
-	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view) const;
+	// replaces the previous models, whose resources live on until no frame uses them
+	void set_models(vkte::MemoryManager& memory_manager, std::span<const ModelAsset> assets);
+	// makes room for the instances; has to come before the engine begins the frame
+	void reserve_instances(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t instance_count);
+	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view);
 
 private:
 	struct Draw
@@ -78,17 +78,24 @@ private:
 		uint32_t first_vertex;
 		uint32_t vertex_count;
 		uint32_t frame_count;
-		uint32_t first_instance;
-		uint32_t instance_count;
+		uint32_t model_index;
 		vkte::ImageHandle texture;
 		bool has_player_color;
+	};
+
+	struct InstanceBuffer
+	{
+		vkte::BufferHandle handle;
+		std::size_t capacity = 0;
 	};
 
 	vkte::PipelineHandle pipeline;
 	vkte::ImageHandle fallback_texture;
 	vkte::BufferHandle vertex_buffer;
 	vkte::BufferHandle index_buffer;
-	vkte::BufferHandle instance_buffer;
+	std::size_t model_count = 0;
+	// one per frame in flight, as the instances change all the time
+	std::array<InstanceBuffer, vkte::frames_in_flight> instance_buffers;
 	// the images of the models' textures
 	std::vector<vkte::ImageHandle> textures;
 	std::vector<Draw> draws;
@@ -98,13 +105,8 @@ private:
 		std::vector<formats::CemVertex> vertices;
 		std::vector<uint32_t> indices;
 	};
-	struct InstanceRange
-	{
-		uint32_t first;
-		uint32_t count;
-	};
 
-	void destroy_scene(vkte::MemoryManager& memory_manager);
-	void add_draws(const formats::CemModel& model, std::span<const vkte::ImageHandle> model_textures, const InstanceRange& instances, Geometry& geometry);
+	void destroy_models(vkte::MemoryManager& memory_manager);
+	void add_draws(const formats::CemModel& model, std::span<const vkte::ImageHandle> model_textures, uint32_t model_index, Geometry& geometry);
 };
 } // namespace render

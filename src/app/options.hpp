@@ -23,6 +23,11 @@ struct Options
 	std::optional<float> map_distance;
 	// the cell of the map to look at first
 	std::optional<std::array<float, 2>> map_target;
+	// the commands of the map's game are read from and written to these files
+	std::optional<std::string> replay_path;
+	std::optional<std::string> record_path;
+	// only checks that a replay leads to the same game, without a window
+	std::optional<std::string> check_replay_path;
 	// quits after this many drawn frames, for automated checks
 	std::optional<uint32_t> frame_limit;
 	// written from the last frame before quitting, so it needs a frame limit

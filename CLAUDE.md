@@ -28,8 +28,9 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
-- `src/app`: the executable; options, main loop and, for now, viewers for models (`--game <directory> --model <name>`) and maps
-  (`--game <directory> --map <part of a scenario's name>`).
+- `src/app`: the executable; options, main loop, a viewer for models (`--game <directory> --model <name>`) and the game on a
+  scenario's map (`--game <directory> --map <part of a scenario's name>`), where units can be selected and moved. `--record`,
+  `--replay` and `--check-replay` write, play and verify a game's commands.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
 Add a library (own directory, own CMake target) when its first code exists, not before. The simulation stays

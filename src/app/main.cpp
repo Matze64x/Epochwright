@@ -3,16 +3,20 @@
 #include <cstdlib>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <span>
 #include <thread>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
 
+#include "app/map_loader.hpp"
 #include "app/map_viewer.hpp"
 #include "app/model_viewer.hpp"
 #include "app/options.hpp"
+#include "app/replay_file.hpp"
 #include "render/renderer.hpp"
+#include "sim/replay.hpp"
 #include "vkte_window/event_handler.hpp"
 
 namespace
@@ -30,9 +34,10 @@ void run(const app::Options& options)
 	std::unique_ptr<app::Viewer> viewer;
 	if (!options.map_name.empty())
 	{
-		app::MapViewer::Start start{.distance = options.map_distance, .target = std::nullopt};
+		app::MapViewer::Start start{.distance = options.map_distance, .target = std::nullopt, .replay = std::nullopt, .record_path = options.record_path};
 		if (options.map_target) start.target = glm::vec2((*options.map_target)[0], (*options.map_target)[1]);
-		viewer = std::make_unique<app::MapViewer>(renderer, *options.game_directory, options.map_name, start);
+		if (options.replay_path) start.replay = app::load_replay(*options.replay_path);
+		viewer = std::make_unique<app::MapViewer>(renderer, app::load_map(*options.game_directory, options.map_name), start);
 	}
 	else if (options.game_directory) viewer = std::make_unique<app::ModelViewer>(renderer, *options.game_directory, options.model_name);
 
@@ -66,12 +71,26 @@ void run(const app::Options& options)
 			ImGui::Text("%u x %u, %.1f fps", resolution.width, resolution.height, double(ImGui::GetIO().Framerate));
 			if (viewer) viewer->draw_debug_ui();
 			ImGui::Text("F1 hides this window, Escape quits");
+			if (viewer) viewer->draw_overlay();
 		};
-		if (renderer.draw_frame(viewer ? viewer->get_view(renderer.get_resolution()) : render::View(), show_debug_ui ? std::function<void()>(draw_debug_ui) : nullptr)) drawn_frames++;
+		if (renderer.draw_frame(viewer ? viewer->get_view(renderer.get_resolution()) : render::View(), draw_debug_ui, show_debug_ui)) drawn_frames++;
 		// nothing paces the loop while there is nothing to draw into
 		else std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		if (options.frame_limit && drawn_frames >= *options.frame_limit) quit = true;
 	}
+}
+
+int check_replay(const app::Options& options)
+{
+	const sim::Replay replay = app::load_replay(*options.check_replay_path);
+	const std::optional<sim::Replay::Checkpoint> difference = sim::find_difference(app::load_map(*options.game_directory, replay.map_name).setup, replay);
+	if (difference)
+	{
+		std::fprintf(stderr, "The game differs after %llu ticks\n", static_cast<unsigned long long>(difference->tick_count));
+		return EXIT_FAILURE;
+	}
+	std::printf("The game is the same at all %zu checkpoints\n", replay.checkpoints.size());
+	return EXIT_SUCCESS;
 }
 } // namespace
 
@@ -90,6 +109,7 @@ int main(int argc, char** argv)
 	}
 	try
 	{
+		if (options->check_replay_path) return check_replay(*options);
 		run(*options);
 	}
 	catch (const std::exception& e)

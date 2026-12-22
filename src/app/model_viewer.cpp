@@ -1,7 +1,7 @@
 #include "app/model_viewer.hpp"
 
 #include <exception>
-#include <vector>
+#include <span>
 
 #include <imgui.h>
 
@@ -35,6 +35,7 @@ void ModelViewer::handle_input(const vkte::EventHandler& event_handler, float se
 render::View ModelViewer::get_view(vk::Extent2D resolution) const
 {
 	render::View current_view{.model = view, .terrain = {}};
+	current_view.model.instances = std::span(&instance, 1);
 	current_view.model.view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height));
 	return current_view;
 }
@@ -53,8 +54,7 @@ void ModelViewer::show(std::size_t new_index)
 	index = new_index;
 	view.animation_position = 0.0f;
 	error.clear();
-	render::ModelScene scene{.models = std::vector<render::ModelAsset>(1), .instances = {render::ModelInstance()}};
-	render::ModelAsset& asset = scene.models[0];
+	render::ModelAsset asset;
 	try
 	{
 		asset = browser.load(index);
@@ -63,7 +63,7 @@ void ModelViewer::show(std::size_t new_index)
 	{
 		error = e.what();
 	}
-	renderer.set_models(scene);
+	renderer.set_models(std::span(&asset, 1));
 	frame_count = asset.model.frames.size();
 	triangle_count = asset.model.levels.empty() ? 0 : asset.model.levels[0].size() / 3;
 	part_count = asset.model.parts.size();

@@ -4,6 +4,8 @@
 #include <fstream>
 #include <stdexcept>
 
+#include <imgui.h>
+
 #include "vkte/image.hpp"
 #include "vkte/vkte_log.hpp"
 
@@ -56,9 +58,9 @@ Renderer::~Renderer()
 	engine.destruct_components();
 }
 
-void Renderer::set_models(const ModelScene& scene)
+void Renderer::set_models(std::span<const ModelAsset> assets)
 {
-	model_renderer.set_scene(engine.get_memory_manager(), scene);
+	model_renderer.set_models(engine.get_memory_manager(), assets);
 }
 
 void Renderer::set_terrain(const TerrainAsset& asset)
@@ -66,11 +68,12 @@ void Renderer::set_terrain(const TerrainAsset& asset)
 	terrain_renderer.set_terrain(engine.get_memory_manager(), asset);
 }
 
-bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_debug_ui)
+bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_debug_ui, bool show_debug_window)
 {
 	if (resize_requested && !resize()) return false;
 
 	const FrameResources& frame = frames[engine.get_current_frame()];
+	model_renderer.reserve_instances(engine.get_memory_manager(), engine.get_current_frame(), view.model.instances.size());
 	engine.begin_frame();
 	const std::optional<uint32_t> image_idx = acquire_image(frame);
 	if (!image_idx)
@@ -84,7 +87,7 @@ bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_de
 
 	vkte::Command& command = engine.get_command();
 	const vk::CommandBuffer cb = command.begin(frame.command_buffer);
-	record(cb, *image_idx, view, draw_debug_ui, screenshot_buffer);
+	record(cb, *image_idx, view, draw_debug_ui, show_debug_window, screenshot_buffer);
 	cb.end();
 
 	const vk::SemaphoreSubmitInfo wait_info(engine.get(frame.image_available), 0, vk::PipelineStageFlagBits2::eColorAttachmentOutput);
@@ -148,7 +151,7 @@ std::optional<uint32_t> Renderer::acquire_image(const FrameResources& frame)
 	}
 }
 
-void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_debug_ui, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
+void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_debug_ui, bool show_debug_window, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
 {
 	const vkte::Swapchain& swapchain = engine.get_swapchain();
 	const vk::Image color_image = swapchain.get_image(image_idx);
@@ -188,12 +191,11 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	cb.setScissorWithCount(vk::Rect2D(vk::Offset2D(0, 0), resolution));
 	model_renderer.draw(engine, engine.get_memory_manager(), cb, view.model);
 	terrain_renderer.draw(engine, engine.get_memory_manager(), cb, view.terrain);
-	if (draw_debug_ui)
-	{
-		engine.get_ui().new_frame("Debug");
-		draw_debug_ui();
-		engine.get_ui().end_frame(cb);
-	}
+	// ImGui skips windows that are fully transparent, along with their input
+	ImGui::GetStyle().Alpha = show_debug_window ? 1.0f : 0.0f;
+	engine.get_ui().new_frame("Debug");
+	draw_debug_ui();
+	engine.get_ui().end_frame(cb);
 	cb.endRendering();
 
 	vkte::ImageTransitionDescription to_present{

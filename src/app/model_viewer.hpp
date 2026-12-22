@@ -24,6 +24,7 @@ private:
 	render::Renderer& renderer;
 	ModelBrowser browser;
 	OrbitCamera camera;
+	render::ModelInstance instance;
 	render::ModelView view{.player_color = glm::vec3(0.15f, 0.35f, 1.0f)};
 	std::size_t index = 0;
 	std::size_t frame_count = 0;

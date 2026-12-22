@@ -2,10 +2,12 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "formats/graphics_table.hpp"
 #include "formats/ssa.hpp"
 #include "render/model_renderer.hpp"
 
@@ -26,5 +28,10 @@ public:
 private:
 	formats::SsaArchive archive;
 	std::vector<std::string> names;
+	// from the lower case names of the models to the paths of their textures; the first use of a model counts
+	std::map<std::string, std::string> texture_paths;
+
+	void add_look(const formats::GraphicsEntry::Look& look);
+	void add_textures(const std::string& model_name, const formats::CemModel& model, render::ModelAsset& asset) const;
 };
 } // namespace app

@@ -55,6 +55,11 @@ std::string ByteReader::read_string()
 	return to_utf8(bytes.first(bytes.size() - 1));
 }
 
+std::string ByteReader::read_unterminated_string()
+{
+	return to_utf8(read_bytes(read_u32()));
+}
+
 std::string to_utf8(std::span<const std::byte> latin1)
 {
 	std::string text;

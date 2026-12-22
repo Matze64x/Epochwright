@@ -13,6 +13,7 @@ add_executable(formats_tests
 	formats/byte_writer.hpp
 	formats/cem_tests.cpp
 	formats/dcl_tests.cpp
+	formats/graphics_table_tests.cpp
 	formats/implode.cpp
 	formats/implode.hpp
 	formats/ssa_tests.cpp

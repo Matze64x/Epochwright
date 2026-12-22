@@ -21,6 +21,8 @@ public:
 	std::span<const std::byte> read_bytes(std::size_t count);
 	// a length that includes the terminating zero, then the characters, as UTF-8
 	std::string read_string();
+	// a length, then as many characters, as UTF-8
+	std::string read_unterminated_string();
 	std::size_t get_position() const { return position; }
 	std::size_t get_remaining() const { return data.size() - position; }
 

@@ -6,6 +6,8 @@ add_library(formats STATIC
 	dcl.cpp
 	dcl.hpp
 	error.hpp
+	graphics_table.cpp
+	graphics_table.hpp
 	ssa.cpp
 	ssa.hpp
 	sst.cpp

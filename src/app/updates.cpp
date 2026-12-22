@@ -51,6 +51,12 @@ void Updates::finish()
 	const update::Updater::Status status = updater->get_status();
 	if (!status.error.empty()) spdlog::info("Updates: {}", status.error);
 	if (!status.release || (!restarts && loses_saved_games(*status.release))) return;
+	// started with --update-url
+	if (!update::is_installed())
+	{
+		spdlog::info("Updates: version {} is ready, but this program isn't installed", update::to_string(status.release->version));
+		return;
+	}
 	const std::optional<std::filesystem::path> installer = updater->get_installer();
 	updater.reset();
 	if (installer && update::start_installer(*installer, restarts)) spdlog::info("Updates: installing version {}", update::to_string(status.release->version));

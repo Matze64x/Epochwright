@@ -96,6 +96,11 @@ void Renderer::set_terrain(const TerrainAsset& asset)
 	terrain_renderer.set_terrain(engine.get_memory_manager(), asset);
 }
 
+void Renderer::update_terrain(const formats::TerrainMap& map)
+{
+	terrain_renderer.update_heights(engine.get_memory_manager(), map);
+}
+
 bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui, bool show_debug_window)
 {
 	if (resize_requested && !resize()) return false;

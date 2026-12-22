@@ -60,6 +60,7 @@ public:
 	bool is_done() const override { return is_closing; }
 
 private:
+	render::Renderer& renderer;
 	Ui& ui;
 	const GameRules& rules;
 	Match match;
@@ -110,6 +111,9 @@ private:
 	std::vector<std::optional<DrawnEntity>> drawn_entities;
 	// the same for what doesn't move, from when it was seen last
 	std::vector<std::optional<DrawnEntity>> remembered_entities;
+	// by entity, and by corner of the map's square
+	std::vector<bool> leveled_entities;
+	std::vector<bool> leveled_corners;
 
 	const sim::World& get_world() const { return game.get_world(); }
 	// whose commands the input gives
@@ -143,6 +147,8 @@ private:
 	void update_instances(float seconds);
 	void add_ghost();
 	void add_ghost_at(sim::Vec2 place, bool fits);
+	// makes the ground under new buildings flat, as far as they are seen
+	void level_ground();
 	// none if it isn't known
 	std::optional<uint32_t> get_epoch(sim::PlayerId player) const;
 	struct Activity

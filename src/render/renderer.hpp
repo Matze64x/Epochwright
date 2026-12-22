@@ -51,6 +51,8 @@ public:
 	// the textures from add_ui_texture()
 	void clear_ui_textures();
 	void set_terrain(const TerrainAsset& asset);
+	// the heights of the map from set_terrain() have changed
+	void update_terrain(const formats::TerrainMap& map);
 	// the next frame first adapts to the window's new size
 	void request_resize() { resize_requested = true; }
 	// writes the next drawn frame as a binary PPM image

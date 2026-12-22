@@ -141,9 +141,6 @@ void TerrainRenderer::reserve_brightness(vkte::MemoryManager& memory_manager, ui
 void TerrainRenderer::set_terrain(vkte::MemoryManager& memory_manager, const TerrainAsset& asset)
 {
 	destroy_terrain(memory_manager);
-	Mesh mesh = build_mesh(asset.map);
-	if (mesh.ground_indices.empty()) return;
-
 	// every index in the map needs an entry
 	const std::size_t terrain_count = std::max<std::size_t>(asset.textures.size(), formats::TerrainMap::no_terrain);
 	std::vector<TextureReference> references(terrain_count, TextureReference{.id = fallback_texture.id, .generation = fallback_texture.generation, .cell_counts = glm::vec2(1.0f)});
@@ -162,14 +159,26 @@ void TerrainRenderer::set_terrain(vkte::MemoryManager& memory_manager, const Ter
 	}
 
 	map_size = asset.map.size;
-	ground_index_count = uint32_t(mesh.ground_indices.size());
-	water_index_count = water_frame_count == 0 ? 0 : uint32_t(mesh.water_indices.size());
-	std::vector<uint32_t> indices = std::move(mesh.ground_indices);
-	indices.insert(indices.end(), mesh.water_indices.begin(), mesh.water_indices.end());
 	constexpr vk::BufferUsageFlags storage_usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
 	texture_buffer = add_buffer(memory_manager, "terrain texture references", references, storage_usage);
 	cell_buffer = add_buffer(memory_manager, "terrain cells", std::vector<uint32_t>(asset.map.terrain_indices.begin(), asset.map.terrain_indices.end()), storage_usage);
-	vertex_buffer = add_buffer(memory_manager, "terrain vertices", mesh.vertices, storage_usage);
+	update_heights(memory_manager, asset.map);
+}
+
+void TerrainRenderer::update_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map)
+{
+	for (vkte::BufferHandle* const buffer : {&vertex_buffer, &index_buffer})
+	{
+		if (buffer->valid()) memory_manager.destroy(*buffer);
+		*buffer = vkte::BufferHandle();
+	}
+	Mesh mesh = build_mesh(map);
+	ground_index_count = uint32_t(mesh.ground_indices.size());
+	water_index_count = water_frame_count == 0 ? 0 : uint32_t(mesh.water_indices.size());
+	if (mesh.ground_indices.empty()) return;
+	std::vector<uint32_t> indices = std::move(mesh.ground_indices);
+	indices.insert(indices.end(), mesh.water_indices.begin(), mesh.water_indices.end());
+	vertex_buffer = add_buffer(memory_manager, "terrain vertices", mesh.vertices, vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
 	index_buffer = add_buffer(memory_manager, "terrain indices", indices, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
 }
 

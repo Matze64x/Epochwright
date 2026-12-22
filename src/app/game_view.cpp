@@ -25,6 +25,8 @@ namespace
 constexpr float move_per_second = 0.8f;
 constexpr float move_per_pixel = 0.0007f;
 constexpr float flight_height = 2.0f;
+// their lowest parts are flat and would flicker on the ground
+constexpr float building_elevation = 0.04f;
 constexpr float double_click_seconds = 0.35f;
 // in window coordinates
 constexpr float edge_width = 3.0f;
@@ -110,6 +112,7 @@ glm::vec2 to_window(const glm::mat4& view_projection, glm::vec3 position)
 
 // the map's first corner touches the side of the square that it is stored in
 GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start) :
+	renderer(renderer),
 	ui(ui),
 	rules(rules),
 	match(std::move(new_match)),
@@ -618,6 +621,56 @@ void GameView::animate(const sim::Entity& entity, std::size_t id, const formats:
 	animator.animate(id, graphics, action, action == Action::Carry ? 0.0f : seconds, instance);
 }
 
+void GameView::level_ground()
+{
+	// the scenarios have it already
+	const std::size_t first = match.name.starts_with(skirmish_prefix) ? 0 : match.scenario.objects.size();
+	const std::span<const sim::Entity> entities = get_world().get_entities();
+	const std::size_t corners_per_side = std::size_t(terrain.size) + 1;
+	leveled_entities.resize(entities.size());
+	leveled_corners.resize(corners_per_side * corners_per_side);
+	bool has_changed = false;
+	for (std::size_t i = first; i < entities.size(); i++)
+	{
+		const sim::Entity& entity = entities[i];
+		const sim::EntityType& type = get_world().get_type(entity);
+		// walls follow the ground
+		if (leveled_entities[i] || !entity.is_on_map() || !type.is_building || type.size < 2 || type.medium == sim::Medium::Water || !fog.is_visible(sim::EntityId(i)) || !fog.is_seen_now(entity)) continue;
+		leveled_entities[i] = true;
+		const glm::ivec2 lower = glm::max(glm::ivec2(glm::round(to_vec2(entity.position) - float(type.size) / 2.0f)), glm::ivec2(0));
+		const glm::ivec2 upper = glm::min(lower + int(type.size), glm::ivec2(int(terrain.size)));
+		// other buildings that share corners keep theirs
+		float sum = 0.0f;
+		float leveled_sum = 0.0f;
+		int count = 0;
+		int leveled_count = 0;
+		const auto for_each_corner = [&](const auto& visit)
+		{
+			for (int y = lower.y; y <= upper.y; y++)
+			{
+				for (int x = lower.x; x <= upper.x; x++) visit(std::size_t(y) * corners_per_side + std::size_t(x));
+			}
+		};
+		for_each_corner([&](std::size_t corner)
+		{
+			sum += terrain.corner_heights[corner];
+			count++;
+			if (!leveled_corners[corner]) return;
+			leveled_sum += terrain.corner_heights[corner];
+			leveled_count++;
+		});
+		const float height = leveled_count > 0 ? leveled_sum / float(leveled_count) : sum / float(count);
+		for_each_corner([&](std::size_t corner)
+		{
+			if (leveled_corners[corner]) return;
+			leveled_corners[corner] = true;
+			has_changed |= terrain.corner_heights[corner] != height;
+			terrain.corner_heights[corner] = height;
+		});
+	}
+	if (has_changed) renderer.update_terrain(terrain);
+}
+
 void GameView::update_instances(float seconds)
 {
 	instances.clear();
@@ -627,6 +680,8 @@ void GameView::update_instances(float seconds)
 	const std::span<const sim::Entity> entities = world.get_entities();
 	const float blend = tick_seconds / seconds_per_tick;
 	find_walls();
+	level_ground();
+	const bool is_random_map = match.name.starts_with(skirmish_prefix);
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];
@@ -674,6 +729,12 @@ void GameView::update_instances(float seconds)
 		{
 			instance.transform = glm::translate(glm::mat4(1.0f), get_position(entity));
 			if (is_new_wall) instance.transform = glm::rotate(instance.transform, glm::radians(wall_angle), glm::vec3(0.0f, 0.0f, 1.0f));
+		}
+		if (type.speed == sim::Fixed())
+		{
+			// the ground may be another one than when the map was made; those of the campaigns have their own height
+			if (is_random_map) instance.transform[3].z = get_position(entity).z;
+			if (type.is_building) instance.transform[3].z += building_elevation;
 		}
 		if (entity.type < ui.get_data().objects.size()) instance.transform = glm::scale(instance.transform, glm::vec3(ui.get_data().objects[entity.type].scale));
 		if (entity.ticks_to_build > 0)

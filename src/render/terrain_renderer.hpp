@@ -57,6 +57,8 @@ public:
 
 	// replaces the previous one, whose resources live on until no frame uses them
 	void set_terrain(vkte::MemoryManager& memory_manager, const TerrainAsset& asset);
+	// for the same map with other heights
+	void update_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map);
 	// makes room for the brightness; has to come before the engine begins the frame
 	void reserve_brightness(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t cell_count);
 	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view) const;

@@ -15,7 +15,6 @@ namespace app
 namespace
 {
 constexpr std::string_view scenario_extension = ".scn";
-constexpr std::string_view skirmish_prefix = "skirmish:";
 
 struct FoundScenario
 {

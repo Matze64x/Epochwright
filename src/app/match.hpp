@@ -16,6 +16,9 @@
 
 namespace app
 {
+// what the names of matches on random maps start with
+inline constexpr std::string_view skirmish_prefix = "skirmish:";
+
 enum class Teams : uint32_t
 {
 	None,

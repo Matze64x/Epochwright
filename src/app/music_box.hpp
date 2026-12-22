@@ -1,0 +1,65 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <future>
+#include <memory>
+#include <optional>
+#include <random>
+#include <vector>
+
+#include <SDL3/SDL.h>
+
+#include "app/game_data.hpp"
+#include "music/player.hpp"
+
+namespace app
+{
+// Plays the game's music, one piece after the other in a random order. Without a sound device, it is silent until there is one.
+class MusicBox
+{
+public:
+	MusicBox(const GameData& data, float volume);
+	~MusicBox();
+	MusicBox(const MusicBox&) = delete;
+	MusicBox& operator=(const MusicBox&) = delete;
+
+	// has to be called every frame
+	void update();
+	void set_mood(music::Mood new_mood);
+	// from 0 to 1
+	float get_volume() const { return volume; }
+	void set_volume(float new_volume);
+
+private:
+	struct StreamDeleter
+	{
+		void operator()(SDL_AudioStream* stream) const { SDL_DestroyAudioStream(stream); }
+	};
+
+	std::filesystem::path directory;
+	std::vector<formats::MusicEntry> entries;
+	std::minstd_rand random;
+	float volume;
+	// those that are still to come, the next one at the end
+	std::vector<std::size_t> playlist;
+	std::optional<std::size_t> last_piece;
+	std::shared_ptr<const formats::DlsCollection> system_instruments;
+	bool has_system_instruments = false;
+	// reading the instruments takes a while
+	std::future<std::unique_ptr<music::Player>> next_player;
+	uint64_t next_start = 0;
+	uint64_t last_attempt = 0;
+	std::atomic<music::Mood> mood = music::Mood::Calm;
+	std::atomic<bool> is_playing = false;
+	// Belong to the thread that fills the stream, others have to lock it before. The stream goes first.
+	std::unique_ptr<music::Player> player;
+	std::vector<float> samples;
+	std::unique_ptr<SDL_AudioStream, StreamDeleter> stream;
+
+	bool open_device();
+	void load_next();
+	void fill(SDL_AudioStream* target, int byte_count);
+};
+} // namespace app

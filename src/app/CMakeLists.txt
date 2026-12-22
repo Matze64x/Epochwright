@@ -30,6 +30,8 @@ add_executable(engine
 	model_browser.hpp
 	model_viewer.cpp
 	model_viewer.hpp
+	music_box.cpp
+	music_box.hpp
 	options.cpp
 	options.hpp
 	orbit_camera.cpp
@@ -50,7 +52,7 @@ add_executable(engine
 	ui.hpp
 	viewer.hpp
 )
-target_link_libraries(engine PRIVATE render sim ai engine_options)
+target_link_libraries(engine PRIVATE render sim ai music engine_options)
 set_target_properties(engine PROPERTIES OUTPUT_NAME "${ENGINE_ID}")
 configure_file(product.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/include/app/product.hpp" @ONLY)
 target_include_directories(engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")

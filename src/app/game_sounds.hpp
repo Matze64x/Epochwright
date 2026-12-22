@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 
 #include "app/sound_player.hpp"
+#include "music/player.hpp"
 #include "sim/world.hpp"
 
 namespace app
@@ -30,6 +31,8 @@ public:
 	void update(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities);
 	// without the sounds of what happened meanwhile
 	void skip_to(const sim::World& world);
+	// from how much the player's own units and buildings fight
+	music::Mood get_mood() const;
 	void play_selection(const sim::Entity& entity);
 	void play_order(const sim::Entity& entity);
 
@@ -48,6 +51,8 @@ private:
 	bool is_epoch_known = false;
 	uint64_t next_alarm_tick = 0;
 	uint32_t variant = 0;
+	// rises with every blow and falls over time
+	float fighting = 0.0f;
 
 	void remember(const sim::World& world);
 	void play(std::optional<uint32_t> number, float gain = 1.0f);

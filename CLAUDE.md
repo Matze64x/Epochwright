@@ -27,7 +27,9 @@ Claude commits here on its own: one self-contained, working change per commit. P
   every order is a command, so that a replay gives the same state on every machine. The expected hashes in
   `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
 - `src/ai`: the computer player. It only sees `sim::World` and only gives commands, so replays don't need it.
-- `src/tools`: `asset_tool` lists, unpacks and verifies archives.
+- `src/music`: puts the game's music together from its patterns and plays it with its instruments, without SDL. Only `src/app` knows the
+  sound device (`music_box`).
+- `src/tools`: `asset_tool` lists, unpacks and verifies archives. `asset_tool music` writes a piece of music as a WAV file.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,

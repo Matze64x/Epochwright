@@ -35,6 +35,7 @@ GameData::GameData(const std::filesystem::path& game_directory) : game_directory
 	colors = formats::read_color_table(read_file("db/dbcolortable.dat"));
 	sounds = formats::read_sound_table(read_file("db/dbsounds.dat"));
 	upgrades = formats::read_upgrade_table(read_file("db/dbupgrade.dat"));
+	music = formats::read_music_table(read_file("db/dbmusic.dat"));
 	area_effects = formats::read_area_effect_table(read_file("db/dbareaeffect.dat"));
 	strings = load_strings(game_directory / "Language.dll");
 }

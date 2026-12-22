@@ -16,12 +16,18 @@ add_library(formats STATIC
 	error.hpp
 	fixed_records.cpp
 	fixed_records.hpp
+	dls.cpp
+	dls.hpp
 	graphics_table.cpp
 	graphics_table.hpp
+	music.cpp
+	music.hpp
 	object_table.cpp
 	object_table.hpp
 	packed_block.cpp
 	packed_block.hpp
+	riff.cpp
+	riff.hpp
 	scenario.cpp
 	scenario.hpp
 	sound_table.cpp

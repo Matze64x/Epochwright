@@ -146,6 +146,10 @@ The count, then per sound a text with the path in the archive (its length, then 
 numbers. The second is the one that other tables refer to, the sixth is 1 for sounds that repeat, and the seventh is the volume, up
 to about 50. All sounds have 8 bits, one channel and 22,050 Hz, except for three MP3 files.
 
+## dbmusic
+
+See [music.md](music.md).
+
 ## dbterrain
 
 What the ground looks like. The count, then per entry the path of its texture, as a length and as many characters without a

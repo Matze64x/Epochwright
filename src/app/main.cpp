@@ -28,6 +28,7 @@
 #include "app/main_menu.hpp"
 #include "app/match.hpp"
 #include "app/model_viewer.hpp"
+#include "app/music_box.hpp"
 #include "app/options.hpp"
 #include "app/product.hpp"
 #include "app/replay_file.hpp"
@@ -69,12 +70,30 @@ void start_log(const app::Options& options)
 	spdlog::info("{} {}", app::product_name, app::product_version);
 }
 
+std::filesystem::path get_settings_path(const app::Options& options)
+{
+	return get_user_directory(options) / "settings.txt";
+}
+
+void save_settings(const app::Settings& settings, const app::Options& options)
+{
+	try
+	{
+		app::save_settings(settings, get_settings_path(options));
+	}
+	catch (const std::exception& e)
+	{
+		// they are asked for again next time
+		spdlog::warn("{}", e.what());
+	}
+}
+
 // The game that the options or the settings name, or that is in one of the usual places; the error tells what is wrong with it, and
 // is empty if there simply is none.
 std::expected<std::filesystem::path, std::string> find_game(const app::Options& options)
 {
 	if (options.game_directory) return app::find_game_in(*options.game_directory);
-	if (const std::optional<std::filesystem::path> directory = app::load_settings(get_user_directory(options) / "settings.txt").game_directory)
+	if (const std::optional<std::filesystem::path> directory = app::load_settings(get_settings_path(options)).game_directory)
 	{
 		std::expected<std::filesystem::path, std::string> game = app::find_game_in(*directory);
 		return game ? game : std::unexpected(directory->string() + ": " + game.error());
@@ -191,8 +210,10 @@ private:
 bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
 {
 	app::Ui ui(data, renderer, fonts);
+	const app::Settings settings = app::load_settings(get_settings_path(options));
 	app::SoundPlayer sound_player(data);
-	if (options.is_muted) sound_player.set_volume(0.0f);
+	sound_player.set_volume(options.is_muted ? 0.0f : settings.sound_volume);
+	app::MusicBox music_box(data, options.is_muted ? 0.0f : settings.music_volume);
 
 	const std::filesystem::path save_directory = get_save_directory(options);
 	std::unique_ptr<app::Viewer> viewer;
@@ -205,17 +226,19 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		viewer = std::move(new_menu);
 	};
 	const bool starts_with_menu = options.map_name.empty() && options.model_name.empty();
-	if (!options.map_name.empty()) viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, app::make_match(data, options.map_name), make_start(options));
+	if (!options.map_name.empty()) viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, app::make_match(data, options.map_name), make_start(options));
 	else if (!options.model_name.empty()) viewer = std::make_unique<app::ModelViewer>(renderer, data.game_directory.string(), options.model_name);
 	else show_menu();
 	shell.restart_time();
 
+	bool wants_other_game = false;
 	while (shell.show(*viewer))
 	{
+		music_box.update();
 		if (viewer->is_done())
 		{
-			if (menu && menu->wants_other_game()) return true;
-			if (menu || !starts_with_menu) return false;
+			wants_other_game = menu && menu->wants_other_game();
+			if (menu || !starts_with_menu) break;
 			show_menu();
 			continue;
 		}
@@ -228,7 +251,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 			app::GameView::Start start{.save_directory = save_directory, .has_fog = !skirmish || skirmish->has_fog};
 			if (saved_game) start.saved_game = app::load_replay(*saved_game);
 			app::Match match = saved_game ? app::make_match(data, start.saved_game->map_name) : app::make_skirmish(*skirmish);
-			std::unique_ptr<app::Viewer> game = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, std::move(match), std::move(start));
+			std::unique_ptr<app::Viewer> game = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
 			menu = nullptr;
 			viewer = std::move(game);
 		}
@@ -239,7 +262,14 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		}
 		shell.restart_time();
 	}
-	return false;
+	if (!options.is_muted && (sound_player.get_volume() != settings.sound_volume || music_box.get_volume() != settings.music_volume))
+	{
+		app::Settings new_settings = settings;
+		new_settings.sound_volume = sound_player.get_volume();
+		new_settings.music_volume = music_box.get_volume();
+		save_settings(new_settings, options);
+	}
+	return wants_other_game;
 }
 
 void run(const app::Options& options)
@@ -297,15 +327,9 @@ void run(const app::Options& options)
 		spdlog::info("Empire Earth is in {}", directory->string());
 		if (is_new)
 		{
-			try
-			{
-				app::save_settings({.game_directory = directory}, get_user_directory(options) / "settings.txt");
-			}
-			catch (const std::exception& e)
-			{
-				// it will ask again next time
-				spdlog::warn("{}", e.what());
-			}
+			app::Settings settings = app::load_settings(get_settings_path(options));
+			settings.game_directory = directory;
+			save_settings(settings, options);
 		}
 		if (!play(options, *data, *rules, *renderer, fonts, shell)) return;
 		renderer->clear_models();

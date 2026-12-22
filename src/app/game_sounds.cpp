@@ -19,6 +19,11 @@ constexpr uint64_t ticks_between_work_sounds = 24;
 constexpr uint64_t ticks_between_alarms = 30 * sim::ticks_per_second;
 // what is this many times as far away as the camera can't be heard
 constexpr float hearing_range = 1.3f;
+// half of it is left after about ten seconds
+constexpr float fighting_kept_per_tick = 0.9965f;
+// in blows
+constexpr float tense_fighting = 4.0f;
+constexpr float battle_fighting = 40.0f;
 
 float to_float(sim::Fixed value)
 {
@@ -47,6 +52,7 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 {
 	const std::span<const sim::Entity> entities = world.get_entities();
 	bool is_attacked = false;
+	fighting *= fighting_kept_per_tick;
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];
@@ -59,7 +65,12 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 			if (is_own) play(object->creation_sound);
 			continue;
 		}
-		if (is_own && entity.is_alive && entity.hit_points < known[i].hit_points) is_attacked = true;
+		if (is_own && entity.hit_points < known[i].hit_points)
+		{
+			is_attacked = entity.is_alive || is_attacked;
+			fighting += 1.0f;
+		}
+		if (is_own && entity.ticks_until_attack > known[i].ticks_until_attack) fighting += 1.0f;
 		if (!visible_entities[i]) continue;
 		const glm::vec2 position(to_float(entity.position.x), to_float(entity.position.y));
 		const float gain = 1.0f - glm::length(position - listener.position) / (listener.distance * hearing_range);
@@ -102,6 +113,12 @@ void GameSounds::skip_to(const sim::World& world)
 	remember(world);
 	next_alarm_tick = world.get_tick_count();
 	is_epoch_known = false;
+}
+
+music::Mood GameSounds::get_mood() const
+{
+	if (fighting > battle_fighting) return music::Mood::Battle;
+	return fighting > tense_fighting ? music::Mood::Tense : music::Mood::Calm;
 }
 
 void GameSounds::play_selection(const sim::Entity& entity)

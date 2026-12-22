@@ -12,6 +12,7 @@
 #include "formats/color_table.hpp"
 #include "formats/damage_tables.hpp"
 #include "formats/graphics_table.hpp"
+#include "formats/music.hpp"
 #include "formats/object_table.hpp"
 #include "formats/sound_table.hpp"
 #include "formats/ssa.hpp"
@@ -39,6 +40,7 @@ struct GameData
 	std::vector<formats::ColorEntry> colors;
 	std::vector<formats::SoundEntry> sounds;
 	std::vector<formats::UpgradeEntry> upgrades;
+	std::vector<formats::MusicEntry> music;
 	std::vector<formats::AreaEffectEntry> area_effects;
 	std::map<uint32_t, std::string> strings;
 

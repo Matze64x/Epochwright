@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <format>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <exception>
 #include <numbers>
@@ -104,7 +105,7 @@ glm::vec2 to_window(const glm::mat4& view_projection, glm::vec3 position)
 } // namespace
 
 // the map's first corner touches the side of the square that it is stored in
-GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, const GameRules& rules, Match new_match, Start new_start) :
+GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start) :
 	ui(ui),
 	rules(rules),
 	match(std::move(new_match)),
@@ -117,6 +118,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 	hud(ui, rules, terrain, renderer),
 	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog),
 	sound_player(sound_player),
+	music_box(music_box),
 	sounds(sound_player, ui.get_data(), game.get_world()),
 	speed(start.speed),
 	selection_model_index(renderer.add_model(make_ring()))
@@ -144,6 +146,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 
 GameView::~GameView()
 {
+	music_box.set_mood(music::Mood::Calm);
 	if (!start.record_path) return;
 	try
 	{
@@ -175,6 +178,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	run_ticks(seconds);
 	fog.animate(seconds);
 	sound_player.update();
+	music_box.set_mood(sounds.get_mood());
 	update_instances(is_paused || is_menu_open ? 0.0f : seconds * float(speed));
 }
 
@@ -799,7 +803,7 @@ void GameView::draw_menu()
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 button(460.0f * scale, 84.0f * scale);
-	const ImVec2 size(button.x + 60.0f * scale, 3.0f * button.y + 160.0f * scale);
+	const ImVec2 size(button.x + 60.0f * scale, 3.0f * button.y + 210.0f * scale);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
@@ -819,13 +823,19 @@ void GameView::draw_menu()
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
 	ImGui::PopFont();
 	ImGui::PushFont(ui.get_text_font());
-	ImGui::SetCursorPos(ImVec2(30.0f * scale, size.y - 58.0f * scale));
-	ImGui::AlignTextToFramePadding();
-	ImGui::Text("Sound");
-	ImGui::SameLine();
-	ImGui::SetNextItemWidth(button.x - 80.0f * scale);
-	float volume = sound_player.get_volume() * 100.0f;
-	if (ImGui::SliderFloat("##volume", &volume, 0.0f, 100.0f, "%.0f %%")) sound_player.set_volume(volume / 100.0f);
+	ImGui::SetCursorPos(ImVec2(30.0f * scale, size.y - 104.0f * scale));
+	const auto draw_volume = [&](const char* name, auto& player)
+	{
+		ImGui::SetCursorPosX(30.0f * scale);
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(name);
+		ImGui::SameLine(110.0f * scale);
+		ImGui::SetNextItemWidth(button.x - 80.0f * scale);
+		float volume = player.get_volume() * 100.0f;
+		if (ImGui::SliderFloat((std::string("##") + name).c_str(), &volume, 0.0f, 100.0f, "%.0f %%")) player.set_volume(volume / 100.0f);
+	};
+	draw_volume("Sound", sound_player);
+	draw_volume("Music", music_box);
 	ImGui::PopFont();
 	ImGui::End();
 	ImGui::PopStyleColor();

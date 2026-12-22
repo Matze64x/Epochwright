@@ -20,6 +20,9 @@ add_executable(formats_tests
 	formats/graphics_table_tests.cpp
 	formats/implode.cpp
 	formats/implode.hpp
+	formats/music_files.cpp
+	formats/music_files.hpp
+	formats/music_tests.cpp
 	formats/object_table_tests.cpp
 	formats/scenario_tests.cpp
 	formats/sound_table_tests.cpp
@@ -50,6 +53,17 @@ add_executable(sim_tests
 target_include_directories(sim_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(sim_tests PRIVATE sim engine_options Catch2::Catch2WithMain)
 catch_discover_tests(sim_tests)
+
+add_executable(music_tests
+	formats/byte_writer.cpp
+	formats/byte_writer.hpp
+	formats/music_files.cpp
+	formats/music_files.hpp
+	music/player_tests.cpp
+)
+target_include_directories(music_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(music_tests PRIVATE music engine_options Catch2::Catch2WithMain)
+catch_discover_tests(music_tests)
 
 add_executable(ai_tests
 	ai/computer_player_tests.cpp

@@ -9,6 +9,9 @@ namespace app
 struct Settings
 {
 	std::optional<std::filesystem::path> game_directory;
+	// from 0 to 1
+	float sound_volume = 0.7f;
+	float music_volume = 0.6f;
 };
 
 // the usual settings if there is no file yet; unknown lines are ignored

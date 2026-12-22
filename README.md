@@ -7,7 +7,7 @@ A modern engine for playing Empire Earth (2001) on current systems.
 It is an independent project with its own code. It contains nothing of the original game and needs an installed copy of
 it, from which it reads the art, sounds, maps and data. It is not affiliated with the game's owners.
 
-Status: early. Skirmishes against the computer on random maps can be played; the campaigns, multiplayer and music are missing.
+Status: early. Skirmishes against the computer on random maps can be played; the campaigns and multiplayer are missing.
 
 ## Building
 

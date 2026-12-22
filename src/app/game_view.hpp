@@ -16,6 +16,7 @@
 #include "app/hud.hpp"
 #include "app/map_assets.hpp"
 #include "app/match.hpp"
+#include "app/music_box.hpp"
 #include "app/rts_camera.hpp"
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
@@ -47,7 +48,7 @@ public:
 		bool has_fog = true;
 	};
 
-	GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, const GameRules& rules, Match new_match, Start new_start);
+	GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start);
 	~GameView() override;
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
@@ -69,6 +70,7 @@ private:
 	Hud hud;
 	FogOfWar fog;
 	SoundPlayer& sound_player;
+	MusicBox& music_box;
 	GameSounds sounds;
 	std::size_t next_replay_tick = 0;
 	// given in the next tick

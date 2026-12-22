@@ -20,6 +20,10 @@ submodule (below).
 
 ## Structure
 
+- `src/formats`: parsers for the game's files, without other engine dependencies. Bad data throws `FormatError`, nothing else.
+  What a file format looks like is documented in `docs/formats/`.
+- `src/tools`: `asset_tool` lists, unpacks and verifies archives.
+- `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
 - `src/app`: the executable; options and main loop.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
@@ -38,6 +42,7 @@ not pushed: a fresh clone of this repo can't check out the pinned commit until t
 ```sh
 cmake --preset debug && cmake --build --preset debug      # own code with ASan and UBSan
 cmake --preset release && cmake --build --preset release
+ctest --preset debug
 ```
 
 The first build compiles Slang and takes several minutes; later ones are fast. To check rendering without watching:

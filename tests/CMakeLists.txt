@@ -1,0 +1,19 @@
+include(FetchContent)
+FetchContent_Declare(Catch2
+	GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+	GIT_TAG 5010924c4d8e912e64fd64a11819eecacf572c06 # v3.16.1
+	SYSTEM
+)
+FetchContent_MakeAvailable(Catch2)
+list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
+include(Catch)
+
+add_executable(formats_tests
+	formats/dcl_tests.cpp
+	formats/implode.cpp
+	formats/implode.hpp
+	formats/ssa_tests.cpp
+)
+target_include_directories(formats_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(formats_tests PRIVATE formats engine_options Catch2::Catch2WithMain)
+catch_discover_tests(formats_tests)

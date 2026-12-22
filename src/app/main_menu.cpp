@@ -50,7 +50,7 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings) : ui(ui), save_directory(std::move(save_directory))
+MainMenu::MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates) : ui(ui), updates(updates), save_directory(std::move(save_directory))
 {
 	const uint32_t seed = std::random_device()();
 	if (last_settings)
@@ -150,6 +150,7 @@ void MainMenu::draw_title()
 	ImGui::PopFont();
 	ImGui::End();
 	draw_installation();
+	if (updates) draw_updates();
 	if (message.empty()) return;
 	ImGui::PushFont(ui.get_text_font());
 	ImDrawList* const list = ImGui::GetForegroundDrawList();
@@ -178,6 +179,45 @@ void MainMenu::draw_installation()
 	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
 	if (ImGui::Button("Change...", button)) is_changing_game = true;
 	ImGui::PopStyleColor();
+	ImGui::End();
+	ImGui::PopFont();
+}
+
+// above it
+void MainMenu::draw_updates()
+{
+	const float scale = Ui::get_scale();
+	const Updates::Status status = updates->get_status();
+	ImGui::PushFont(ui.get_text_font());
+	const char* const label = "Update automatically";
+	const float line_height = ImGui::GetTextLineHeight() + 12.0f * scale;
+	const float button_width = status.can_install ? 150.0f * scale : 0.0f;
+	const float status_width = status.text.empty() ? 0.0f : ImGui::CalcTextSize(status.text.c_str()).x + 20.0f * scale;
+	const ImVec2 size(line_height + ImGui::CalcTextSize(label).x + status_width + button_width + 40.0f * scale, line_height + 16.0f * scale);
+	const ImVec2 position(12.0f * scale, ImGui::GetIO().DisplaySize.y - 2.0f * (size.y + 12.0f * scale));
+	ImGui::GetBackgroundDrawList()->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(25, 18, 10, 205), 8.0f);
+	begin_window("updates", ImVec2(position.x + size.x / 2.0f, position.y + size.y / 2.0f), size);
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f * scale, 6.0f * scale));
+	ImGui::SetCursorPos(ImVec2(12.0f * scale, 8.0f * scale));
+	bool is_automatic = updates->is_automatic();
+	if (ImGui::Checkbox(label, &is_automatic)) updates->set_automatic(is_automatic);
+	if (!status.text.empty())
+	{
+		ImGui::SameLine(0.0f, 20.0f * scale);
+		ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", status.text.c_str());
+	}
+	if (status.can_install)
+	{
+		ImGui::SetCursorPos(ImVec2(size.x - button_width - 8.0f * scale, 8.0f * scale));
+		ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
+		if (ImGui::Button("Restart now", ImVec2(button_width, line_height)))
+		{
+			updates->install_and_restart();
+			is_quitting = true;
+		}
+		ImGui::PopStyleColor();
+	}
+	ImGui::PopStyleVar();
 	ImGui::End();
 	ImGui::PopFont();
 }

@@ -52,9 +52,11 @@ add_executable(engine
 	sound_player.hpp
 	ui.cpp
 	ui.hpp
+	updates.cpp
+	updates.hpp
 	viewer.hpp
 )
-target_link_libraries(engine PRIVATE render sim ai music engine_options)
+target_link_libraries(engine PRIVATE render sim ai music update engine_options)
 set_target_properties(engine PROPERTIES OUTPUT_NAME "${ENGINE_ID}")
 configure_file(product.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/include/app/product.hpp" @ONLY)
 target_include_directories(engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")

@@ -1,0 +1,42 @@
+; What CPack's script for Inno Setup doesn't have: updates that the program starts itself, with /UPDATE=1 (src/update). They wait for
+; its end, and start it again with /RESTARTPROGRAM=1. The names of the mutexes are also in src/update/system_windows.cpp.
+
+[Code]
+var
+  InstallingMutex: THandle;
+
+function CreateMutexW(Attributes: LongWord; IsOwner: LongWord; Name: String): THandle;
+external 'CreateMutexW@kernel32.dll stdcall';
+
+function CloseHandle(Handle: THandle): LongWord;
+external 'CloseHandle@kernel32.dll stdcall';
+
+function InitializeSetup(): Boolean;
+var
+  Waits: Integer;
+begin
+  Result := True;
+  if ExpandConstant('{param:UPDATE|0}') <> '1' then Exit;
+  Waits := 0;
+  while CheckForMutexes('Local\@ENGINE_ID@-running') and (Waits < 100) do
+  begin
+    Sleep(200);
+    Waits := Waits + 1;
+  end;
+  // another window of the program is still open; the update stays for the next time
+  Result := not CheckForMutexes('Local\@ENGINE_ID@-running');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  // whoever starts the program meanwhile would keep its files from being replaced, so it ends itself then
+  if CurStep = ssInstall then InstallingMutex := CreateMutexW(0, 0, 'Local\@ENGINE_ID@-installing');
+  if CurStep = ssPostInstall then
+  begin
+    if InstallingMutex <> 0 then CloseHandle(InstallingMutex);
+    if ExpandConstant('{param:RESTARTPROGRAM|0}') = '1' then
+      Exec(ExpandConstant('{app}\@ENGINE_ID@.exe'), '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
+  end;
+end;

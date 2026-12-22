@@ -19,8 +19,8 @@
 		}
 	],
 	"buildPresets": [
-		{ "name": "debug", "configurePreset": "debug", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests", "ai_tests", "music_tests"] },
-		{ "name": "release", "configurePreset": "release", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests", "ai_tests", "music_tests"] }
+		{ "name": "debug", "configurePreset": "debug", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests", "ai_tests", "music_tests", "update_tests"] },
+		{ "name": "release", "configurePreset": "release", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests", "ai_tests", "music_tests", "update_tests"] }
 	],
 	"packagePresets": [
 		{ "name": "package", "configurePreset": "release" }

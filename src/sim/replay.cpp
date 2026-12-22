@@ -9,7 +9,6 @@ namespace sim
 namespace
 {
 constexpr uint64_t magic = 0x59414c5045523145; // "E1REPLAY"
-constexpr uint64_t version = 5;
 constexpr uint64_t checkpoint_interval = 10 * ticks_per_second;
 
 class Writer
@@ -249,7 +248,7 @@ std::vector<std::byte> write_replay(const Replay& replay)
 {
 	Writer writer;
 	writer.add(magic);
-	writer.add(version);
+	writer.add(replay_version);
 	writer.add(replay.map_name.size());
 	for (const char c : replay.map_name) writer.data.push_back(std::byte(c));
 	writer.add(replay.ticks.size());
@@ -272,7 +271,7 @@ Replay read_replay(std::span<const std::byte> data)
 {
 	Reader reader(data);
 	if (reader.read() != magic) throw std::runtime_error("This is not a replay");
-	if (reader.read() != version) throw std::runtime_error("The replay is from another version");
+	if (reader.read() != replay_version) throw std::runtime_error("The replay is from another version");
 	Replay replay;
 	replay.map_name = reader.read_name();
 	replay.ticks.resize(reader.read_count());

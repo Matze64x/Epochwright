@@ -9,4 +9,8 @@ It also needs a graphics card with a driver for Vulkan 1.4 and, on Windows, Wind
 Settings, saved games and the log are in the user's application data, on Windows in %APPDATA%\@ENGINE_ID@. Removing the program
 doesn't delete them.
 
+On Windows, the installed program looks for newer versions on GitHub every hour while it runs, and installs them when it is closed. It
+sends nothing about you or your computer except what every download does. This can be turned off in the main menu. The version without
+an installer (the zip) never looks for updates.
+
 The licenses of the libraries that it uses are in the folder "licenses".

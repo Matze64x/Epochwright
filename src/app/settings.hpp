@@ -12,6 +12,10 @@ struct Settings
 	// from 0 to 1
 	float sound_volume = 0.7f;
 	float music_volume = 0.6f;
+	// whether an installed program looks for newer versions and installs them
+	bool updates_automatically = true;
+
+	bool operator==(const Settings&) const = default;
 };
 
 // the usual settings if there is no file yet; unknown lines are ignored

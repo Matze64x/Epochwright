@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(engine VERSION 0.1.0 DESCRIPTION "A modern engine for playing Empire Earth (2001) on current systems" LANGUAGES C CXX)
+project(engine VERSION 0.1.1 DESCRIPTION "A modern engine for playing Empire Earth (2001) on current systems" LANGUAGES C CXX)
 
 # The name, the version (above) and the icon of the program and its packages, which nothing else spells out. Within the code, it is
 # just the engine.
@@ -8,6 +8,12 @@ set(ENGINE_NAME "Epochwright")
 set(ENGINE_ID "epochwright")
 # made by assets/icon/make_ico.py
 set(ENGINE_ICON "${PROJECT_SOURCE_DIR}/assets/icon/epochwright.ico")
+
+# Where installed programs look for updates: the manifest that scripts/make_release.ps1 writes. Everybody has to be able to read it, and
+# programs that are already installed only know this address and this key, so neither may change without a release at the old one.
+set(ENGINE_UPDATE_URL "https://github.com/Matze64x/Epochwright/releases/latest/download/latest.txt")
+file(READ cmake/update_public_key.txt ENGINE_UPDATE_PUBLIC_KEY)
+string(STRIP "${ENGINE_UPDATE_PUBLIC_KEY}" ENGINE_UPDATE_PUBLIC_KEY)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +68,7 @@ add_subdirectory(src/formats)
 add_subdirectory(src/sim)
 add_subdirectory(src/ai)
 add_subdirectory(src/music)
+add_subdirectory(src/update)
 add_subdirectory(src/render)
 add_subdirectory(src/app)
 add_subdirectory(src/tools)

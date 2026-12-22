@@ -31,6 +31,9 @@ struct Options
 	std::optional<std::string> check_replay_path;
 	// for saved games, settings and the log, instead of the usual one
 	std::optional<std::string> user_directory;
+	// Where updates come from instead of the usual address, for trying them out. The program looks for them there even if it isn't
+	// installed, but only an installed one can be replaced.
+	std::optional<std::string> update_url;
 	// how many times faster than usual the game runs
 	int speed = 1;
 	// shows the whole map without a fog of war

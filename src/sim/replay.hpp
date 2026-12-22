@@ -12,6 +12,10 @@
 
 namespace sim
 {
+// Raise it whenever the rules or the format change: replays and saved games only work with the same one, and updates that would lose
+// saved games ask first (scripts/make_release.ps1 reads it here).
+inline constexpr uint64_t replay_version = 5;
+
 // A game as the commands that were given in it. Together with the setup it started from, it can be played again.
 struct Replay
 {

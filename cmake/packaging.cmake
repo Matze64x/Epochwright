@@ -85,6 +85,8 @@ if (WIN32)
 	# How a new version finds the old one, so it must never change, even if the name does. The first brace is escaped.
 	set(CPACK_INNOSETUP_SETUP_AppId "{{67D09D19-42DC-43F8-80D8-A1A5080EC540}")
 	set(CPACK_INNOSETUP_SETUP_MinVersion 10.0)
+	configure_file("${CMAKE_CURRENT_LIST_DIR}/installer.iss.in" "${PROJECT_BINARY_DIR}/package/installer.iss" @ONLY)
+	set(CPACK_INNOSETUP_EXTRA_SCRIPTS "${PROJECT_BINARY_DIR}/package/installer.iss")
 	set(CPACK_INNOSETUP_SETUP_UninstallDisplayIcon "{app}\\${ENGINE_ID}.exe")
 	if (ENGINE_ICON)
 		set(CPACK_INNOSETUP_ICON_FILE "${ENGINE_ICON}")

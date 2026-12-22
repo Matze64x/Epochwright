@@ -29,6 +29,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/ai`: the computer player. It only sees `sim::World` and only gives commands, so replays don't need it.
 - `src/music`: puts the game's music together from its patterns and plays it with its instruments, without SDL. Only `src/app` knows the
   sound device (`music_box`).
+- `src/update`: how an installed program updates itself (Windows only): reads the newest release's signed manifest, loads the installer
+  and starts it when the program ends. `src/app/updates` decides when. `cmake/installer.iss.in` is the installer's part of it.
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives. `asset_tool music` writes a piece of music as a WAV file.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
@@ -83,3 +85,11 @@ in `shaders` next to it, one that was only built uses those in the sources. Neve
 
 Always run the app with a timeout (`timeout -k 5 40 ...`). Present with mailbox, not FIFO: on Wayland a FIFO present blocks
 for as long as the window isn't visible, which freezes the whole process.
+
+## Releases
+
+Raise the version in `CMakeLists.txt`, commit, make the packages, then `pwsh scripts/make_release.ps1` signs them (`latest.txt`), and with
+`-Publish` also makes the release on GitHub, which only the user does. Installed programs find it at `ENGINE_UPDATE_URL`. The private
+key is in `~/.epochwright` and never goes into git. `sim::replay_version` has to be raised whenever the rules or the computer player
+change: an update that loses saved games asks first. To try an update out, serve `latest.txt` and the installer with a local web
+server and start an installed, older version with `--update-url http://127.0.0.1:<port>/latest.txt`.

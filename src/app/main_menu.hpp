@@ -8,6 +8,7 @@
 
 #include "app/match.hpp"
 #include "app/ui.hpp"
+#include "app/updates.hpp"
 #include "app/viewer.hpp"
 
 namespace app
@@ -16,9 +17,8 @@ namespace app
 class MainMenu : public Viewer
 {
 public:
-	// where the saved games are
-	// and what was chosen for the last skirmish, if there was one
-	MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings = std::nullopt);
+	// where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
+	MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -45,6 +45,7 @@ private:
 	};
 
 	Ui& ui;
+	Updates* updates;
 	Screen screen = Screen::Title;
 	SkirmishSettings settings;
 	bool is_loading_shown = false;
@@ -58,6 +59,7 @@ private:
 
 	void draw_title();
 	void draw_installation();
+	void draw_updates();
 	void draw_skirmish();
 	void find_saved_games();
 	void draw_load();

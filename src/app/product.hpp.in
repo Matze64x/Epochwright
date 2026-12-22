@@ -7,4 +7,7 @@ inline constexpr const char* product_name = "@ENGINE_NAME@";
 inline constexpr const char* product_version = "@PROJECT_VERSION@";
 // of the directory with the user's data
 inline constexpr const char* product_id = "@ENGINE_ID@";
+// where updates come from, and what their manifests are signed with
+inline constexpr const char* update_url = "@ENGINE_UPDATE_URL@";
+inline constexpr const char* update_public_key = "@ENGINE_UPDATE_PUBLIC_KEY@";
 } // namespace app

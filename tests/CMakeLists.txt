@@ -71,3 +71,9 @@ add_executable(ai_tests
 )
 target_link_libraries(ai_tests PRIVATE ai engine_options Catch2::Catch2WithMain)
 catch_discover_tests(ai_tests)
+
+add_executable(update_tests
+	update/manifest_tests.cpp
+)
+target_link_libraries(update_tests PRIVATE update engine_options Catch2::Catch2WithMain)
+catch_discover_tests(update_tests)

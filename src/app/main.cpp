@@ -36,8 +36,10 @@
 #include "app/setup_screen.hpp"
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
+#include "app/updates.hpp"
 #include "render/renderer.hpp"
 #include "sim/replay.hpp"
+#include "update/system.hpp"
 #include "vkte_window/event_handler.hpp"
 
 namespace
@@ -217,7 +219,7 @@ private:
 
 // the menu and the games that are started from it, or what the options tell; returns whether the player wants to choose another
 // installation of the game
-bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
+bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell, app::Updates* updates)
 {
 	app::Ui ui(data, renderer, fonts);
 	const app::Settings settings = app::load_settings(get_settings_path(options));
@@ -233,7 +235,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	std::optional<app::SkirmishSettings> skirmish_settings;
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, save_directory, skirmish_settings);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, save_directory, skirmish_settings, updates);
 		menu = new_menu.get();
 		viewer = std::move(new_menu);
 	};
@@ -283,19 +285,19 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		}
 		shell.restart_time();
 	}
-	if (!options.is_muted && (sound_player.get_volume() != settings.sound_volume || music_box.get_volume() != settings.music_volume))
+	app::Settings new_settings = settings;
+	if (!options.is_muted)
 	{
-		app::Settings new_settings = settings;
 		new_settings.sound_volume = sound_player.get_volume();
 		new_settings.music_volume = music_box.get_volume();
-		save_settings(new_settings, options);
 	}
+	if (updates) new_settings.updates_automatically = updates->is_automatic();
+	if (new_settings != settings) save_settings(new_settings, options);
 	return wants_other_game;
 }
 
-void run(const app::Options& options)
+void run(const app::Options& options, app::Updates* updates)
 {
-	start_log(options);
 	if (options.input_path) app::InputScript::prepare();
 	const std::unique_ptr<render::Renderer> renderer = make_renderer(options);
 	Shell shell(options, *renderer);
@@ -352,11 +354,32 @@ void run(const app::Options& options)
 			settings.game_directory = directory;
 			save_settings(settings, options);
 		}
-		if (!play(options, *data, *rules, *renderer, fonts, shell)) return;
+		if (!play(options, *data, *rules, *renderer, fonts, shell, updates)) return;
 		renderer->clear_models();
 		renderer->clear_ui_textures();
 		asks = true;
 	}
+}
+
+// only if the player starts an installed program as usual
+std::optional<std::string> find_update_url(const app::Options& options)
+{
+	if (options.update_url) return options.update_url;
+	const bool is_usual = options.map_name.empty() && options.model_name.empty() && !options.input_path && !options.frame_limit;
+	if (!is_usual || !update::is_installed()) return std::nullopt;
+	return app::update_url;
+}
+
+// the program with its window
+void show(const app::Options& options)
+{
+	// the installer starts it again afterwards if it was asked to
+	if (!update::register_running_program(app::product_id)) return;
+	start_log(options);
+	std::optional<app::Updates> updates;
+	if (const std::optional<std::string> url = find_update_url(options)) updates.emplace(*url, get_user_directory(options) / "updates", get_save_directory(options), app::load_settings(get_settings_path(options)).updates_automatically);
+	run(options, updates ? &*updates : nullptr);
+	if (updates) updates->finish();
 }
 
 int check_replay(const app::Options& options)
@@ -448,7 +471,7 @@ int main(int argc, char** argv)
 	{
 		if (options->check_replay_path) return check_replay(*options);
 		if (options->simulated_seconds) simulate(*options);
-		else run(*options);
+		else show(*options);
 	}
 	catch (const std::exception& e)
 	{

@@ -35,7 +35,7 @@ BattleEffects::BattleEffects(const GameData& data, ModelLibrary& models, const s
 void BattleEffects::skip_to(const sim::World& world)
 {
 	known.clear();
-	for (const sim::Entity& entity : world.get_entities()) known.push_back({.ticks_until_attack = entity.ticks_until_attack, .is_alive = entity.is_alive});
+	for (const sim::Entity& entity : world.get_entities()) known.push_back({.ticks_until_attack = entity.ticks_until_attack, .is_alive = entity.is_on_map()});
 }
 
 void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<render::ModelInstance>>& drawn_entities)

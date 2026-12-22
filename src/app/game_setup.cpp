@@ -33,6 +33,9 @@ sim::Medium get_medium(std::string_view script_name)
 	return sim::Medium::Land;
 }
 
+// the tables don't tell how many units fit into one
+constexpr uint32_t transport_capacity = 12;
+
 bool is_walkable(const formats::ObjectEntry& object)
 {
 	return object.name.starts_with("Amb ") || object.name == "x Camera Object" || object.ai_script_name == "Farm" || object.ai_script_name == "Gate";
@@ -134,6 +137,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.converts = object.ai_script_name == "Land Priest",
 		.is_house = object.name == "b  House",
 		.is_gate = object.ai_script_name == "Gate",
+		.capacity = object.ai_script_name == "Sea Transport" || object.ai_script_name == "helicopter transport" ? transport_capacity : 0,
 		.is_wonder = object.name.starts_with("w ")
 	};
 	if (object.accepts_all_resources) type.accepts.fill(true);
@@ -226,8 +230,8 @@ GameRules::GameRules(const GameData& data)
 			const auto type = types_by_object_id.find(*entry.object_id);
 			if (type == types_by_object_id.end()) continue;
 			const sim::EntityType& created = rules.types[type->second];
-			// transports and the like come once they can do something
-			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.auras.empty()) continue;
+			// what can't do anything yet
+			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.auras.empty()) continue;
 			add_tech(entry, type->second, entry.first_epoch, entry.last_epoch);
 		}
 		if (epoch == 0) continue;
@@ -240,15 +244,15 @@ GameRules::GameRules(const GameData& data)
 			if (rules.types[i].is_building && std::ranges::all_of(rules.types[i].accepts, std::identity()) && !std::ranges::contains(producers, i)) producers.push_back(i);
 		}
 	}
-	replace_old_buildings();
+	replace_old_versions();
 	add_gates(data);
 	remove_useless_buildings();
 }
 
 // The original upgrades those that exist. Here, only the newest ones can be built.
-void GameRules::replace_old_buildings()
+void GameRules::replace_old_versions()
 {
-	constexpr std::array<std::string_view, 3> lines{"b Tower -", "b Wall -", "Fishing Boat"};
+	constexpr std::array<std::string_view, 4> lines{"b Tower -", "b Wall -", "Fishing Boat", "Transport -"};
 	for (const std::string_view line : lines)
 	{
 		sim::Tech* previous = nullptr;

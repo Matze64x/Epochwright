@@ -40,7 +40,7 @@ GameSounds::~GameSounds()
 void GameSounds::remember(const sim::World& world)
 {
 	known.clear();
-	for (const sim::Entity& entity : world.get_entities()) known.push_back({.hit_points = entity.hit_points, .ticks_until_attack = entity.ticks_until_attack, .is_alive = entity.is_alive});
+	for (const sim::Entity& entity : world.get_entities()) known.push_back({.hit_points = entity.hit_points, .ticks_until_attack = entity.ticks_until_attack, .is_alive = entity.is_on_map()});
 }
 
 void GameSounds::update(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities)
@@ -69,7 +69,7 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 			if (entity.player != 0) play(object->death_sound, gain);
 			continue;
 		}
-		if (!entity.is_alive) continue;
+		if (!entity.is_on_map()) continue;
 		if (entity.ticks_until_attack > known[i].ticks_until_attack)
 		{
 			if (object->graphics_index && *object->graphics_index < data.graphics.size()) play(data.graphics[*object->graphics_index].attack_sound, gain);

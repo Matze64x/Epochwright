@@ -23,7 +23,7 @@ struct GameRules
 	std::map<uint32_t, uint32_t> types_by_object_id;
 
 private:
-	void replace_old_buildings();
+	void replace_old_versions();
 	void add_gates(const GameData& data);
 	void remove_useless_buildings();
 };

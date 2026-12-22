@@ -30,7 +30,7 @@ constexpr uint32_t loading_text = 30293;
 constexpr uint32_t reveal_map_text = 30283;
 constexpr std::array<uint32_t, 2> no_yes_texts{30289, 30288};
 
-constexpr std::array<uint32_t, 4> map_kind_texts{27000, 27006, 27002, 27001};
+constexpr std::array<uint32_t, 5> map_kind_texts{27000, 27006, 27002, 27001, 27003};
 constexpr std::array<uint32_t, 3> difficulty_texts{30269, 30248, 30270};
 constexpr std::array<uint32_t, 3> starting_resources_texts{7149, 7148, 7150};
 

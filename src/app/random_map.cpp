@@ -96,7 +96,7 @@ public:
 	{
 		place_towns();
 		make_heights();
-		connect_towns();
+		if (settings.kind != MapKind::Islands) connect_towns();
 		choose_terrain();
 		for (uint32_t i = 0; i < towns.size(); i++) add_town(i);
 		add_wilderness();
@@ -135,11 +135,24 @@ private:
 		return distance;
 	}
 
+	// from the middle of a player's island to its coast, with enough water between them
+	Fixed get_island_radius() const
+	{
+		Fixed distance = Fixed::from_int(map.size);
+		for (std::size_t i = 0; i < towns.size(); i++)
+		{
+			for (std::size_t j = i + 1; j < towns.size(); j++) distance = std::min(distance, sim::get_length(towns[i] - towns[j]));
+		}
+		return std::clamp(distance * half - Fixed::from_int(7), Fixed::from_int(13), Fixed::from_int(24));
+	}
+
 	void make_heights()
 	{
 		const Noise coarse(random, map.size, 26);
 		const Noise medium(random, map.size, 11);
 		const Noise fine(random, map.size, 5);
+		const Fixed island_radius = get_island_radius();
+		const Fixed flat_radius = settings.kind == MapKind::Islands ? island_radius : Fixed::from_int(20);
 		const Fixed center_radius = Fixed::from_ratio(settings.side_length, 1);
 		for (uint32_t y = 0; y <= map.size; y++)
 		{
@@ -154,11 +167,19 @@ private:
 				case MapKind::Continental: height = (noise - Fixed::from_ratio(36, 100)) * Fixed::from_int(10); break;
 				case MapKind::Mediterranean: height = (center_distance - Fixed::from_ratio(38, 100)) * Fixed::from_int(8) + (noise - half) * Fixed::from_int(4); break;
 				case MapKind::Highlands: height = Fixed::from_ratio(1, 2) + noise * noise * Fixed::from_int(14); break;
+				case MapKind::Islands:
+				{
+					const Fixed town_distance = get_town_distance(position);
+					height = (island_radius - town_distance) * Fixed::from_ratio(1, 4) + (noise - half) * Fixed::from_int(4);
+					// the ones without a player
+					if (town_distance > island_radius + Fixed::from_int(9)) height = std::max(height, (noise - Fixed::from_ratio(55, 100)) * Fixed::from_int(16));
+					break;
+				}
 				case MapKind::Plains: height = Fixed::from_ratio(1, 2) + noise * Fixed::from_ratio(3, 2); break;
 				}
 				height = std::clamp(height, Fixed::from_int(-3), Fixed::from_int(9));
 				// flat land above the water around the towns
-				const Fixed flatness = std::clamp((Fixed::from_int(20) - get_town_distance(position)) / Fixed::from_int(8), Fixed(), Fixed::from_int(1));
+				const Fixed flatness = std::clamp((flat_radius - get_town_distance(position)) / Fixed::from_int(8), Fixed(), Fixed::from_int(1));
 				height = height + (Fixed::from_int(1) - height) * flatness;
 				// a multiple of a small power of two, which a float has exactly
 				map.corner_heights[std::size_t(y) * (map.size + 1) + x] = float(height.get_raw() >> 6) / 1024.0f;
@@ -168,7 +189,7 @@ private:
 
 	bool is_land(int64_t x, int64_t y) const { return is_inside(x, y) && std::ranges::min(get_heights(uint32_t(x), uint32_t(y))) > 0.05f; }
 
-	// Units on land must be able to reach everybody, as the computer doesn't use ships yet.
+	// on all but the islands, units on land must be able to reach everybody
 	void connect_towns()
 	{
 		for (std::size_t i = 1; i < towns.size(); i++)

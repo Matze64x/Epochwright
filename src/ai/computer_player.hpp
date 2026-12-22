@@ -35,6 +35,7 @@ private:
 		std::vector<sim::EntityId> docks;
 		std::vector<sim::EntityId> fishing_boats;
 		std::vector<sim::EntityId> warships;
+		std::vector<sim::EntityId> transports;
 		std::vector<sim::EntityId> buildings;
 		std::vector<sim::EntityId> unfinished_buildings;
 		// where the town is
@@ -42,6 +43,10 @@ private:
 		// with those that are about to start
 		std::array<uint32_t, sim::resource_count> gatherer_counts{};
 		std::vector<uint32_t> building_counts;
+		// NavGrid's area of the town, or of somebody if there is no town
+		uint32_t home_area = sim::NavGrid::no_area;
+		// enemies are only on other islands
+		bool needs_transports = false;
 	};
 
 	sim::PlayerId player;
@@ -50,6 +55,9 @@ private:
 	uint32_t wave_count = 0;
 	uint64_t last_attack_tick = 0;
 	uint64_t last_epoch_tick = 0;
+	// where the transports go
+	std::optional<sim::Vec2> invasion_target;
+	uint64_t invasion_tick = 0;
 	uint32_t known_epoch = 0;
 	// what is left after the commands of this turn
 	sim::Resources budget{};
@@ -66,12 +74,16 @@ private:
 	void train_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void improve_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void fight(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	// takes soldiers across the water to the target
+	void invade(const sim::World& world, const Overview& overview, std::vector<sim::EntityId> soldiers, sim::EntityId goal, std::vector<sim::Command>& commands);
+	// sends out transports that are full, or for which nobody is left
+	void send_transports(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void sail(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
-	std::optional<sim::Vec2> find_dock_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around);
+	std::optional<sim::Vec2> find_dock_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around, uint32_t land_area);
 	bool is_saving(const sim::World& world) const;
 	bool can_pay(const sim::Tech& tech) const;
 	void pay(const sim::Tech& tech);
-	std::optional<sim::Vec2> find_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around, int64_t min_radius);
+	std::optional<sim::Vec2> find_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around, int64_t min_radius, uint32_t area);
 	uint32_t get_worker_goal(const sim::World& world) const;
 	// how many workers it wants for each resource, relative to each other
 	std::array<uint32_t, sim::resource_count> get_gatherer_weights(const sim::World& world) const;

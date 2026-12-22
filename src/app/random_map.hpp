@@ -16,10 +16,12 @@ enum class MapKind : uint32_t
 	// land and mountains
 	Highlands,
 	// flat land without water
-	Plains
+	Plains,
+	// one for every player, and some without any
+	Islands
 };
 
-constexpr std::array<const char*, 4> map_kind_names{"Continental", "Mediterranean", "Highlands", "Plains"};
+constexpr std::array<const char*, 5> map_kind_names{"Continental", "Mediterranean", "Highlands", "Plains", "Islands"};
 
 struct RandomMapSettings
 {

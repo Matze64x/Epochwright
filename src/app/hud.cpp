@@ -127,7 +127,7 @@ void Hud::draw_resources(const State& state, Actions& actions)
 		x += 158.0f * scale;
 	}
 	const std::span<const sim::Entity> entities = state.world.get_entities();
-	const auto idle_count = std::ranges::count_if(entities, [&](const sim::Entity& entity) { return entity.is_alive && entity.player == state.player && entity.order == sim::Order::Idle && state.world.get_type(entity).is_worker; });
+	const auto idle_count = std::ranges::count_if(entities, [&](const sim::Entity& entity) { return entity.is_on_map() && entity.player == state.player && entity.order == sim::Order::Idle && state.world.get_type(entity).is_worker; });
 	if (idle_count > 0)
 	{
 		const std::string text = std::format("{} idle", idle_count);
@@ -198,7 +198,7 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	for (sim::EntityId id = 0; id < state.world.get_entities().size(); id++)
 	{
 		const sim::Entity& entity = state.world.get_entities()[id];
-		if (!entity.is_alive || entity.player == 0 || !state.fog.is_visible(id)) continue;
+		if (!entity.is_on_map() || entity.player == 0 || !state.fog.is_visible(id)) continue;
 		const ImVec2 center = to_screen(to_vec2(entity.position));
 		const float radius = state.world.get_type(entity).is_building ? dot * 1.5f : dot;
 		list->AddRectFilled(ImVec2(center.x - radius, center.y - radius), ImVec2(center.x + radius, center.y + radius), to_color(get_player_color(ui.get_data(), entity.player)));
@@ -292,6 +292,17 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	if (entity.carried_amount > 0 && entity.carried_resource) add_line(std::format("Carries {} {}", entity.carried_amount, resource_names[std::size_t(*entity.carried_resource)]), dim_text_color);
 	if (type.resource && type.resource_amount > 0) add_line(std::format("{} {}", entity.resource_left, resource_names[std::size_t(*type.resource)]), dim_text_color);
 	if (entity.ticks_to_build > 0) add_line(std::format("Under construction, {} %", 100 - 100 * uint64_t(entity.ticks_to_build) / entity.total_ticks_to_build), dim_text_color);
+	if (type.capacity > 0 && entity.player == state.player)
+	{
+		add_line(std::format("{} of {} aboard", entity.passengers.size(), type.capacity), dim_text_color);
+		const float passenger_icon = 44.0f * scale;
+		for (std::size_t i = 0; i < entity.passengers.size(); i++)
+		{
+			const sim::Entity& passenger = entities[entity.passengers[i]];
+			ImGui::SetCursorScreenPos(ImVec2(position.x + float(i) * (passenger_icon + 5.0f * scale), position.y + big_icon + 18.0f * scale));
+			draw_icon_button(std::format("passenger{}", i).c_str(), find_type_icon(passenger.type), get_type_name(passenger.type), passenger_icon, true);
+		}
+	}
 	if (entity.queue.empty()) return;
 	const float queue_y = position.y + big_icon + 18.0f * scale;
 	const float queue_icon = 48.0f * scale;
@@ -318,6 +329,17 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	const float icon_size = 58.0f * scale;
 	const float step = icon_size + 6.0f * scale;
 	const int columns = std::max(int(size.x / step), 1);
+	if (!first.passengers.empty())
+	{
+		ImGui::SetCursorScreenPos(position);
+		ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(145, 105, 52, 255));
+		const bool wants_unloading = ImGui::Button("Unload", ImVec2(150.0f * scale, 44.0f * scale));
+		ImGui::PopStyleColor(2);
+		if (wants_unloading) actions.commands.push_back(sim::UnloadCommand{.player = state.player, .entities = {state.selection[0]}, .target = first.position});
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Here, or right-click on land for a ship.\nU unloads where the mouse is.");
+		position.y += 54.0f * scale;
+	}
 	for (std::size_t i = 0; i < techs.size(); i++)
 	{
 		const sim::Tech& tech = rules.rules.techs[techs[i]];

@@ -260,6 +260,10 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 	}
 	if (!can_command()) return;
 	if (event_handler.was_key_pressed(vkte::Key::MouseRight)) give_order(mouse_position, is_shift_down);
+	if (event_handler.was_key_pressed(vkte::Key::U))
+	{
+		if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) unload(to_sim(*ground));
+	}
 	if (event_handler.was_key_pressed(vkte::Key::X)) pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
 }
 
@@ -282,14 +286,28 @@ void GameView::give_order(glm::vec2 window_position, bool attacks)
 		const sim::EntityType& type = world.get_type(target);
 		const bool has_worker = std::ranges::any_of(selection, [&](sim::EntityId id) { return world.get_type(entities[id]).is_worker; });
 		const bool is_own = target.player == player;
-		const bool is_useful = world.are_enemies(player, target.player) || (has_worker && ((type.resource && (is_own || target.player == 0)) || (is_own && type.is_building)));
+		const bool can_board = is_own && type.capacity > 0 && std::ranges::any_of(selection, [&](sim::EntityId id) { return world.get_type(entities[id]).medium == sim::Medium::Land; });
+		const bool is_useful = can_board || world.are_enemies(player, target.player) || (has_worker && ((type.resource && (is_own || target.player == 0)) || (is_own && type.is_building)));
 		if (is_useful)
 		{
 			give_command(sim::InteractCommand{.player = player, .entities = selection, .target = *target_id});
 			return;
 		}
 	}
+	// ships only go to the land to put their passengers there
+	const sim::NavGrid& grid = world.get_grid();
+	const std::optional<sim::CellIndex> cell = grid.find_cell(to_sim(*ground));
+	const bool is_landing = cell && grid.get_terrain(*cell) == sim::Terrain::Land && world.get_type(entities[selection[0]]).medium == sim::Medium::Water;
+	if (is_landing && unload(to_sim(*ground))) return;
 	give_command(sim::MoveCommand{.player = player, .entities = selection, .target = to_sim(*ground), .attacks = attacks});
+}
+
+bool GameView::unload(sim::Vec2 target)
+{
+	const auto has_passengers = [&](sim::EntityId id) { return !get_world().get_entities()[id].passengers.empty(); };
+	if (std::ranges::none_of(selection, has_passengers)) return false;
+	give_command(sim::UnloadCommand{.player = get_player(), .entities = selection, .target = target});
+	return true;
 }
 
 std::optional<sim::Vec2> GameView::find_building_place() const
@@ -340,7 +358,7 @@ void GameView::find_walls()
 	const std::span<const sim::Entity> entities = get_world().get_entities();
 	for (const sim::Entity& entity : entities)
 	{
-		if (!entity.is_alive || entity.player == 0 || !get_world().get_type(entity).is_building || entity.type >= ui.get_data().objects.size()) continue;
+		if (!entity.is_on_map() || entity.player == 0 || !get_world().get_type(entity).is_building || entity.type >= ui.get_data().objects.size()) continue;
 		const std::string& name = ui.get_data().objects[entity.type].name;
 		if (name.contains("Wall") || name.contains("Gate") || name.contains("Tower")) wall_cells[std::size_t(entity.position.y.floor()) * terrain.size + std::size_t(entity.position.x.floor())] = true;
 	}
@@ -417,7 +435,7 @@ void GameView::select_idle_worker()
 	{
 		const sim::EntityId id = sim::EntityId((last_idle_worker + i) % entities.size());
 		const sim::Entity& entity = entities[id];
-		if (!entity.is_alive || entity.player != get_player() || entity.order != sim::Order::Idle || !get_world().get_type(entity).is_worker) continue;
+		if (!entity.is_on_map() || entity.player != get_player() || entity.order != sim::Order::Idle || !get_world().get_type(entity).is_worker) continue;
 		last_idle_worker = id;
 		selection = {id};
 		building_tech.reset();
@@ -507,7 +525,7 @@ void GameView::update_instances(float seconds)
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];
-		if (!entity.is_alive || !fog.is_visible(sim::EntityId(i))) continue;
+		if (!entity.is_on_map() || !fog.is_visible(sim::EntityId(i))) continue;
 		const sim::EntityType& type = world.get_type(entity);
 		// those of the scenarios have a look and a transform already
 		const bool is_new_wall = i >= match.scenario.objects.size() && entity.type < ui.get_data().objects.size() && (type.is_gate || ui.get_data().objects[entity.type].name.contains("Wall"));
@@ -591,7 +609,7 @@ void GameView::add_ghost_at(sim::Vec2 place)
 
 void GameView::remove_dead_from_selection()
 {
-	const auto is_dead = [&](sim::EntityId id) { return !get_world().get_entities()[id].is_alive || !fog.is_visible(id); };
+	const auto is_dead = [&](sim::EntityId id) { return !get_world().get_entities()[id].is_on_map() || !fog.is_visible(id); };
 	std::erase_if(selection, is_dead);
 	for (std::vector<sim::EntityId>& group : groups) std::erase_if(group, is_dead);
 	if (selection.empty()) building_tech.reset();
@@ -617,7 +635,7 @@ void GameView::select(glm::vec2 first_corner, glm::vec2 second_corner, bool add)
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
 		const sim::Entity& entity = entities[id];
-		if (!entity.is_alive || entity.player == 0 || world.get_type(entity).speed == sim::Fixed() || !fog.is_visible(id)) continue;
+		if (!entity.is_on_map() || entity.player == 0 || world.get_type(entity).speed == sim::Fixed() || !fog.is_visible(id)) continue;
 		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, 0.2f));
 		if (glm::all(glm::greaterThanEqual(position, lower)) && glm::all(glm::lessThanEqual(position, upper))) found.push_back(id);
 	}
@@ -641,7 +659,7 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position)
 	float best_distance = click_radius * Ui::get_scale();
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
-		if (!entities[id].is_alive || !fog.is_visible(id) || world.get_type(entities[id]).speed == sim::Fixed()) continue;
+		if (!entities[id].is_on_map() || !fog.is_visible(id) || world.get_type(entities[id]).speed == sim::Fixed()) continue;
 		const float distance = glm::length(to_window(view_projection, get_position(entities[id]) + glm::vec3(0.0f, 0.0f, 0.2f)) - window_position);
 		if (distance > best_distance) continue;
 		best = id;
@@ -654,7 +672,7 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position)
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
 		const sim::EntityType& type = world.get_type(entities[id]);
-		if (!entities[id].is_alive || !fog.is_visible(id) || type.size == 0 || (!type.is_building && !type.resource)) continue;
+		if (!entities[id].is_on_map() || !fog.is_visible(id) || type.size == 0 || (!type.is_building && !type.resource)) continue;
 		const glm::vec2 offset = glm::abs(to_vec2(entities[id].position) - *ground);
 		const float distance = std::max(offset.x, offset.y) - float(type.size) / 2.0f;
 		// a bit around it as well, since most of them are high
@@ -763,7 +781,7 @@ void GameView::draw_health_bars()
 	{
 		const sim::Entity& entity = world.get_entities()[id];
 		const sim::EntityType& type = world.get_type(entity);
-		if (!entity.is_alive || entity.player == 0 || type.hit_points == 0 || !fog.is_visible(id)) continue;
+		if (!entity.is_on_map() || entity.player == 0 || type.hit_points == 0 || !fog.is_visible(id)) continue;
 		const bool is_selected = std::ranges::contains(selection, id);
 		if (!is_selected && (entity.hit_points >= type.hit_points || entity.ticks_to_build > 0)) continue;
 		const float height = type.size > 0 ? 0.6f + float(type.size) * 0.5f : 0.6f;

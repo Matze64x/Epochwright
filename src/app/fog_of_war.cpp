@@ -38,7 +38,7 @@ void FogOfWar::update(const sim::World& world)
 	const uint32_t team = world.get_players()[player].team;
 	for (const sim::Entity& entity : entities)
 	{
-		if (!entity.is_alive || entity.player == 0 || world.get_players()[entity.player].team != team) continue;
+		if (!entity.is_on_map() || entity.player == 0 || world.get_players()[entity.player].team != team) continue;
 		const int64_t sight = std::max(int64_t(world.get_type(entity).sight_range.floor()), min_sight);
 		uncover(entity.position, sight, Cell::Visible);
 	}

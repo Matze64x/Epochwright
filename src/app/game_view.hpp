@@ -110,6 +110,8 @@ private:
 	void move_camera(const vkte::EventHandler& event_handler, float seconds);
 	void give_commands(const vkte::EventHandler& event_handler);
 	void give_order(glm::vec2 window_position, bool attacks);
+	// returns whether anybody is in the selected transports
+	bool unload(sim::Vec2 target);
 	void place_building(bool keeps_going);
 	void place_wall();
 	bool is_placing_wall() const;

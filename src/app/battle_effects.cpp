@@ -25,6 +25,21 @@ constexpr float collapse_seconds = 1.6f;
 constexpr float unit_height = 0.35f;
 constexpr float building_height_per_cell = 0.7f;
 constexpr std::size_t max_effect_count = 400;
+constexpr float seconds_per_trail = 0.03f;
+// burns below that part of its hit points
+constexpr float burning_part = 0.5f;
+// what hits more around it is no usual bomb
+constexpr float nuclear_radius = 3.0f;
+
+float to_float(sim::Fixed value)
+{
+	return float(double(value.get_raw()) / double(int64_t(1) << sim::Fixed::fraction_bits));
+}
+
+bool is_weapon(const sim::EntityType& type, formats::WeaponType weapon)
+{
+	return type.weapon == uint32_t(weapon);
+}
 
 float get_height(const sim::EntityType& type)
 {
@@ -32,7 +47,7 @@ float get_height(const sim::EntityType& type)
 }
 } // namespace
 
-BattleEffects::BattleEffects(const GameData& data, ModelLibrary& models, const sim::World& world) : data(data), models(models)
+BattleEffects::BattleEffects(const GameData& data, ModelLibrary& models, render::Renderer& renderer, const sim::World& world) : data(data), models(models), particles(data, renderer)
 {
 	skip_to(world);
 }
@@ -64,20 +79,99 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 			else if (type.medium == sim::Medium::Air) kind = Remains::Kind::Aircraft;
 			Remains& remain = remains.emplace_back(Remains{.instance = drawn.instance, .kind = kind, .graphics = drawn.graphics, .height = drawn.height});
 			if (kind == Remains::Kind::Unit) remain.instance.model_index = drawn.usual_model;
+			const glm::vec3 position(drawn.instance.transform[3]);
+			if (kind == Remains::Kind::Building) particles.add_collapse(position, float(std::max(type.size, 1u)));
+			// wooden ships and siege engines don't explode
+			else if (kind != Remains::Kind::Unit)
+			{
+				if (is_weapon(type, formats::WeaponType::Gun) || is_weapon(type, formats::WeaponType::Missile) || is_weapon(type, formats::WeaponType::Laser) || kind == Remains::Kind::Aircraft) particles.add_explosion(position + glm::vec3(0.0f, 0.0f, 0.2f), 0.7f);
+				else particles.add_dust(position, 0.6f);
+			}
 		}
+		if (entity.is_on_map() && fog.is_seen_now(entity)) show_damage(entity, type, glm::vec3(drawn_entities[i]->instance.transform[3]));
 		const bool has_attacked = entity.is_alive && entity.ticks_until_attack > known[i].ticks_until_attack && !type.converts;
-		if (has_attacked && was_drawn(entity.target) && projectiles.size() < max_effect_count) add_projectile(entity, entities[entity.target], world, drawn_entities[i]->instance.transform, drawn_entities[entity.target]->instance.transform);
+		if (!has_attacked || !was_drawn(entity.target)) continue;
+		const sim::Entity& target = entities[entity.target];
+		const glm::mat4& target_transform = drawn_entities[entity.target]->instance.transform;
+		const glm::vec3 target_position = glm::vec3(target_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(world.get_type(target)) * 0.6f);
+		show_shot(entity, world, *drawn_entities[i], target_position);
+		if (projectiles.size() < max_effect_count && add_projectile(entity, target, world, drawn_entities[i]->instance.transform, target_transform)) continue;
+		show_hit(find_hit(type, world.get_type(target)), target_position);
 	}
 	skip_to(world);
 }
 
-void BattleEffects::add_projectile(const sim::Entity& attacker, const sim::Entity& target, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform)
+BattleEffects::Hit BattleEffects::find_hit(const sim::EntityType& attacker_type, const sim::EntityType& target_type) const
 {
-	if (attacker.type >= data.objects.size() || !data.objects[attacker.type].projectile_id) return;
+	const float splash = to_float(attacker_type.splash_radius);
+	const bool is_gun = is_weapon(attacker_type, formats::WeaponType::Gun);
+	const bool is_missile = is_weapon(attacker_type, formats::WeaponType::Missile);
+	if (splash >= nuclear_radius) return {.kind = Hit::Kind::NuclearExplosion, .size = splash};
+	if (is_missile || (is_gun && splash > 0.0f)) return {.kind = Hit::Kind::Explosion, .size = std::clamp(splash * 0.7f, 0.35f, 1.2f)};
+	if (splash > 0.0f) return {.kind = Hit::Kind::Dust, .size = std::clamp(splash * 0.6f, 0.3f, 1.0f)};
+	if (is_gun || is_weapon(attacker_type, formats::WeaponType::Laser)) return {.kind = Hit::Kind::Sparks, .size = target_type.speed > sim::Fixed() ? 0.14f : 0.25f};
+	return {};
+}
+
+void BattleEffects::show_hit(const Hit& hit, glm::vec3 position)
+{
+	switch (hit.kind)
+	{
+	case Hit::Kind::None: break;
+	case Hit::Kind::Sparks: particles.add_sparks(position, hit.size); break;
+	case Hit::Kind::Dust: particles.add_dust(position, hit.size); break;
+	case Hit::Kind::Explosion: particles.add_explosion(position, hit.size); break;
+	case Hit::Kind::NuclearExplosion: particles.add_nuclear_explosion(position, hit.size); break;
+	}
+}
+
+void BattleEffects::show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position)
+{
+	const sim::EntityType& type = world.get_type(attacker);
+	const bool is_laser = is_weapon(type, formats::WeaponType::Laser);
+	if (!is_weapon(type, formats::WeaponType::Gun) && !is_laser) return;
+	const glm::vec3 position = glm::vec3(drawn.instance.transform[3]) + glm::vec3(0.0f, 0.0f, get_height(type) * 0.8f);
+	const glm::vec3 way = target_position - position;
+	if (glm::length(way) < 0.1f) return;
+	const glm::vec3 direction = glm::normalize(way);
+	// soldiers have an animation for their death
+	const bool is_soldier = drawn.graphics->animations[std::size_t(Animator::Action::Death)].seconds_per_frame > 0.0f;
+	// bombs only fall
+	if (type.ammunition > 0) return;
+	const float size = (is_soldier ? 0.16f : 0.34f) * (type.splash_radius > sim::Fixed() ? 1.4f : 1.0f);
+	const float reach = type.size > 0 ? float(type.size) * 0.3f : to_float(type.radius) * 0.9f;
+	if (is_laser) particles.add_laser_flash(position + direction * reach, size);
+	else particles.add_muzzle_flash(position + direction * reach, direction, size);
+}
+
+void BattleEffects::show_damage(const sim::Entity& entity, const sim::EntityType& type, glm::vec3 position)
+{
+	const bool is_vehicle = type.speed > sim::Fixed() && (is_weapon(type, formats::WeaponType::Gun) || is_weapon(type, formats::WeaponType::Missile)) && type.damage > 0;
+	const float part = float(entity.hit_points) / float(std::max(type.hit_points, 1u));
+	if (type.hit_points == 0 || entity.ticks_to_build > 0 || part >= burning_part || (!type.is_building && !is_vehicle)) return;
+	const float strength = 1.0f - part / burning_part;
+	if (type.is_building)
+	{
+		const float size = float(std::max(type.size, 1u));
+		const auto get_place = [&](float height) { return position + glm::vec3((particles.get_random() - 0.5f) * size * 0.6f, (particles.get_random() - 0.5f) * size * 0.6f, size * height); };
+		if (particles.get_random() < 0.08f + 0.2f * strength * size) particles.add_fire(get_place(0.15f + 0.25f * particles.get_random()), 0.22f + 0.12f * strength);
+		if (particles.get_random() < 0.08f + 0.14f * strength * size) particles.add_smoke(get_place(0.45f), 0.4f);
+		return;
+	}
+	// soldiers have guns as well, but don't smoke
+	if (entity.type >= data.objects.size() || !data.objects[entity.type].graphics_index) return;
+	const formats::GraphicsEntry* const graphics = models.find_graphics(entity.type);
+	if (!graphics || graphics->animations[std::size_t(Animator::Action::Death)].seconds_per_frame > 0.0f) return;
+	if (particles.get_random() < 0.1f + 0.15f * strength) particles.add_smoke(position + glm::vec3(0.0f, 0.0f, unit_height), 0.18f);
+}
+
+bool BattleEffects::add_projectile(const sim::Entity& attacker, const sim::Entity& target, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform)
+{
+	if (attacker.type >= data.objects.size() || !data.objects[attacker.type].projectile_id) return false;
 	const auto object = std::ranges::find(data.objects, *data.objects[attacker.type].projectile_id, &formats::ObjectEntry::id);
-	if (object == data.objects.end()) return;
+	if (object == data.objects.end()) return false;
 	const std::optional<uint32_t> model = models.find(uint32_t(object - data.objects.begin()), UINT32_MAX);
-	if (!model) return;
+	if (!model) return false;
 	Projectile projectile{
 		.instance = {.model_index = *model},
 		.start = glm::vec3(attacker_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(world.get_type(attacker))),
@@ -85,15 +179,18 @@ void BattleEffects::add_projectile(const sim::Entity& attacker, const sim::Entit
 		.arc = 0.0f,
 		.duration = 0.0f,
 		.scale = object->scale,
-		.sound = object->death_sound
+		.sound = object->death_sound,
+		.hit = find_hit(world.get_type(attacker), world.get_type(target)),
+		.has_trail = is_weapon(world.get_type(attacker), formats::WeaponType::Missile) && world.get_type(attacker).ammunition == 0
 	};
 	const float distance = glm::length(projectile.end - projectile.start);
-	if (distance < 0.3f) return;
+	if (distance < 0.3f) return false;
 	// the slow ones fly in a high arc
 	const float speed = std::max(object->speed, 0.5f);
 	projectile.arc = std::min(distance * 0.2f / speed, 3.0f);
 	projectile.duration = distance / (speed * cells_per_second_per_speed);
 	projectiles.push_back(projectile);
+	return true;
 }
 
 void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& instances)
@@ -102,10 +199,11 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 	std::erase_if(projectiles, [&](const Projectile& projectile)
 	{
 		if (projectile.age < projectile.duration) return false;
+		show_hit(projectile.hit, projectile.end);
 		if (projectile.sound) impacts.push_back({.position = glm::vec2(projectile.end), .sound = *projectile.sound});
 		return true;
 	});
-	for (const Projectile& projectile : projectiles)
+	for (Projectile& projectile : projectiles)
 	{
 		const float part = projectile.age / projectile.duration;
 		const glm::vec3 position = glm::mix(projectile.start, projectile.end, part) + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * part * (1.0f - part));
@@ -115,6 +213,8 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 		const glm::vec3 left = glm::normalize(glm::cross(helper, forward));
 		render::ModelInstance& instance = instances.emplace_back(projectile.instance);
 		instance.transform = glm::scale(glm::mat4(glm::vec4(-left, 0.0f), glm::vec4(forward, 0.0f), glm::vec4(glm::cross(forward, left), 0.0f), glm::vec4(position, 1.0f)), glm::vec3(projectile.scale));
+		if (!projectile.has_trail) continue;
+		for (projectile.trail_seconds += seconds; projectile.trail_seconds >= seconds_per_trail; projectile.trail_seconds -= seconds_per_trail) particles.add_trail(position - forward * 0.15f);
 	}
 
 	const auto get_duration = [](const Remains& remain)
@@ -160,5 +260,6 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 			break;
 		}
 	}
+	particles.update(seconds);
 }
 } // namespace app

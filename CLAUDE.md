@@ -33,7 +33,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   and starts it when the program ends. `src/app/updates` decides when. `cmake/installer.iss.in` is the installer's part of it.
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives. `asset_tool music` writes a piece of music as a WAV file.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
-- `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
+- `src/render`: owns the window and draws the frames. The sun's direction is in both `light_common.slang` and `shadow_map.cpp`. Only this and `src/app` may use vkte.
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
   skirmish:<numbers>` with a certain skirmish, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`

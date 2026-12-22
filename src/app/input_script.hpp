@@ -39,6 +39,8 @@ private:
 	std::map<uint32_t, std::string> screenshots;
 	// what the events refer to, which must not move
 	std::list<std::string> texts;
+	// up to the line that is being read
+	SDL_Keymod held_modifiers = SDL_KMOD_NONE;
 
 	void add_motion(uint32_t frame, float x, float y);
 	void add_button(uint32_t frame, uint8_t button, bool is_down, float x, float y);

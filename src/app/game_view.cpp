@@ -155,7 +155,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 	camera(glm::vec2(float(terrain.height), 0.0f), glm::vec2(terrain.width, terrain.height)),
 	game(make_setup(match, rules), match.name),
 	models(ui.get_data(), renderer),
-	effects(ui.get_data(), models, game.get_world()),
+	effects(ui.get_data(), models, renderer, game.get_world()),
 	hud(ui, rules, terrain, renderer),
 	cheats(ui, rules),
 	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog),
@@ -1225,6 +1225,7 @@ render::View GameView::get_view(vk::Extent2D resolution) const
 	return render::View{
 		.model = {.view_projection = view_projection, .instances = instances},
 		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds, .brightness = fog.get_brightness()},
+		.particles = effects.get_particles(),
 		.has_shadows = true
 	};
 }

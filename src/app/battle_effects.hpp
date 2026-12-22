@@ -9,6 +9,7 @@
 
 #include "app/fog_of_war.hpp"
 #include "app/map_assets.hpp"
+#include "app/particle_effects.hpp"
 #include "render/renderer.hpp"
 #include "sim/world.hpp"
 
@@ -25,12 +26,12 @@ struct DrawnEntity
 	uint32_t usual_model;
 };
 
-// What fighting looks like: projectiles in the air, units that fall over and buildings that collapse. The simulation has none of
+// What fighting looks like: shots, projectiles in the air, explosions, units that fall over and buildings that burn and collapse. The simulation has none of
 // it, as its attacks hit at once.
 class BattleEffects
 {
 public:
-	BattleEffects(const GameData& data, ModelLibrary& models, const sim::World& world);
+	BattleEffects(const GameData& data, ModelLibrary& models, render::Renderer& renderer, const sim::World& world);
 
 	// Has to be called after every tick. The drawn ones are by their id, without those that weren't.
 	void update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<DrawnEntity>>& drawn_entities);
@@ -38,6 +39,7 @@ public:
 	void skip_to(const sim::World& world);
 	// adds to what is drawn
 	void draw(float seconds, std::vector<render::ModelInstance>& instances);
+	std::span<const render::Particle> get_particles() const { return particles.get_particles(); }
 	struct Impact
 	{
 		glm::vec2 position;
@@ -52,6 +54,20 @@ private:
 		uint32_t ticks_until_attack;
 		bool is_alive;
 	};
+	// what is to be seen where an attack hits
+	struct Hit
+	{
+		enum class Kind : uint8_t
+		{
+			None,
+			Sparks,
+			Dust,
+			Explosion,
+			NuclearExplosion
+		};
+		Kind kind = Kind::None;
+		float size = 0.0f;
+	};
 	struct Projectile
 	{
 		render::ModelInstance instance;
@@ -63,7 +79,10 @@ private:
 		float scale;
 		// when it hits
 		std::optional<uint32_t> sound;
+		Hit hit;
+		bool has_trail;
 		float age = 0.0f;
+		float trail_seconds = 0.0f;
 	};
 	struct Remains
 	{
@@ -85,11 +104,18 @@ private:
 
 	const GameData& data;
 	ModelLibrary& models;
+	ParticleEffects particles;
 	std::vector<Known> known;
 	std::vector<Projectile> projectiles;
 	std::vector<Impact> impacts;
 	std::vector<Remains> remains;
 
-	void add_projectile(const sim::Entity& attacker, const sim::Entity& target, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform);
+	Hit find_hit(const sim::EntityType& attacker_type, const sim::EntityType& target_type) const;
+	void show_hit(const Hit& hit, glm::vec3 position);
+	void show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position);
+	// what is badly damaged
+	void show_damage(const sim::Entity& entity, const sim::EntityType& type, glm::vec3 position);
+	// returns whether there is something to see
+	bool add_projectile(const sim::Entity& attacker, const sim::Entity& target, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform);
 };
 } // namespace app

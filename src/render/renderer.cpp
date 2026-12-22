@@ -51,6 +51,7 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 
 	engine.register_component(model_renderer);
 	engine.register_component(terrain_renderer);
+	engine.register_component(particle_renderer);
 	engine.register_component(shadow_map);
 	vkte::FrameSettings frame_settings;
 	frame_settings.color_format = engine.get_swapchain().get_color_format();
@@ -73,6 +74,16 @@ uint32_t Renderer::add_model(const ModelAsset& asset)
 void Renderer::clear_models()
 {
 	model_renderer.clear_models(engine.get_memory_manager());
+}
+
+uint32_t Renderer::add_particle_image(const formats::PixelImage& image)
+{
+	return particle_renderer.add_image(engine.get_memory_manager(), image);
+}
+
+void Renderer::clear_particle_images()
+{
+	particle_renderer.clear_images(engine.get_memory_manager());
 }
 
 uint64_t Renderer::add_ui_texture(const formats::PixelImage& image)
@@ -108,6 +119,7 @@ bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui
 
 	const FrameResources& frame = frames[engine.get_current_frame()];
 	model_renderer.reserve_instances(engine.get_memory_manager(), engine.get_current_frame(), view.model.instances.size());
+	particle_renderer.reserve(engine.get_memory_manager(), engine.get_current_frame(), view.particles.size());
 	terrain_renderer.reserve_brightness(engine.get_memory_manager(), engine.get_current_frame(), view.terrain.brightness.size());
 	engine.begin_frame();
 	const std::optional<uint32_t> image_idx = acquire_image(frame);
@@ -237,6 +249,7 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	cb.setScissorWithCount(vk::Rect2D(vk::Offset2D(0, 0), resolution));
 	model_renderer.draw(engine, memory_manager, cb, view.model, shadow_buffer);
 	terrain_renderer.draw(engine, memory_manager, cb, view.terrain, shadow_buffer);
+	particle_renderer.draw(engine, memory_manager, cb, view.model.view_projection, view.particles);
 	// ImGui skips windows that are fully transparent, along with their input
 	ImGui::GetStyle().Alpha = show_debug_window ? 1.0f : 0.0f;
 	engine.get_ui().new_frame("Debug");

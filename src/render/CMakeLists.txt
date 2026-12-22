@@ -1,6 +1,8 @@
 add_library(render STATIC
 	model_renderer.cpp
 	model_renderer.hpp
+	particle_renderer.cpp
+	particle_renderer.hpp
 	renderer.cpp
 	renderer.hpp
 	shadow_map.cpp

@@ -42,6 +42,8 @@ add_executable(engine
 	options.hpp
 	orbit_camera.cpp
 	orbit_camera.hpp
+	particle_effects.cpp
+	particle_effects.hpp
 	random_map.cpp
 	random_map.hpp
 	replay_file.cpp

@@ -5,10 +5,12 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "render/model_renderer.hpp"
+#include "render/particle_renderer.hpp"
 #include "render/shadow_map.hpp"
 #include "render/terrain_renderer.hpp"
 #include "vkte/engine.hpp"
@@ -31,6 +33,8 @@ struct View
 {
 	ModelView model;
 	TerrainView terrain;
+	// have to exist until the frame is recorded
+	std::span<const Particle> particles;
 	// only for what is seen from above
 	bool has_shadows = false;
 };
@@ -49,6 +53,9 @@ public:
 	// returns what ModelInstance::model_index refers to
 	uint32_t add_model(const ModelAsset& asset);
 	void clear_models();
+	// returns what Particle::image refers to
+	uint32_t add_particle_image(const formats::PixelImage& image);
+	void clear_particle_images();
 	// for ImGui, which calls it an ImTextureID; exists until they are cleared
 	uint64_t add_ui_texture(const formats::PixelImage& image);
 	// the textures from add_ui_texture()
@@ -73,6 +80,7 @@ private:
 	// before the engine, which they have to outlive
 	ModelRenderer model_renderer;
 	TerrainRenderer terrain_renderer;
+	ParticleRenderer particle_renderer;
 	ShadowMap shadow_map;
 	vkte::Engine engine;
 	std::array<FrameResources, vkte::frames_in_flight> frames;

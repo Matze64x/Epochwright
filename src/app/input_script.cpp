@@ -147,6 +147,10 @@ void InputScript::add_key(uint32_t frame, SDL_Keycode key, bool is_down)
 	event.key.key = key;
 	event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
 	event.key.down = is_down;
+	// the interface looks at these instead of the keys
+	const SDL_Keymod modifier = key == SDLK_LCTRL ? SDL_KMOD_LCTRL : key == SDLK_LSHIFT ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE;
+	held_modifiers = SDL_Keymod(is_down ? held_modifiers | modifier : held_modifiers & ~modifier);
+	event.key.mod = held_modifiers;
 	events[frame].push_back(event);
 }
 } // namespace app

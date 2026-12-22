@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <span>
+#include <string_view>
 
 #include "formats/sst.hpp"
 
@@ -12,10 +14,19 @@ namespace app
 {
 namespace
 {
-constexpr std::array<const char*, 3> font_paths{"C:/Windows/Fonts/georgiab.ttf", "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"};
+// for titles and buttons, and one that reads well when it is small
+constexpr std::array<const char*, 3> title_font_paths{"C:/Windows/Fonts/georgiab.ttf", "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"};
+constexpr std::array<const char*, 4> text_font_paths{"C:/Windows/Fonts/seguisb.ttf", "C:/Windows/Fonts/segoeuib.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"};
+// Georgia's digits go below the line, so that a 0 looks like an o
+constexpr std::array<const char*, 1> title_digit_paths{"C:/Windows/Fonts/cambriab.ttf"};
+// the letters of all languages of the game that these fonts have, and dashes, quotation marks and the like
+constexpr std::array<ImWchar, 7> text_ranges{0x20, 0x17f, 0x400, 0x45f, 0x2010, 0x2026, 0};
+constexpr std::array<ImWchar, 9> ranges_without_digits{0x20, 0x2f, 0x3a, 0x17f, 0x400, 0x45f, 0x2010, 0x2026, 0};
+constexpr std::array<ImWchar, 3> digit_ranges{0x30, 0x39, 0};
 constexpr float reference_height = 1080.0f;
 constexpr float title_size = 34.0f;
-constexpr float text_size = 18.0f;
+constexpr float text_size = 20.0f;
+constexpr float min_text_size = 13.0f;
 constexpr std::array<float, 4> font_scales{0.67f, 1.0f, 1.34f, 2.0f};
 constexpr float background_ratio = 4.0f / 3.0f;
 constexpr ImU32 white = IM_COL32(255, 255, 255, 255);
@@ -26,20 +37,69 @@ ImFont* choose_font(const std::vector<ImFont*>& fonts, float size)
 	const float scale = Ui::get_scale();
 	std::size_t index = 0;
 	while (index + 1 < fonts.size() && font_scales[index] < scale - 0.01f) index++;
-	// texts below 12 pixels can't be read
-	fonts[index]->Scale = std::max(size * scale, 12.0f) / (size * font_scales[index]);
+	fonts[index]->Scale = std::max(size * scale, min_text_size) / (size * font_scales[index]);
 	return fonts[index];
 }
 
-ImFont* add_font(float size)
+const char* find_font(std::span<const char* const> paths)
 {
-	for (const char* const path : font_paths)
-	{
-		if (std::filesystem::exists(path)) return ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size);
-	}
+	const auto path = std::ranges::find_if(paths, [](const char* p) { return std::filesystem::exists(p); });
+	return path == paths.end() ? nullptr : *path;
+}
+
+ImFont* add_font(const char* path, float size, const ImWchar* ranges)
+{
+	if (path) return ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size, nullptr, ranges);
 	ImFontConfig config;
 	config.SizePixels = size;
 	return ImGui::GetIO().Fonts->AddFontDefault(&config);
+}
+
+ImFont* add_title_font(float size)
+{
+	const char* const path = find_font(title_font_paths);
+	const char* const digit_path = find_font(title_digit_paths);
+	if (!path || !digit_path) return add_font(path, size, text_ranges.data());
+	ImFont* const font = add_font(path, size, ranges_without_digits.data());
+	ImFontConfig config;
+	config.MergeMode = true;
+	ImGui::GetIO().Fonts->AddFontFromFileTTF(digit_path, size, &config, digit_ranges.data());
+	return font;
+}
+
+// light text on dark brown everywhere, whatever is behind it
+void set_colors()
+{
+	ImGuiStyle& style = ImGui::GetStyle();
+	// empty fields and check boxes would hardly be seen without
+	style.FrameBorderSize = 1.0f;
+	style.PopupBorderSize = 1.0f;
+	const auto set = [&](ImGuiCol index, ImU32 color) { style.Colors[index] = ImGui::ColorConvertU32ToFloat4(color); };
+	set(ImGuiCol_Text, IM_COL32(248, 240, 222, 255));
+	set(ImGuiCol_TextDisabled, IM_COL32(178, 165, 142, 255));
+	set(ImGuiCol_TextSelectedBg, IM_COL32(150, 105, 45, 255));
+	set(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 240));
+	set(ImGuiCol_PopupBg, IM_COL32(30, 22, 14, 250));
+	set(ImGuiCol_Border, IM_COL32(120, 95, 60, 255));
+	set(ImGuiCol_TitleBg, IM_COL32(60, 44, 25, 255));
+	set(ImGuiCol_TitleBgActive, IM_COL32(85, 62, 33, 255));
+	set(ImGuiCol_FrameBg, IM_COL32(66, 49, 29, 255));
+	set(ImGuiCol_FrameBgHovered, IM_COL32(88, 65, 37, 255));
+	set(ImGuiCol_FrameBgActive, IM_COL32(100, 74, 41, 255));
+	set(ImGuiCol_Button, IM_COL32(105, 76, 38, 255));
+	set(ImGuiCol_ButtonHovered, IM_COL32(135, 98, 48, 255));
+	set(ImGuiCol_ButtonActive, IM_COL32(85, 61, 30, 255));
+	set(ImGuiCol_Header, IM_COL32(105, 76, 38, 255));
+	set(ImGuiCol_HeaderHovered, IM_COL32(125, 90, 44, 255));
+	set(ImGuiCol_HeaderActive, IM_COL32(85, 61, 30, 255));
+	set(ImGuiCol_CheckMark, IM_COL32(255, 210, 120, 255));
+	set(ImGuiCol_SliderGrab, IM_COL32(200, 150, 75, 255));
+	set(ImGuiCol_SliderGrabActive, IM_COL32(235, 185, 100, 255));
+	set(ImGuiCol_ScrollbarBg, IM_COL32(20, 15, 9, 200));
+	set(ImGuiCol_ScrollbarGrab, IM_COL32(120, 90, 50, 255));
+	set(ImGuiCol_ScrollbarGrabHovered, IM_COL32(150, 112, 62, 255));
+	set(ImGuiCol_ScrollbarGrabActive, IM_COL32(170, 128, 72, 255));
+	set(ImGuiCol_Separator, IM_COL32(120, 95, 60, 255));
 }
 } // namespace
 
@@ -49,11 +109,12 @@ UiFonts UiFonts::load()
 	ImGui::GetIO().Fonts->AddFontDefault();
 	// it would remember where the windows were
 	ImGui::GetIO().IniFilename = nullptr;
+	set_colors();
 	UiFonts fonts;
 	for (const float scale : font_scales)
 	{
-		fonts.titles.push_back(add_font(title_size * scale));
-		fonts.texts.push_back(add_font(text_size * scale));
+		fonts.titles.push_back(add_title_font(title_size * scale));
+		fonts.texts.push_back(add_font(find_font(text_font_paths), text_size * scale, text_ranges.data()));
 	}
 	return fonts;
 }
@@ -110,27 +171,35 @@ void Ui::draw_background(const std::string& path)
 	}
 }
 
-bool Ui::draw_button(const char* label, ImVec2 size)
+bool Ui::draw_button(const char* label, ImVec2 size, bool is_enabled)
 {
 	const ImVec2 position = ImGui::GetCursorScreenPos();
+	ImGui::BeginDisabled(!is_enabled);
 	const bool is_pressed = ImGui::InvisibleButton(label, size);
-	const bool is_hovered = ImGui::IsItemHovered();
+	const bool is_hovered = is_enabled && ImGui::IsItemHovered();
+	const bool is_active = ImGui::IsItemActive();
+	ImGui::EndDisabled();
 	ImDrawList* const list = ImGui::GetWindowDrawList();
 	const ImVec2 end(position.x + size.x, position.y + size.y);
 	const float rounding = size.y * 0.5f;
 	const float inset = size.y * 0.12f;
-	list->AddRectFilled(ImVec2(position.x + inset, position.y + inset), ImVec2(end.x - inset, end.y - inset), is_hovered ? IM_COL32(110, 70, 30, 220) : IM_COL32(40, 30, 20, 190), rounding);
+	list->AddRectFilled(ImVec2(position.x + inset, position.y + inset), ImVec2(end.x - inset, end.y - inset), is_hovered ? IM_COL32(95, 60, 25, 245) : IM_COL32(35, 26, 17, 235), rounding);
 	// two frames above each other, for the button and the pressed one
 	if (const std::optional<UiImage> frame = find_image("textures/eegenericbutton"))
 	{
-		const float first_y = ImGui::IsItemActive() ? 0.336f : 0.0f;
-		list->AddImage(frame->texture, position, end, ImVec2(0.0f, first_y), ImVec2(1.0f, first_y + 0.31f), is_hovered ? IM_COL32(255, 225, 150, 255) : white);
+		const float first_y = is_active ? 0.336f : 0.0f;
+		list->AddImage(frame->texture, position, end, ImVec2(0.0f, first_y), ImVec2(1.0f, first_y + 0.31f), !is_enabled ? IM_COL32(125, 125, 125, 255) : is_hovered ? IM_COL32(255, 225, 150, 255) : white);
 	}
-	const ImVec2 label_size = ImGui::CalcTextSize(label, nullptr, true);
-	const ImVec2 text_position(position.x + (size.x - label_size.x) / 2.0f, position.y + (size.y - label_size.y) / 2.0f);
-	const char* text_end = std::string_view(label).find("##") == std::string_view::npos ? nullptr : label + std::string_view(label).find("##");
-	list->AddText(ImVec2(text_position.x + 2.0f, text_position.y + 2.0f), IM_COL32(0, 0, 0, 200), label, text_end);
-	list->AddText(text_position, is_hovered ? IM_COL32(255, 240, 190, 255) : IM_COL32(240, 225, 190, 255), label, text_end);
+	const std::string_view text = std::string_view(label).substr(0, std::string_view(label).find("##"));
+	const char* const text_end = text.data() + text.size();
+	// between the ornaments at both ends
+	const float max_width = size.x - size.y * 1.5f;
+	const float full_width = ImGui::CalcTextSize(text.data(), text_end).x;
+	const float font_size = ImGui::GetFontSize() * std::min(max_width / std::max(full_width, 1.0f), 1.0f);
+	const float width = full_width * font_size / ImGui::GetFontSize();
+	const ImVec2 text_position(position.x + (size.x - width) / 2.0f, position.y + (size.y - font_size) / 2.0f);
+	list->AddText(ImGui::GetFont(), font_size, ImVec2(text_position.x + 2.0f, text_position.y + 2.0f), IM_COL32(0, 0, 0, 200), text.data(), text_end);
+	list->AddText(ImGui::GetFont(), font_size, text_position, !is_enabled ? IM_COL32(150, 140, 122, 255) : is_hovered ? IM_COL32(255, 240, 190, 255) : IM_COL32(245, 232, 202, 255), text.data(), text_end);
 	return is_pressed;
 }
 

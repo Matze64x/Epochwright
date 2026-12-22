@@ -22,6 +22,7 @@ const char* const usage =
 	"  --gpu <name>         use the GPU whose name contains <name>\n"
 	"  --reveal-map         no fog of war\n"
 	"  --mute               no sound\n"
+	"  --window <w>,<h>     the size of the window\n"
 	"  --input <file>       plays mouse and keyboard input from a file, for automated checks (see input_script.hpp)\n"
 	"  --user-data <directory>  where saved games, settings and the log are\n"
 	"  --update-url <url>   look for updates there, to try them out\n"
@@ -53,7 +54,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else if (name == "--validation") options.validation = true;
 		else if (name == "--reveal-map") options.reveals_map = true;
 		else if (name == "--mute") options.is_muted = true;
-		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--user-data" || name == "--update-url" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
@@ -72,6 +73,14 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 			{
 				options.map_distance = parse_float(value);
 				if (!options.map_distance || !(*options.map_distance > 0.0f)) return std::unexpected("--distance needs a positive number, not \"" + std::string(value) + "\"");
+			}
+			else if (name == "--window")
+			{
+				const std::size_t separator = value.find(',');
+				const std::optional<float> width = parse_float(value.substr(0, separator));
+				const std::optional<float> height = separator == std::string_view::npos ? std::nullopt : parse_float(value.substr(separator + 1));
+				if (!width || !height || *width < 320.0f || *height < 240.0f || *width > 16384.0f || *height > 16384.0f) return std::unexpected("--window needs a size like 1280,720, not \"" + std::string(value) + "\"");
+				options.window_size = {uint32_t(*width), uint32_t(*height)};
 			}
 			else if (name == "--look-at")
 			{

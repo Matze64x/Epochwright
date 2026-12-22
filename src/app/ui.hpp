@@ -53,7 +53,7 @@ public:
 	// one of the pictures that fill the screen, which are cut into 3 x 4 parts
 	void draw_background(const std::string& path);
 	// in the frame of the original's buttons
-	bool draw_button(const char* label, ImVec2 size);
+	bool draw_button(const char* label, ImVec2 size, bool is_enabled = true);
 	// a stretch of stone with a wooden border on top, from the original's status bar
 	void draw_panel(ImDrawList* list, ImVec2 lower, ImVec2 upper);
 	// by sim::Resource, then for the population

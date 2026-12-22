@@ -143,9 +143,7 @@ void MainMenu::draw_title()
 		settings.map.player_count = std::max(settings.map.player_count, 2u);
 		screen = Screen::Loading;
 	}
-	ImGui::BeginDisabled();
-	ui.draw_button(data.get_text(multiplayer_text, "Multiplayer").c_str(), button);
-	ImGui::EndDisabled();
+	ui.draw_button(data.get_text(multiplayer_text, "Multiplayer").c_str(), button, false);
 	if (ui.draw_button(data.get_text(exit_text, "Exit Game").c_str(), button)) is_quitting = true;
 	ImGui::PopFont();
 	ImGui::End();
@@ -171,7 +169,7 @@ void MainMenu::draw_installation()
 	const ImVec2 button(120.0f * scale, text_size.y + 12.0f * scale);
 	const ImVec2 size(text_size.x + button.x + 44.0f * scale, button.y + 16.0f * scale);
 	const ImVec2 position(12.0f * scale, ImGui::GetIO().DisplaySize.y - size.y - 12.0f * scale);
-	ImGui::GetBackgroundDrawList()->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(25, 18, 10, 205), 8.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(25, 18, 10, 235), 8.0f);
 	begin_window("installation", ImVec2(position.x + size.x / 2.0f, position.y + size.y / 2.0f), size);
 	ImGui::SetCursorPos(ImVec2(12.0f * scale, (size.y - text_size.y) / 2.0f));
 	ImGui::TextUnformatted(text.c_str());
@@ -195,7 +193,7 @@ void MainMenu::draw_updates()
 	const float status_width = status.text.empty() ? 0.0f : ImGui::CalcTextSize(status.text.c_str()).x + 20.0f * scale;
 	const ImVec2 size(line_height + ImGui::CalcTextSize(label).x + status_width + button_width + 40.0f * scale, line_height + 16.0f * scale);
 	const ImVec2 position(12.0f * scale, ImGui::GetIO().DisplaySize.y - 2.0f * (size.y + 12.0f * scale));
-	ImGui::GetBackgroundDrawList()->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(25, 18, 10, 205), 8.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(25, 18, 10, 235), 8.0f);
 	begin_window("updates", ImVec2(position.x + size.x / 2.0f, position.y + size.y / 2.0f), size);
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f * scale, 6.0f * scale));
 	ImGui::SetCursorPos(ImVec2(12.0f * scale, 8.0f * scale));
@@ -241,7 +239,7 @@ void MainMenu::draw_load()
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
 	const ImVec2 size(860.0f * scale, 760.0f * scale);
 	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
-	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 205), 18.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
 	begin_window("load", center, size);
 	ImGui::PushFont(ui.get_title_font());
 	ImGui::SetCursorPos(ImVec2(40.0f * scale, 26.0f * scale));
@@ -280,7 +278,7 @@ void MainMenu::draw_skirmish()
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
 	const ImVec2 size(860.0f * scale, 850.0f * scale);
 	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
-	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 205), 18.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
 	begin_window("skirmish", center, size);
 	ImGui::PushFont(ui.get_title_font());
 	ImGui::SetCursorPos(ImVec2(40.0f * scale, 26.0f * scale));

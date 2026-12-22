@@ -18,6 +18,7 @@ constexpr std::array<const char*, sim::resource_count> resource_names{"food", "w
 constexpr std::string_view placeholder_icon = "smileyface";
 constexpr ImU32 text_color = IM_COL32(245, 235, 210, 255);
 constexpr ImU32 dim_text_color = IM_COL32(230, 220, 195, 255);
+constexpr ImU32 disabled_text_color = IM_COL32(190, 178, 155, 255);
 
 constexpr float improvement_icon_size = 66.0f;
 
@@ -129,7 +130,7 @@ void Hud::draw_resources(const State& state, Actions& actions)
 	{
 		if (const std::optional<UiImage> icon = ui.find_resource_icon(i)) list->AddImage(icon->texture, ImVec2(x, 5.0f * scale), ImVec2(x + 48.0f * scale, height - 4.0f * scale), icon->first, icon->second);
 		const std::string text = i < sim::resource_count ? std::format("{}", player.resources[i]) : std::format("{} / {}", player.population, state.world.get_rules().max_population);
-		list->AddRectFilled(ImVec2(x + 52.0f * scale, 8.0f * scale), ImVec2(x + 138.0f * scale, height - 6.0f * scale), IM_COL32(15, 15, 15, 170), 4.0f);
+		list->AddRectFilled(ImVec2(x + 52.0f * scale, 8.0f * scale), ImVec2(x + 138.0f * scale, height - 6.0f * scale), IM_COL32(18, 14, 10, 225), 4.0f);
 		list->AddText(ImVec2(x + 60.0f * scale, text_y), text_color, text.c_str());
 		x += 158.0f * scale;
 	}
@@ -142,13 +143,13 @@ void Hud::draw_resources(const State& state, Actions& actions)
 		ImGui::SetCursorScreenPos(ImVec2(x, 8.0f * scale));
 		if (ImGui::InvisibleButton("idle", size)) actions.wants_idle_worker = true;
 		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select an idle citizen (Tab)");
-		list->AddRectFilled(ImVec2(x, 8.0f * scale), ImVec2(x + size.x, 8.0f * scale + size.y), ImGui::IsItemHovered() ? IM_COL32(170, 110, 30, 230) : IM_COL32(130, 80, 20, 200), 4.0f);
+		list->AddRectFilled(ImVec2(x, 8.0f * scale), ImVec2(x + size.x, 8.0f * scale + size.y), ImGui::IsItemHovered() ? IM_COL32(140, 88, 22, 255) : IM_COL32(115, 68, 14, 245), 4.0f);
 		list->AddText(ImVec2(x + 12.0f * scale, text_y), text_color, text.c_str());
 	}
 	const uint64_t seconds = state.world.get_tick_count() / uint64_t(sim::ticks_per_second);
 	const std::string text = std::format("{}   {}:{:02}{}", ui.get_data().get_epoch_name(player.epoch), seconds / 60, seconds % 60, state.is_paused ? "   paused" : state.speed > 1 ? std::format("   {}x", state.speed) : "");
 	const float text_width = ImGui::CalcTextSize(text.c_str()).x;
-	list->AddRectFilled(ImVec2(width - text_width - 36.0f * scale, 8.0f * scale), ImVec2(width - 12.0f * scale, height - 6.0f * scale), IM_COL32(15, 15, 15, 170), 4.0f);
+	list->AddRectFilled(ImVec2(width - text_width - 36.0f * scale, 8.0f * scale), ImVec2(width - 12.0f * scale, height - 6.0f * scale), IM_COL32(18, 14, 10, 225), 4.0f);
 	list->AddText(ImVec2(width - text_width - 24.0f * scale, text_y), text_color, text.c_str());
 	ImGui::End();
 }
@@ -166,9 +167,11 @@ void Hud::draw_wonders(const State& state)
 		const std::string text = std::format("{} with a wonder in {}:{:02}", i == state.player ? std::string("You win") : std::format("Player {} wins", i), seconds / 60, seconds % 60);
 		const float x = (ImGui::GetIO().DisplaySize.x - ImGui::CalcTextSize(text.c_str()).x) / 2.0f;
 		ImDrawList* const list = ImGui::GetForegroundDrawList();
-		list->AddText(ImVec2(x + 1.0f, y + 1.0f), IM_COL32(0, 0, 0, 255), text.c_str());
-		list->AddText(ImVec2(x, y), to_color(glm::mix(get_player_color(ui.get_data(), uint32_t(i)), glm::vec3(1.0f), 0.4f)), text.c_str());
-		y += ImGui::GetTextLineHeight() * 1.4f;
+		const ImVec2 margin(12.0f * Ui::get_scale(), 4.0f * Ui::get_scale());
+		const ImVec2 text_size = ImGui::CalcTextSize(text.c_str());
+		list->AddRectFilled(ImVec2(x - margin.x, y - margin.y), ImVec2(x + text_size.x + margin.x, y + text_size.y + margin.y), IM_COL32(18, 14, 10, 225), 5.0f);
+		list->AddText(ImVec2(x, y), to_color(glm::mix(get_player_color(ui.get_data(), uint32_t(i)), glm::vec3(1.0f), 0.72f)), text.c_str());
+		y += text_size.y + 3.0f * margin.y;
 	}
 }
 
@@ -259,6 +262,9 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	ImDrawList* const list = ImGui::GetWindowDrawList();
 	const std::span<const sim::Entity> entities = state.world.get_entities();
 	const float icon_size = 60.0f * scale;
+	// the stone is too light for text
+	const float inset = 9.0f * scale;
+	list->AddRectFilled(ImVec2(position.x - inset, position.y - inset), ImVec2(position.x + size.x, position.y + size.y), IM_COL32(20, 15, 10, 215), 6.0f * scale);
 	if (state.selection.size() > 1)
 	{
 		const int columns = std::max(int(size.x / (icon_size + 8.0f * scale)), 1);
@@ -500,7 +506,9 @@ bool Hud::draw_icon_button(const char* id, const std::optional<UiImage>& image, 
 	else
 	{
 		list->PushClipRect(position, end, true);
-		list->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 0.62f, ImVec2(position.x + 4.0f, position.y + 4.0f), is_enabled ? text_color : dim_text_color, name.c_str(), nullptr, size - 6.0f);
+		// the rest is in the tooltip
+		const std::string_view title = std::string_view(name).substr(0, name.find('\n'));
+		list->AddText(ImGui::GetFont(), std::max(ImGui::GetFontSize() * 0.85f, 12.0f), ImVec2(position.x + 5.0f, position.y + 4.0f), is_enabled ? text_color : disabled_text_color, title.data(), title.data() + title.size(), size - 8.0f);
 		list->PopClipRect();
 	}
 	list->AddRect(position, end, is_hovered ? IM_COL32(255, 220, 130, 255) : IM_COL32(120, 95, 60, 255), 4.0f, 0, 2.0f);

@@ -43,6 +43,8 @@ struct Options
 	std::optional<uint32_t> simulated_seconds;
 	// input that is given automatically, see InputScript
 	std::optional<std::string> input_path;
+	// in window coordinates
+	std::optional<std::array<uint32_t, 2>> window_size;
 	// quits after this many drawn frames, for automated checks
 	std::optional<uint32_t> frame_limit;
 	// written from the last frame before quitting, so it needs a frame limit

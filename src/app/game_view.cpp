@@ -1041,11 +1041,9 @@ void GameView::draw_menu()
 	ImGui::SetCursorPos(ImVec2(30.0f * scale, 30.0f * scale));
 	if (ui.draw_button("Continue", button)) is_menu_open = false;
 	ImGui::SetCursorPosX(30.0f * scale);
-	if (match.computers.empty()) ImGui::BeginDisabled();
 	ImGui::PushID("save");
-	if (ui.draw_button(save_message.empty() ? "Save the game" : save_message.c_str(), button) && save_message.empty()) save_game();
+	if (ui.draw_button(save_message.empty() ? "Save the game" : save_message.c_str(), button, !match.computers.empty()) && save_message.empty()) save_game();
 	ImGui::PopID();
-	if (match.computers.empty()) ImGui::EndDisabled();
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
 	ImGui::PopFont();

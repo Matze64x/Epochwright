@@ -132,6 +132,11 @@ std::unique_ptr<render::Renderer> make_renderer(const app::Options& options)
 	render::RendererSettings settings;
 	settings.window_title = app::product_name;
 	settings.gpu_name = options.gpu_name;
+	if (options.window_size)
+	{
+		settings.window_width = (*options.window_size)[0];
+		settings.window_height = (*options.window_size)[1];
+	}
 	settings.validation = options.validation;
 	// an installed program has them next to it
 	const char* const program_directory = SDL_GetBasePath();

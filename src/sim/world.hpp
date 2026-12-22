@@ -30,6 +30,18 @@ enum class Order : uint8_t
 	Unload
 };
 
+// something in the air that does its damage when it arrives
+struct Shot
+{
+	EntityId attacker = 0;
+	EntityId target = 0;
+	Vec2 target_position;
+	uint32_t ticks_left = 0;
+	uint32_t total_ticks = 0;
+	// Flies to the place where the target was, and hits who is there. All others follow their target.
+	bool hits_place = false;
+};
+
 enum class FlightPhase : uint8_t
 {
 	Flying,
@@ -58,6 +70,11 @@ struct Entity
 	// Attacks because an enemy came close, and goes on with what it did before.
 	bool is_target_automatic = false;
 	std::optional<Vec2> attack_move_destination;
+	Stance stance = Stance::Guard;
+	// Where it goes back to after an attack that nobody ordered.
+	std::optional<Vec2> guard_position;
+	// when it can call for help again
+	uint64_t next_alarm_tick = 0;
 	uint32_t ticks_until_attack = 0;
 	// on the way to the target
 	uint64_t next_path_tick = 0;
@@ -207,6 +224,7 @@ public:
 	bool can_reach(const Entity& entity, const Entity& target) const;
 	// or convert, for those who do
 	bool can_attack(const Entity& attacker, const Entity& target) const;
+	std::span<const Shot> get_shots() const { return shots; }
 	// whether one more could work there, or this one does already
 	bool has_room_for_worker(EntityId target, EntityId worker) const;
 	uint32_t count_workers(EntityId target) const;
@@ -233,6 +251,7 @@ private:
 	// those that can move and the buildings, as long as they live
 	std::vector<EntityId> movable_entities;
 	std::vector<EntityId> buildings;
+	std::vector<Shot> shots;
 	std::vector<EntityId> gates;
 	// by player and type; none for players whose types are those of the rules
 	std::vector<std::vector<EntityType>> player_types;
@@ -273,6 +292,7 @@ private:
 	void execute(const ImproveCommand& command);
 	void execute(const UnloadCommand& command);
 	void execute(const DestroyCommand& command);
+	void execute(const StanceCommand& command);
 	// pays back what isn't built yet
 	void abandon(EntityId foundation);
 	void execute(const CheatCommand& command);
@@ -288,6 +308,15 @@ private:
 	void update_attack(Entity& entity);
 	// returns whether there is nothing to attack anymore, and it does something else
 	bool give_up_lost_target(Entity& entity);
+	void go_on(Entity& entity);
+	Fixed get_look_range(const Entity& entity) const;
+	bool has_free_hand(const Entity& entity) const;
+	bool fits_stance(const Entity& entity, const Entity& target) const;
+	void attack_on_its_own(Entity& entity, EntityId target);
+	bool is_seen_by_team(PlayerId player, const Entity& target) const;
+	void call_for_help(const Entity& victim, EntityId attacker);
+	void update_shots();
+	void land(const Shot& shot);
 	// or on another one of the same kind close to it if there is no room; returns whether it found a place
 	bool start_gathering(EntityId worker, EntityId target);
 	void update_gathering(Entity& entity);

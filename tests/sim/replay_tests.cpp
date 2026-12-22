@@ -65,8 +65,8 @@ TEST_CASE("a replay leads to the same game")
 	CHECK(!sim::find_difference(setup, replay));
 
 	// The same on every machine and with every compiler. This has to be updated whenever the rules of the simulation change.
-	CHECK(replay.checkpoints[0].hash == 0xd6e1daf8250dd390);
-	CHECK(replay.checkpoints[5].hash == 0xb49381846f151067);
+	CHECK(replay.checkpoints[0].hash == 0xe48250b4371f300);
+	CHECK(replay.checkpoints[5].hash == 0x4cc4781b7b4d09cb);
 }
 
 TEST_CASE("a replay notices a different game")
@@ -97,7 +97,7 @@ TEST_CASE("a damaged replay is read or rejected, but nothing else happens")
 	replay.ticks.push_back({.index = 200, .commands = {
 		sim::InteractCommand{.player = 1, .entities = {7}, .target = 8}, sim::BuildCommand{.player = 1, .entities = {7, 9}, .tech = 3, .position = at(4, 4)},
 		sim::TrainCommand{.player = 3, .building = 70000, .tech = 5}, sim::CancelCommand{.player = 3, .building = 2}, sim::RallyCommand{.player = 3, .building = 2, .target = at(1, 2)}, sim::UnloadCommand{.player = 1, .entities = {4}, .target = at(3, 1)},
-		sim::ImproveCommand{.player = 1, .type = 4, .stat = 9}, sim::DestroyCommand{.player = 2, .entities = {3, 300}}, sim::CheatCommand{.player = 1, .cheat = sim::Cheat::Create, .target = 2, .value = 6, .position = at(2, 9)}
+		sim::ImproveCommand{.player = 1, .type = 4, .stat = 9}, sim::DestroyCommand{.player = 2, .entities = {3, 300}}, sim::StanceCommand{.player = 2, .entities = {3}, .stance = sim::Stance::Hold}, sim::CheatCommand{.player = 1, .cheat = sim::Cheat::Create, .target = 2, .value = 6, .position = at(2, 9)}
 	}});
 	const std::vector<std::byte> valid = sim::write_replay(replay);
 	REQUIRE(sim::read_replay(valid) == replay);

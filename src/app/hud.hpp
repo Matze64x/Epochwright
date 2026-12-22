@@ -68,6 +68,9 @@ private:
 	void draw_civilizations(const State& state) const;
 	void draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions);
 	float get_improvements_height(uint32_t type, ImVec2 size) const;
+	// how the selected soldiers behave
+	void draw_stances(const State& state, ImVec2 position, Actions& actions);
+	static bool has_stance(const State& state, sim::EntityId id);
 	bool draw_text_button(const char* label, ImVec2 position, const char* description);
 	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	void draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;

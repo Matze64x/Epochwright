@@ -105,6 +105,29 @@ struct UnloadCommand
 	bool operator==(const UnloadCommand&) const = default;
 };
 
+// what units do about enemies without an order
+enum class Stance : uint32_t
+{
+	// goes after whoever it sees
+	Aggressive,
+	// the same, but not far, and comes back
+	Guard,
+	// only attacks from where it stands
+	Hold,
+	// never attacks on its own
+	Peaceful
+};
+constexpr uint32_t stance_count = 4;
+
+struct StanceCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	Stance stance = Stance::Guard;
+
+	bool operator==(const StanceCommand&) const = default;
+};
+
 // own units and buildings, for good
 struct DestroyCommand
 {
@@ -141,5 +164,5 @@ struct CheatCommand
 };
 
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand>;
 } // namespace sim

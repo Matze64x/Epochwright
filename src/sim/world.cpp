@@ -42,6 +42,7 @@ uint64_t hash_setup(const Setup& setup)
 		{
 			if (value > 0) hash.add(value);
 		}
+		if (type.shot_speed > Fixed()) hash.add(type.shot_speed);
 		for (const Aura& aura : type.auras)
 		{
 			hash.add(uint64_t(aura.kind));
@@ -165,6 +166,7 @@ void World::tick(std::span<const Command> commands)
 		entities[id].previous_altitude = entities[id].altitude;
 	}
 	for (const Command& command : commands) std::visit([this](const auto& c) { execute(c); }, command);
+	update_shots();
 	// those that are added meanwhile start with the next tick
 	const std::size_t movable_count = movable_entities.size();
 	const std::size_t building_count = buildings.size();
@@ -509,6 +511,11 @@ uint64_t World::get_hash() const
 		hash.add(value.has_value());
 		if (value) hash.add(*value);
 	};
+	for (const Shot& shot : shots)
+	{
+		for (const uint32_t value : {shot.attacker, shot.target, shot.ticks_left, shot.total_ticks, uint32_t(shot.hits_place)}) hash.add(value);
+		hash.add(shot.target_position);
+	}
 	for (const Entity& entity : entities)
 	{
 		hash.add(entity.is_alive);
@@ -522,6 +529,9 @@ uint64_t World::get_hash() const
 		hash.add(entity.target);
 		hash.add(entity.is_target_automatic);
 		add_optional(entity.attack_move_destination);
+		hash.add(uint64_t(entity.stance));
+		add_optional(entity.guard_position);
+		hash.add(entity.next_alarm_tick);
 		hash.add(entity.ticks_until_attack);
 		hash.add(entity.next_path_tick);
 		hash.add(entity.approach_attempts);

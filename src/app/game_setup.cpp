@@ -236,6 +236,15 @@ GameRules::GameRules(const GameData& data)
 		if (type.improvement && *type.improvement >= data.upgrades.size()) type.improvement.reset();
 		rules.types.push_back(std::move(type));
 	}
+	for (std::size_t i = 0; i < data.objects.size(); i++)
+	{
+		if (!data.objects[i].projectile_id || rules.types[i].converts) continue;
+		const auto projectile = types_by_object_id.find(*data.objects[i].projectile_id);
+		if (projectile == types_by_object_id.end()) continue;
+		// the table's speeds are per tick or so; this looks right
+		constexpr sim::Fixed cells_per_tick = sim::Fixed::from_ratio(9, sim::ticks_per_second);
+		rules.types[i].shot_speed = std::max(to_fixed(data.objects[projectile->second].speed), sim::Fixed::from_ratio(1, 2)) * cells_per_tick;
+	}
 	for (const formats::UpgradeEntry& upgrade : data.upgrades) rules.improvements.push_back(make_improvement(upgrade));
 	rules.ticks_to_wonder_victory = to_ticks(wonder_victory_seconds);
 	for (const formats::FamilyEntry& family : data.families) rules.family_percentages.emplace_back(family.damage_percentages.begin(), family.damage_percentages.end());

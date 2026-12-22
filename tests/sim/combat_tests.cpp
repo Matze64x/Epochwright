@@ -231,3 +231,138 @@ TEST_CASE("an attack with splash hits the enemies around its target")
 	CHECK(world.get_entities()[friendly].hit_points == 100);
 	CHECK(world.get_entities()[far_away].hit_points == 100);
 }
+
+TEST_CASE("units behave as their stance tells")
+{
+	sim::Setup setup = make_battle();
+	setup.rules.types[soldier].hit_points = 100000;
+	const EntityId guard = add_entity(setup, soldier, at(10, 10), 1);
+	World world(setup);
+	const EntityId enemy = 1;
+	const auto set_stance = [&](sim::Stance stance) { run(world, {sim::StanceCommand{.player = 1, .entities = {guard}, .stance = stance}}, 1); };
+	const auto create_enemy = [&](sim::Vec2 position) { run(world, {sim::CheatCommand{.player = 2, .cheat = sim::Cheat::Create, .target = 2, .value = walker, .position = position}}, 1); };
+	setup.rules.types[walker].hit_points = 1000;
+	world = World(setup);
+	SECTION("guards come back")
+	{
+		create_enemy(at(16, 10));
+		run(world, {}, 60);
+		CHECK(world.get_entities()[guard].order == sim::Order::Attack);
+		// it runs away
+		run(world, {sim::MoveCommand{.player = 2, .entities = {enemy}, .target = at(38, 10)}}, 600);
+		CHECK(world.get_entities()[enemy].is_alive);
+		CHECK(world.get_entities()[guard].order == sim::Order::Idle);
+		CHECK(sim::get_length(world.get_entities()[guard].position - at(10, 10)) <= Fixed::from_int(1));
+	}
+	SECTION("aggressive ones don't")
+	{
+		set_stance(sim::Stance::Aggressive);
+		create_enemy(at(16, 10));
+		run(world, {}, 60);
+		run(world, {sim::MoveCommand{.player = 2, .entities = {enemy}, .target = at(38, 10)}}, 600);
+		CHECK(world.get_entities()[guard].position.x > Fixed::from_int(30));
+	}
+	SECTION("those that hold their position don't move")
+	{
+		set_stance(sim::Stance::Hold);
+		create_enemy(at(13, 10));
+		run(world, {}, 60);
+		CHECK(world.get_entities()[guard].position == at(10, 10));
+		CHECK(world.get_entities()[enemy].hit_points == 1000);
+		run(world, {sim::MoveCommand{.player = 2, .entities = {enemy}, .target = at(11, 10)}}, 80);
+		CHECK(world.get_entities()[enemy].hit_points < 1000);
+		// an order counts more
+		run(world, {sim::MoveCommand{.player = 2, .entities = {enemy}, .target = at(20, 10)}}, 150);
+		run(world, {sim::InteractCommand{.player = 1, .entities = {guard}, .target = enemy}}, 200);
+		CHECK(world.get_entities()[guard].position.x > Fixed::from_int(17));
+	}
+	SECTION("peaceful ones only fight when they are told to")
+	{
+		set_stance(sim::Stance::Peaceful);
+		create_enemy(at(11, 10));
+		run(world, {}, 60);
+		CHECK(world.get_entities()[enemy].hit_points == 1000);
+		run(world, {sim::InteractCommand{.player = 1, .entities = {guard}, .target = enemy}}, 60);
+		CHECK(world.get_entities()[enemy].hit_points < 1000);
+	}
+}
+
+TEST_CASE("those who shoot farther than they see need somebody who sees for them")
+{
+	sim::Setup setup = make_battle();
+	setup.rules.types[archer].attack_range = Fixed::from_int(12);
+	setup.rules.types[archer].sight_range = Fixed::from_int(5);
+	const EntityId artillery = add_entity(setup, archer, at(5, 10), 1);
+	const EntityId enemy = add_entity(setup, soldier, at(15, 10), 2);
+	setup.rules.types[soldier].sight_range = Fixed::from_int(3);
+	setup.rules.types[walker].sight_range = Fixed::from_int(8);
+	SECTION("nobody does")
+	{
+		World world(setup);
+		run(world, {}, 60);
+		CHECK(world.get_entities()[enemy].hit_points == 100);
+	}
+	SECTION("a scout does")
+	{
+		add_entity(setup, walker, at(15, 16), 1);
+		World world(setup);
+		run(world, {}, 60);
+		CHECK(world.get_entities()[enemy].hit_points < 100);
+		CHECK(world.get_entities()[artillery].position == at(5, 10));
+	}
+}
+
+TEST_CASE("neighbors help who is attacked")
+{
+	sim::Setup setup = make_battle();
+	setup.rules.types[soldier].sight_range = Fixed::from_int(2);
+	setup.rules.types[archer].hit_points = 1000;
+	setup.rules.types[archer].attack_range = Fixed::from_int(7);
+	add_entity(setup, soldier, at(20, 10), 1);
+	const EntityId neighbor = add_entity(setup, soldier, at(17, 10), 1);
+	const EntityId far_away = add_entity(setup, soldier, at(5, 30), 1);
+	const EntityId attacker = add_entity(setup, archer, at(26, 10), 2);
+	World world(setup);
+	run(world, {}, 30);
+	CHECK(world.get_entities()[neighbor].order == sim::Order::Attack);
+	CHECK(world.get_entities()[neighbor].target == attacker);
+	CHECK(world.get_entities()[far_away].order == sim::Order::Idle);
+}
+
+TEST_CASE("shots do their damage when they arrive")
+{
+	sim::Setup setup = make_battle();
+	sim::EntityType& type = setup.rules.types[archer];
+	type.shot_speed = Fixed::from_ratio(1, 4);
+	type.attack_range = Fixed::from_int(10);
+	type.sight_range = Fixed::from_int(10);
+	type.ticks_between_attacks = 1000;
+	setup.rules.types[walker].hit_points = 100;
+	add_entity(setup, archer, at(10, 10), 1);
+	const EntityId enemy = add_entity(setup, walker, at(18, 10), 2);
+	const auto shoot = [&](World& world)
+	{
+		for (int i = 0; i < 20 && world.get_shots().empty(); i++) world.tick({});
+		REQUIRE(world.get_shots().size() == 1);
+		CHECK(world.get_shots()[0].total_ticks == 32);
+		run(world, {sim::MoveCommand{.player = 2, .entities = {enemy}, .target = at(18, 20)}}, 31);
+		CHECK(world.get_entities()[enemy].hit_points == 100);
+		run(world, {}, 2);
+		CHECK(world.get_shots().empty());
+	};
+	SECTION("arrows follow their target")
+	{
+		World world(setup);
+		shoot(world);
+		CHECK(world.get_entities()[enemy].hit_points < 100);
+	}
+	SECTION("stones hit who is there")
+	{
+		type.splash_radius = Fixed::from_int(1);
+		const EntityId neighbor = add_entity(setup, walker, at(18, 9), 2);
+		World world(setup);
+		shoot(world);
+		CHECK(world.get_entities()[enemy].hit_points == 100);
+		CHECK(world.get_entities()[neighbor].hit_points < 100);
+	}
+}

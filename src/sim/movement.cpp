@@ -25,6 +25,8 @@ constexpr uint32_t max_look_ahead = 24;
 constexpr Fixed max_direct_distance = Fixed::from_int(48);
 constexpr uint32_t max_ticks_without_progress = 30;
 constexpr uint32_t max_failed_attempts = 4;
+// how far from its destination it stops trying if there is no room
+constexpr Fixed crowded_distance = Fixed::from_ratio(3, 2);
 // so that a crowd spreads out instead of jumping apart
 constexpr Fixed max_push = Fixed::from_ratio(1, 10);
 
@@ -187,7 +189,9 @@ void World::find_new_path(Entity& entity)
 {
 	const EntityType& type = get_type(entity);
 	entity.failed_attempts++;
-	if (type.medium == Medium::Air || entity.failed_attempts > max_failed_attempts)
+	// others are where it wants to go, so this is close enough
+	const bool is_there = entity.order == Order::Move && get_length(entity.destination - entity.position) <= crowded_distance;
+	if (type.medium == Medium::Air || is_there || entity.failed_attempts > max_failed_attempts)
 	{
 		stop(entity);
 		return;

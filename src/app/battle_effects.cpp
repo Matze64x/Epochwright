@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <set>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -12,8 +13,6 @@ namespace app
 {
 namespace
 {
-// the table's speeds are per tick or so; this looks right
-constexpr float cells_per_second_per_speed = 9.0f;
 constexpr float lying_seconds = 9.0f;
 constexpr float ship_sink_seconds = 5.0f;
 constexpr float ship_sink_depth = 1.2f;
@@ -62,6 +61,19 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 {
 	const std::span<const sim::Entity> entities = world.get_entities();
 	const auto was_drawn = [&](std::size_t id) { return id < drawn_entities.size() && drawn_entities[id]; };
+	const auto get_target_position = [&](sim::EntityId id) { return glm::vec3(drawn_entities[id]->instance.transform[3]) + glm::vec3(0.0f, 0.0f, get_height(world.get_type(entities[id])) * 0.6f); };
+	for (Projectile& projectile : projectiles)
+	{
+		if (projectile.target && entities[*projectile.target].is_on_map() && was_drawn(*projectile.target)) projectile.end = get_target_position(*projectile.target);
+	}
+	// what was shot in this tick
+	std::set<sim::EntityId> shooters;
+	for (const sim::Shot& shot : world.get_shots())
+	{
+		if (shot.ticks_left < shot.total_ticks) continue;
+		shooters.insert(shot.attacker);
+		if (was_drawn(shot.attacker) && was_drawn(shot.target) && projectiles.size() < max_effect_count) add_projectile(shot, world, drawn_entities[shot.attacker]->instance.transform, drawn_entities[shot.target]->instance.transform);
+	}
 	for (std::size_t i = 0; i < known.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];
@@ -92,11 +104,9 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 		const bool has_attacked = entity.is_alive && entity.ticks_until_attack > known[i].ticks_until_attack && !type.converts;
 		if (!has_attacked || !was_drawn(entity.target)) continue;
 		const sim::Entity& target = entities[entity.target];
-		const glm::mat4& target_transform = drawn_entities[entity.target]->instance.transform;
-		const glm::vec3 target_position = glm::vec3(target_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(world.get_type(target)) * 0.6f);
+		const glm::vec3 target_position = get_target_position(entity.target);
 		show_shot(entity, world, *drawn_entities[i], target_position);
-		if (projectiles.size() < max_effect_count && add_projectile(entity, target, world, drawn_entities[i]->instance.transform, target_transform)) continue;
-		show_hit(find_hit(type, world.get_type(target)), target_position);
+		if (!shooters.contains(sim::EntityId(i))) show_hit(find_hit(type, world.get_type(target)), target_position);
 	}
 	skip_to(world);
 }
@@ -165,32 +175,29 @@ void BattleEffects::show_damage(const sim::Entity& entity, const sim::EntityType
 	if (particles.get_random() < 0.1f + 0.15f * strength) particles.add_smoke(position + glm::vec3(0.0f, 0.0f, unit_height), 0.18f);
 }
 
-bool BattleEffects::add_projectile(const sim::Entity& attacker, const sim::Entity& target, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform)
+void BattleEffects::add_projectile(const sim::Shot& shot, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform)
 {
-	if (attacker.type >= data.objects.size() || !data.objects[attacker.type].projectile_id) return false;
+	const sim::Entity& attacker = world.get_entities()[shot.attacker];
+	const sim::EntityType& type = world.get_type(attacker);
+	const sim::EntityType& target_type = world.get_type(world.get_entities()[shot.target]);
+	if (attacker.type >= data.objects.size() || !data.objects[attacker.type].projectile_id) return;
 	const auto object = std::ranges::find(data.objects, *data.objects[attacker.type].projectile_id, &formats::ObjectEntry::id);
-	if (object == data.objects.end()) return false;
-	const std::optional<uint32_t> model = models.find(uint32_t(object - data.objects.begin()), UINT32_MAX);
-	if (!model) return false;
+	if (object == data.objects.end()) return;
 	Projectile projectile{
-		.instance = {.model_index = *model},
-		.start = glm::vec3(attacker_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(world.get_type(attacker))),
-		.end = glm::vec3(target_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(world.get_type(target)) * 0.6f),
+		.model = models.find(uint32_t(object - data.objects.begin()), UINT32_MAX),
+		.target = shot.hits_place ? std::nullopt : std::optional(shot.target),
+		.start = glm::vec3(attacker_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(type)),
+		.end = glm::vec3(target_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(target_type) * 0.6f),
 		.arc = 0.0f,
-		.duration = 0.0f,
+		.duration = float(shot.total_ticks) / float(sim::ticks_per_second),
 		.scale = object->scale,
 		.sound = object->death_sound,
-		.hit = find_hit(world.get_type(attacker), world.get_type(target)),
-		.has_trail = is_weapon(world.get_type(attacker), formats::WeaponType::Missile) && world.get_type(attacker).ammunition == 0
+		.hit = find_hit(type, target_type),
+		.has_trail = is_weapon(type, formats::WeaponType::Missile) && type.ammunition == 0
 	};
-	const float distance = glm::length(projectile.end - projectile.start);
-	if (distance < 0.3f) return false;
 	// the slow ones fly in a high arc
-	const float speed = std::max(object->speed, 0.5f);
-	projectile.arc = std::min(distance * 0.2f / speed, 3.0f);
-	projectile.duration = distance / (speed * cells_per_second_per_speed);
+	projectile.arc = std::min(glm::length(projectile.end - projectile.start) * 0.2f / std::max(object->speed, 0.5f), 3.0f);
 	projectiles.push_back(projectile);
-	return true;
 }
 
 void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& instances)
@@ -205,13 +212,15 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 	});
 	for (Projectile& projectile : projectiles)
 	{
+		const glm::vec3 way = projectile.end - projectile.start;
+		if (!projectile.model || glm::length(way) < 0.01f) continue;
 		const float part = projectile.age / projectile.duration;
 		const glm::vec3 position = glm::mix(projectile.start, projectile.end, part) + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * part * (1.0f - part));
 		// like units, these models point along their second axis
-		const glm::vec3 forward = glm::normalize(projectile.end - projectile.start + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * (1.0f - 2.0f * part)));
+		const glm::vec3 forward = glm::normalize(way + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * (1.0f - 2.0f * part)));
 		const glm::vec3 helper = std::abs(forward.z) > 0.99f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
 		const glm::vec3 left = glm::normalize(glm::cross(helper, forward));
-		render::ModelInstance& instance = instances.emplace_back(projectile.instance);
+		render::ModelInstance& instance = instances.emplace_back(render::ModelInstance{.model_index = *projectile.model});
 		instance.transform = glm::scale(glm::mat4(glm::vec4(-left, 0.0f), glm::vec4(forward, 0.0f), glm::vec4(glm::cross(forward, left), 0.0f), glm::vec4(position, 1.0f)), glm::vec3(projectile.scale));
 		if (!projectile.has_trail) continue;
 		for (projectile.trail_seconds += seconds; projectile.trail_seconds >= seconds_per_trail; projectile.trail_seconds -= seconds_per_trail) particles.add_trail(position - forward * 0.15f);

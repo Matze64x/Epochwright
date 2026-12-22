@@ -149,6 +149,18 @@ void World::abandon(EntityId id)
 	remove_entity(id);
 }
 
+void World::execute(const StanceCommand& command)
+{
+	if (uint32_t(command.stance) >= stance_count) return;
+	for (const EntityId id : select_entities(command.player, command.entities))
+	{
+		Entity& entity = entities[id];
+		entity.stance = command.stance;
+		// what it does on its own may not fit anymore
+		if (entity.order == Order::Attack && entity.is_target_automatic && !has_free_hand(entity)) set_order(entity, Order::Idle);
+	}
+}
+
 void World::execute(const DestroyCommand& command)
 {
 	// nature belongs to nobody

@@ -26,8 +26,8 @@ struct DrawnEntity
 	uint32_t usual_model;
 };
 
-// What fighting looks like: shots, projectiles in the air, explosions, units that fall over and buildings that burn and collapse. The simulation has none of
-// it, as its attacks hit at once.
+// What fighting looks like: shots, projectiles in the air, explosions, units that fall over and buildings that burn and collapse. The simulation only knows
+// when a shot arrives and what it does.
 class BattleEffects
 {
 public:
@@ -70,7 +70,10 @@ private:
 	};
 	struct Projectile
 	{
-		render::ModelInstance instance;
+		// none if nothing can be seen of it
+		std::optional<uint32_t> model;
+		// whom it follows
+		std::optional<sim::EntityId> target;
 		glm::vec3 start;
 		glm::vec3 end;
 		// how far up it flies in the middle
@@ -115,7 +118,6 @@ private:
 	void show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position);
 	// what is badly damaged
 	void show_damage(const sim::Entity& entity, const sim::EntityType& type, glm::vec3 position);
-	// returns whether there is something to see
-	bool add_projectile(const sim::Entity& attacker, const sim::Entity& target, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform);
+	void add_projectile(const sim::Shot& shot, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform);
 };
 } // namespace app

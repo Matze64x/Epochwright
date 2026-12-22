@@ -21,6 +21,7 @@ constexpr ImU32 dim_text_color = IM_COL32(230, 220, 195, 255);
 constexpr ImU32 disabled_text_color = IM_COL32(190, 178, 155, 255);
 
 constexpr float improvement_icon_size = 66.0f;
+constexpr float stance_icon_size = 50.0f;
 
 uint32_t get_epoch(const Hud::State& state, const sim::Entity& entity)
 {
@@ -388,10 +389,11 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	}
 	// smaller if there are many, so that all of them fit
 	const auto get_columns = [&](float icon) { return std::max(int(size.x / (icon + 6.0f * scale)), 1); };
+	const bool has_stances = has_stance(state, state.selection[0]);
 	const auto get_height = [&](float icon)
 	{
 		const std::size_t columns = std::size_t(get_columns(icon));
-		return float((techs.size() + columns - 1) / columns) * (icon + 6.0f * scale) + get_improvements_height(first.type, size) + (can_unload ? 54.0f * scale : 0.0f);
+		return float((techs.size() + columns - 1) / columns) * (icon + 6.0f * scale) + get_improvements_height(first.type, size) + (has_stances ? (stance_icon_size + 6.0f) * scale : 0.0f) + (can_unload ? 54.0f * scale : 0.0f);
 	};
 	float icon_size = 58.0f * scale;
 	while (icon_size > 30.0f * scale && get_height(icon_size) > size.y) icon_size -= 2.0f * scale;
@@ -434,7 +436,42 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 		}
 	}
 	const std::size_t row_count = (techs.size() + std::size_t(columns) - 1) / std::size_t(columns);
-	draw_improvements(state, first.type, ImVec2(position.x, position.y + float(row_count) * step), size, actions);
+	position.y += float(row_count) * step;
+	draw_improvements(state, first.type, position, size, actions);
+	if (has_stances) draw_stances(state, ImVec2(position.x, position.y + get_improvements_height(first.type, size)), actions);
+}
+
+bool Hud::has_stance(const State& state, sim::EntityId id)
+{
+	const sim::Entity& entity = state.world.get_entities()[id];
+	const sim::EntityType& type = state.world.get_type(entity);
+	return entity.player == state.player && type.speed > sim::Fixed() && !type.is_plane && !type.is_worker && type.damage > 0;
+}
+
+void Hud::draw_stances(const State& state, ImVec2 position, Actions& actions)
+{
+	struct Choice
+	{
+		sim::Stance stance;
+		const char* picture;
+		const char* description;
+	};
+	constexpr std::array<Choice, sim::stance_count> choices{{
+		{sim::Stance::Aggressive, "textures/ub_aggressive", "Aggressive\nGoes after every enemy that it sees"},
+		{sim::Stance::Guard, "textures/ub_defend", "Guard\nFights around its place and returns to it"},
+		{sim::Stance::Hold, "textures/ub_stand ground", "Hold position\nOnly attacks who is in range and never moves"},
+		{sim::Stance::Peaceful, "textures/ub_scout", "Peaceful\nOnly attacks when it is ordered to"}
+	}};
+	const float scale = Ui::get_scale();
+	const float size = stance_icon_size * scale;
+	for (const Choice& choice : choices)
+	{
+		const bool is_active = std::ranges::any_of(state.selection, [&](sim::EntityId id) { return has_stance(state, id) && state.world.get_entities()[id].stance == choice.stance; });
+		ImGui::SetCursorScreenPos(position);
+		if (draw_icon_button(choice.picture, ui.find_image(std::string(choice.picture) + (is_active ? "_down" : "_up")), choice.description, size, true)) actions.commands.push_back(sim::StanceCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .stance = choice.stance});
+		if (is_active) ImGui::GetWindowDrawList()->AddRect(position, ImVec2(position.x + size, position.y + size), IM_COL32(255, 220, 130, 255), 4.0f, 0, 3.0f);
+		position.x += size + 6.0f * scale;
+	}
 }
 
 void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions)

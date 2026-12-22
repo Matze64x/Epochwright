@@ -140,6 +140,8 @@ struct EntityType
 	// around the target; 0 if nothing else is hit
 	Fixed splash_radius;
 	uint32_t ticks_between_attacks = 0;
+	// of what it shoots, in cells per tick; 0 if it hits at once
+	Fixed shot_speed;
 	uint32_t weapon = 0;
 	// against each weapon
 	std::array<uint32_t, weapon_count> armor{};

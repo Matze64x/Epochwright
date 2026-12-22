@@ -23,7 +23,7 @@ namespace
 constexpr float move_per_second = 0.8f;
 constexpr float move_per_pixel = 0.0007f;
 constexpr float animation_frames_per_second = 15.0f;
-constexpr float animation_frames_per_cell = 24.0f;
+constexpr float walking_frames_per_second = 30.0f;
 constexpr float seconds_per_tick = 1.0f / float(sim::ticks_per_second);
 constexpr int max_speed = 8;
 // if the machine is too slow, the game slows down instead of falling behind more and more
@@ -31,7 +31,7 @@ constexpr int max_ticks_per_frame = 16;
 // how far away from a unit a click still selects it, in window coordinates
 constexpr float click_radius = 24.0f;
 constexpr float min_box_size = 6.0f;
-constexpr float start_distance = 34.0f;
+constexpr float start_distance = 17.0f;
 // how much of the ground around their town the player knows at first, in cells
 constexpr int64_t explored_radius = 17;
 constexpr uint64_t ticks_between_fog_updates = 5;
@@ -110,6 +110,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 	camera(glm::vec2(float(terrain.height), 0.0f), glm::vec2(terrain.width, terrain.height)),
 	game(make_setup(match, rules), match.name),
 	models(ui.get_data(), renderer),
+	effects(ui.get_data(), models, game.get_world()),
 	hud(ui, rules, terrain, renderer),
 	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog),
 	sound_player(sound_player),
@@ -135,7 +136,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 	if (start.target) camera.look_at(*start.target);
 	fog.update(get_world());
 	fog.animate(1.0f);
-	update_instances();
+	update_instances(0.0f);
 }
 
 GameView::~GameView()
@@ -171,7 +172,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	run_ticks(seconds);
 	fog.animate(seconds);
 	sound_player.update();
-	update_instances();
+	update_instances(is_paused || is_menu_open ? 0.0f : seconds * float(speed));
 }
 
 sim::PlayerId GameView::get_player() const
@@ -306,6 +307,7 @@ void GameView::resume(const sim::Replay& saved_game)
 	}
 	if (tick_count > 0 && get_world().get_hash() != saved_game.checkpoints.back().hash) throw std::runtime_error("The game was saved by a different version");
 	sounds.skip_to(get_world());
+	effects.skip_to(get_world());
 }
 
 void GameView::save_game()
@@ -364,6 +366,7 @@ void GameView::run_ticks(float seconds)
 		}
 		game.tick(std::move(commands));
 		if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
+		effects.update(get_world(), fog, drawn_entities);
 		sounds.update(get_world(), {.position = camera.get_target(), .distance = camera.get_distance(), .player = get_player()}, fog.get_visible_entities());
 		const std::span<const sim::Entity> entities = get_world().get_entities();
 		walked_distances.resize(entities.size());
@@ -408,9 +411,10 @@ uint32_t GameView::get_look(const sim::Entity& entity, std::size_t id) const
 	return id < match.scenario.objects.size() ? match.scenario.objects[id].look_index : usual_look;
 }
 
-void GameView::update_instances()
+void GameView::update_instances(float seconds)
 {
 	instances.clear();
+	drawn_entities.assign(get_world().get_entities().size(), std::nullopt);
 	const sim::World& world = get_world();
 	const std::span<const sim::Entity> entities = world.get_entities();
 	walked_distances.resize(entities.size());
@@ -436,17 +440,20 @@ void GameView::update_instances()
 			instance.transform = glm::mat4(glm::vec4(facing, 0.0f, 0.0f), glm::vec4(-facing.y, facing.x, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(get_position(entity), 1.0f));
 			// workers swing their tools and soldiers their weapons while they stand
 			const bool is_busy = !entity.is_moving && (entity.order == sim::Order::Gather || entity.order == sim::Order::Build || entity.order == sim::Order::Attack);
-			if (!is_busy) instance.animation_position = walked_distances[i] * animation_frames_per_cell + float(i % 64);
+			if (!is_busy) instance.animation_position = walked_distances[i] / (to_float(rules.rules.types[entity.type].speed) * float(sim::ticks_per_second)) * walking_frames_per_second + float(i % 64);
 		}
 		else if (i < match.scenario.objects.size()) instance.transform = get_transform(match.scenario.objects[i], terrain);
 		else instance.transform = glm::translate(glm::mat4(1.0f), get_position(entity));
+		if (entity.type < ui.get_data().objects.size()) instance.transform = glm::scale(instance.transform, glm::vec3(ui.get_data().objects[entity.type].scale));
 		if (entity.ticks_to_build > 0)
 		{
 			const float built = 1.0f - float(entity.ticks_to_build) / float(entity.total_ticks_to_build);
 			instance.transform = glm::scale(instance.transform, glm::vec3(1.0f, 1.0f, glm::mix(min_built_height, 1.0f, built)));
 		}
 		instances.push_back(instance);
+		drawn_entities[i] = instance;
 	}
+	effects.draw(seconds, instances);
 	const auto add_ring = [&](glm::vec3 position, float radius)
 	{
 		const glm::mat4 transform = glm::translate(glm::mat4(1.0f), position + glm::vec3(0.0f, 0.0f, 0.08f));
@@ -471,7 +478,7 @@ void GameView::add_ghost()
 	const glm::vec2 position = to_vec2(*place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
 	const glm::vec3 color = fits ? glm::vec3(0.2f, 1.0f, 0.2f) : glm::vec3(1.0f, 0.15f, 0.1f);
-	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(type, get_player()))) instances.push_back({.model_index = *model, .transform = transform, .player_color = color, .animation_position = 0.0f});
+	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(type, get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = color, .animation_position = 0.0f});
 	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(float(rules.rules.types[type].size) * building_ring_size)), .player_color = color, .animation_position = 0.0f});
 }
 
@@ -504,7 +511,7 @@ void GameView::select(glm::vec2 first_corner, glm::vec2 second_corner, bool add)
 	{
 		const sim::Entity& entity = entities[id];
 		if (!entity.is_alive || entity.player == 0 || world.get_type(entity).speed == sim::Fixed() || !fog.is_visible(id)) continue;
-		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, 0.3f));
+		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, 0.2f));
 		if (glm::all(glm::greaterThanEqual(position, lower)) && glm::all(glm::lessThanEqual(position, upper))) found.push_back(id);
 	}
 	if (found.empty()) return;
@@ -528,7 +535,7 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position)
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
 		if (!entities[id].is_alive || !fog.is_visible(id) || world.get_type(entities[id]).speed == sim::Fixed()) continue;
-		const float distance = glm::length(to_window(view_projection, get_position(entities[id]) + glm::vec3(0.0f, 0.0f, 0.3f)) - window_position);
+		const float distance = glm::length(to_window(view_projection, get_position(entities[id]) + glm::vec3(0.0f, 0.0f, 0.2f)) - window_position);
 		if (distance > best_distance) continue;
 		best = id;
 		best_distance = distance;
@@ -652,7 +659,7 @@ void GameView::draw_health_bars()
 		if (!entity.is_alive || entity.player == 0 || type.hit_points == 0 || !fog.is_visible(id)) continue;
 		const bool is_selected = std::ranges::contains(selection, id);
 		if (!is_selected && (entity.hit_points >= type.hit_points || entity.ticks_to_build > 0)) continue;
-		const float height = type.size > 0 ? 0.9f + float(type.size) * 0.5f : 1.2f;
+		const float height = type.size > 0 ? 0.6f + float(type.size) * 0.5f : 0.6f;
 		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, height));
 		const float width = (type.size > 0 ? 34.0f : 20.0f) * scale;
 		const float part = float(entity.hit_points) / float(type.hit_points);

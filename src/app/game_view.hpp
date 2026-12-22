@@ -9,6 +9,7 @@
 
 #include <glm/glm.hpp>
 
+#include "app/battle_effects.hpp"
 #include "app/fog_of_war.hpp"
 #include "app/game_sounds.hpp"
 #include "app/hud.hpp"
@@ -63,6 +64,7 @@ private:
 	RtsCamera camera;
 	sim::Recorder game;
 	ModelLibrary models;
+	BattleEffects effects;
 	Hud hud;
 	FogOfWar fog;
 	SoundPlayer& sound_player;
@@ -92,6 +94,8 @@ private:
 	std::vector<float> walked_distances;
 	uint32_t selection_model_index;
 	std::vector<render::ModelInstance> instances;
+	// how each one was drawn last, if it was
+	std::vector<std::optional<render::ModelInstance>> drawn_entities;
 
 	const sim::World& get_world() const { return game.get_world(); }
 	// whose commands the input gives
@@ -108,7 +112,7 @@ private:
 	void resume(const sim::Replay& saved_game);
 	void select_idle_worker();
 	void save_game();
-	void update_instances();
+	void update_instances(float seconds);
 	void add_ghost();
 	// none if the type looks the same in all of them
 	std::optional<uint32_t> get_epoch(uint32_t type, sim::PlayerId player) const;

@@ -1,6 +1,8 @@
 add_executable(engine
 	game_data.cpp
 	game_data.hpp
+	battle_effects.cpp
+	battle_effects.hpp
 	fog_of_war.cpp
 	fog_of_war.hpp
 	game_setup.cpp

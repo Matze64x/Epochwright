@@ -205,14 +205,15 @@ std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(c
 	return weights;
 }
 
-bool ComputerPlayer::can_pay(const Tech& tech) const
+bool ComputerPlayer::can_pay(const World& world, const Tech& tech) const
 {
-	return std::ranges::equal(tech.costs, budget, std::less_equal());
+	return std::ranges::equal(world.get_costs(player, tech), budget, std::less_equal());
 }
 
-void ComputerPlayer::pay(const Tech& tech)
+void ComputerPlayer::pay(const World& world, const Tech& tech)
 {
-	for (std::size_t i = 0; i < sim::resource_count; i++) budget[i] -= tech.costs[i];
+	const sim::Resources costs = world.get_costs(player, tech);
+	for (std::size_t i = 0; i < sim::resource_count; i++) budget[i] -= costs[i];
 }
 
 void ComputerPlayer::train_workers(const World& world, const Overview& overview, std::vector<Command>& commands)
@@ -226,9 +227,9 @@ void ComputerPlayer::train_workers(const World& world, const Overview& overview,
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
 			if (!techs[i].type || !world.get_rules().types[*techs[i].type].is_worker || world.get_rules().types[*techs[i].type].medium != sim::Medium::Land) continue;
-			if (!world.is_available(player, techs[i], building.type) || !can_pay(techs[i])) continue;
+			if (!world.is_available(player, techs[i], building.type) || !can_pay(world, techs[i])) continue;
 			commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
-			pay(techs[i]);
+			pay(world, techs[i]);
 			worker_count++;
 			break;
 		}
@@ -254,10 +255,10 @@ void ComputerPlayer::advance(const World& world, const Overview& overview, std::
 			const Entity& building = world.get_entities()[id];
 			if (!world.is_available(player, techs[i], building.type)) continue;
 			if (std::ranges::contains(building.queue, i)) return;
-			if (can_pay(techs[i]))
+			if (can_pay(world, techs[i]))
 			{
 				commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
-				pay(techs[i]);
+				pay(world, techs[i]);
 			}
 			else if (is_saving(world))
 			{
@@ -342,7 +343,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		{
 			const uint32_t usual_priority = overview.needs_transports ? dock_priority_on_islands : dock_priority;
 			const bool is_time = military_count > (overview.needs_transports ? 0u : 1u);
-			if (overview.docks.empty() && is_time && !dock_place && looks_for_dock && can_pay(techs[i]) && best_priority < usual_priority) dock_place = find_dock_place(world, type, town, overview.home_area);
+			if (overview.docks.empty() && is_time && !dock_place && looks_for_dock && can_pay(world, techs[i]) && best_priority < usual_priority) dock_place = find_dock_place(world, type, town, overview.home_area);
 			if (dock_place) priority = usual_priority;
 		}
 		else if (!overview.center && std::ranges::all_of(type.accepts, std::identity()) && trains_workers(world, *techs[i].type, player)) priority = 100;
@@ -359,14 +360,14 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		best = i;
 		best_priority = priority;
 	}
-	if (!best || !can_pay(techs[*best])) return;
+	if (!best || !can_pay(world, techs[*best])) return;
 	const bool is_dock = types[*techs[*best].type].medium != sim::Medium::Land;
 	const std::optional<Vec2> place = is_dock ? dock_place : find_place(world, types[*techs[*best].type], town, min_town_radius, overview.home_area);
 	if (!place) return;
 	const std::optional<EntityId> worker = take_worker(*place, [&](EntityId id) { return get_land_area(world, entities[id].position) == overview.home_area; });
 	if (!worker) return;
 	commands.push_back(sim::BuildCommand{.player = player, .entities = {*worker}, .tech = *best, .position = *place});
-	pay(techs[*best]);
+	pay(world, techs[*best]);
 }
 
 // next to the workers that have to carry their resource the furthest
@@ -384,17 +385,17 @@ bool ComputerPlayer::build_storage(const World& world, Overview& overview, std::
 			const auto is_close = [&](EntityId id) { return types[entities[id].type].accepts[i] && sim::get_length(entities[id].position - resource.position) < max_storage_distance; };
 			if (std::ranges::any_of(overview.buildings, is_close) || std::ranges::any_of(overview.unfinished_buildings, is_close)) continue;
 			std::optional<uint32_t> cheapest;
-			const auto get_cost = [&](uint32_t tech) { return std::ranges::fold_left(techs[tech].costs, 0u, std::plus()); };
+			const auto get_cost = [&](uint32_t tech) { return std::ranges::fold_left(world.get_costs(player, techs[tech]), 0u, std::plus()); };
 			for (uint32_t tech = 0; tech < techs.size(); tech++)
 			{
 				if (!techs[tech].type || !types[*techs[tech].type].is_building || !types[*techs[tech].type].accepts[i] || types[*techs[tech].type].medium != sim::Medium::Land) continue;
 				if (world.is_available(player, techs[tech], entities[worker].type) && (!cheapest || get_cost(tech) < get_cost(*cheapest))) cheapest = tech;
 			}
-			if (!cheapest || !can_pay(techs[*cheapest])) return false;
+			if (!cheapest || !can_pay(world, techs[*cheapest])) return false;
 			const std::optional<Vec2> place = find_place(world, types[*techs[*cheapest].type], resource.position, 2, get_land_area(world, entities[worker].position));
 			if (!place) continue;
 			commands.push_back(sim::BuildCommand{.player = player, .entities = {worker}, .tech = *cheapest, .position = *place});
-			pay(techs[*cheapest]);
+			pay(world, techs[*cheapest]);
 			std::erase(overview.workers, worker);
 			std::erase(overview.gatherers[i], worker);
 			return true;
@@ -518,14 +519,14 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 		std::vector<uint32_t> choices;
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
-			if (techs[i].type && is_soldier(types[*techs[i].type]) && types[*techs[i].type].medium == sim::Medium::Land && world.is_available(player, techs[i], building.type) && can_pay(techs[i])) choices.push_back(i);
+			if (techs[i].type && is_soldier(types[*techs[i].type]) && types[*techs[i].type].medium == sim::Medium::Land && world.is_available(player, techs[i], building.type) && can_pay(world, techs[i])) choices.push_back(i);
 		}
 		if (choices.empty()) continue;
 		// mostly the newest ones
 		const std::size_t skipped = choices.size() > 3 ? choices.size() - 3 : 0;
 		const uint32_t choice = choices[skipped + get_random(uint32_t(choices.size() - skipped))];
 		commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = choice});
-		pay(techs[choice]);
+		pay(world, techs[choice]);
 	}
 }
 
@@ -630,14 +631,14 @@ void ComputerPlayer::sail(const World& world, const Overview& overview, std::vec
 				is_saving_for_transport = true;
 				continue;
 			}
-			if (is_saving_for_transport || !can_pay(techs[i])) continue;
+			if (is_saving_for_transport || !can_pay(world, techs[i])) continue;
 			if (wants_boats ? type.is_worker : wants_warships && is_soldier(type)) choices.push_back(i);
 		}
 		if (choices.empty()) continue;
 		const uint32_t choice = choices[get_random(uint32_t(choices.size()))];
-		if (!can_pay(techs[choice])) continue;
+		if (!can_pay(world, techs[choice])) continue;
 		commands.push_back(sim::TrainCommand{.player = player, .building = dock, .tech = choice});
-		pay(techs[choice]);
+		pay(world, techs[choice]);
 	}
 
 	std::vector<EntityId> available;

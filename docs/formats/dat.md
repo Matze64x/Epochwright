@@ -188,6 +188,30 @@ dbeffects has no count either. Its 2,000 records are 17 numbers, of which 1 is t
 
 In kind 6, field 9 is the position in the table. The other kinds aren't known yet.
 
+## dbunitset, dbcivilization, dbpremadecivs and the .civ files
+
+dbunitset has lists of objects. A record of 184 bytes is a name in 100 bytes and 21 numbers: 1 is the set's number, 2 to 9 are positions in
+dbfamily whose objects belong to it (0 for none), 10 to 17 the ids of further objects (-1 for none) and 18 the number of a set that
+continues it. The others aren't known.
+
+dbcivilization has the bonuses that a civilization can buy for a group of units, in records of 416 bytes: at 108 the name's text (0 for unused
+records), at 116 the number of a set of units, and from 120 on 37 pairs of floats, the amount and the price. An amount of 0.2 is 20 percent,
+and a civilization can spend 1. The names of the pairs are the texts from 29717 on:
+
+| Pair | Bonus |
+|---|---|
+| 0 to 7 | attack, hit points, rate of fire, armor, range, speed, flight time, area damage |
+| 8 to 13 | hunting and foraging, woodcutting, gold, farming, stone, iron |
+| 14, 22 | less time to build, lower costs |
+| 15 | resistance to conversion |
+| 16 | fishing |
+| 19 | combat on mountains |
+| 20 | population limit |
+
+dbpremadecivs lists the game's own civilizations in records of 120 bytes: their number at 0, the text of their name at 112 and that of the epochs
+they are meant for at 116. What they have is in `civilizations/*.civ`: the length of the name and the name without a terminator, a count, and
+as many numbers. Such a number is the position in dbcivilization, without the unused records, times 64 plus the pair, counted from 1.
+
 ## dbmusic
 
 See [music.md](music.md).

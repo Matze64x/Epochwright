@@ -139,7 +139,7 @@ void Hud::draw_resources(const State& state, Actions& actions)
 	for (std::size_t i = 0; i <= sim::resource_count; i++)
 	{
 		if (const std::optional<UiImage> icon = ui.find_resource_icon(i)) list->AddImage(icon->texture, ImVec2(x, 5.0f * scale), ImVec2(x + 48.0f * scale, height - 4.0f * scale), icon->first, icon->second);
-		const std::string text = i < sim::resource_count ? std::format("{}", player.resources[i]) : std::format("{} / {}", player.population, state.world.get_rules().max_population);
+		const std::string text = i < sim::resource_count ? std::format("{}", player.resources[i]) : std::format("{} / {}", player.population, state.world.get_max_population(state.player));
 		list->AddRectFilled(ImVec2(x + 52.0f * scale, 8.0f * scale), ImVec2(x + 138.0f * scale, height - 6.0f * scale), IM_COL32(18, 14, 10, 225), 4.0f);
 		list->AddText(ImVec2(x + 60.0f * scale, text_y), text_color, text.c_str());
 		x += 158.0f * scale;
@@ -157,11 +157,29 @@ void Hud::draw_resources(const State& state, Actions& actions)
 		list->AddText(ImVec2(x + 12.0f * scale, text_y), text_color, text.c_str());
 	}
 	const uint64_t seconds = state.world.get_tick_count() / uint64_t(sim::ticks_per_second);
-	const std::string text = std::format("{}   {}:{:02}{}", ui.get_data().get_epoch_name(player.epoch), seconds / 60, seconds % 60, state.is_paused ? "   paused" : state.speed > 1 ? std::format("   {}x", state.speed) : "");
+	const std::optional<uint32_t> civilization = state.player < state.civilizations.size() ? state.civilizations[state.player] : std::nullopt;
+	const std::string text = std::format("{}{}   {}:{:02}{}", civilization ? rules.civilizations[*civilization].name + "   " : "", ui.get_data().get_epoch_name(player.epoch), seconds / 60, seconds % 60, state.is_paused ? "   paused" : state.speed > 1 ? std::format("   {}x", state.speed) : "");
 	const float text_width = ImGui::CalcTextSize(text.c_str()).x;
 	list->AddRectFilled(ImVec2(width - text_width - 36.0f * scale, 8.0f * scale), ImVec2(width - 12.0f * scale, height - 6.0f * scale), IM_COL32(18, 14, 10, 225), 4.0f);
 	list->AddText(ImVec2(width - text_width - 24.0f * scale, text_y), text_color, text.c_str());
+	if (civilization && ImGui::IsMouseHoveringRect(ImVec2(width - text_width - 36.0f * scale, 0.0f), ImVec2(width, height))) draw_civilizations(state);
 	ImGui::End();
+}
+
+// what the player's own one is good at, and which ones the others have
+void Hud::draw_civilizations(const State& state) const
+{
+	std::string text;
+	for (const std::string& description : rules.civilizations[*state.civilizations[state.player]].descriptions) text += description + '\n';
+	for (std::size_t i = 1; i < state.civilizations.size(); i++)
+	{
+		if (i != state.player && state.civilizations[i]) text += std::format("\nPlayer {}: {}", i, rules.civilizations[*state.civilizations[i]].name);
+	}
+	ImGui::BeginTooltip();
+	ImGui::PushTextWrapPos(620.0f * Ui::get_scale());
+	ImGui::TextUnformatted(text.c_str());
+	ImGui::PopTextWrapPos();
+	ImGui::EndTooltip();
 }
 
 // how long it takes until somebody wins with a wonder
@@ -338,7 +356,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i) * (queue_icon + 5.0f * scale), queue_y));
 		if (draw_icon_button(std::format("queue{}", i).c_str(), find_icon(entity.queue[i], get_epoch(state, entity)), get_tech_name(entity.queue[i]) + "\nClick to cancel the last one", queue_icon, true) && entity.player == state.player) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0]});
 	}
-	draw_bar(list, ImVec2(position.x, queue_y + queue_icon + 6.0f * scale), ImVec2(size.x * 0.7f, 10.0f * scale), float(entity.queue_ticks) / float(std::max(rules.rules.techs[entity.queue[0]].ticks, 1u)), IM_COL32(230, 180, 60, 255));
+	draw_bar(list, ImVec2(position.x, queue_y + queue_icon + 6.0f * scale), ImVec2(size.x * 0.7f, 10.0f * scale), float(entity.queue_ticks) / float(std::max(state.world.get_ticks(entity.player, rules.rules.techs[entity.queue[0]]), 1u)), IM_COL32(230, 180, 60, 255));
 }
 
 void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions)
@@ -377,16 +395,17 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	for (std::size_t i = 0; i < techs.size(); i++)
 	{
 		const sim::Tech& tech = rules.rules.techs[techs[i]];
+		const sim::Resources costs = state.world.get_costs(state.player, tech);
 		std::string text = get_tech_name(techs[i]);
 		for (std::size_t j = 0; j < sim::resource_count; j++)
 		{
-			if (tech.costs[j] > 0) text += std::format("\n{} {}", tech.costs[j], resource_names[j]);
+			if (costs[j] > 0) text += std::format("\n{} {}", costs[j], resource_names[j]);
 		}
-		text += std::format("\n{} seconds", tech.ticks / uint32_t(sim::ticks_per_second));
+		text += std::format("\n{} seconds", state.world.get_ticks(state.player, tech) / uint32_t(sim::ticks_per_second));
 		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % std::size_t(columns)) * step, position.y + float(i / std::size_t(columns)) * step));
-		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i], get_epoch(state, first)), text, icon_size, state.world.can_afford(state.player, tech.costs)))
+		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i], get_epoch(state, first)), text, icon_size, state.world.can_afford(state.player, costs)))
 		{
-			if (ImGui::IsItemClicked() && !state.world.can_afford(state.player, tech.costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, tech.costs);
+			if (ImGui::IsItemClicked() && !state.world.can_afford(state.player, costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, costs);
 			continue;
 		}
 		if (!is_building) actions.building_tech = techs[i];
@@ -400,7 +419,7 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 				if (entity.type == first.type && entity.ticks_to_build == 0 && entity.queue.size() < state.world.get_entities()[best].queue.size()) best = id;
 			}
 			const uint32_t population = tech.type ? rules.rules.types[*tech.type].population : 0;
-			if (population > 0 && state.world.get_players()[state.player].population + population > rules.rules.max_population) actions.message = "The population limit is reached";
+			if (population > 0 && state.world.get_players()[state.player].population + population > state.world.get_max_population(state.player)) actions.message = "The population limit is reached";
 			actions.commands.push_back(sim::TrainCommand{.player = state.player, .building = best, .tech = techs[i]});
 		}
 	}

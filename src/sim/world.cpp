@@ -18,6 +18,7 @@ constexpr uint64_t defeat_interval = 20;
 // how often a type can be improved: each stat, and altogether
 constexpr uint32_t max_stat_level = 5;
 constexpr uint32_t max_total_level = 10;
+constexpr uint32_t min_armor_base = 10;
 constexpr uint32_t max_morale = 5;
 
 uint64_t hash_setup(const Setup& setup)
@@ -67,11 +68,25 @@ uint64_t hash_setup(const Setup& setup)
 		for (const uint32_t cost : improvement.costs) hash.add(cost);
 	}
 	for (const uint32_t value : {setup.rules.max_population, setup.rules.carried_amount, setup.rules.ticks_per_resource, setup.rules.ticks_to_wonder_victory}) hash.add(value);
+	for (const Fixed height : setup.heights) hash.add(height);
+	for (const Setup::Player& player : setup.players)
+	{
+		const Civilization& civilization = player.civilization;
+		hash.add(civilization.types.size());
+		for (const auto& [type, bonus] : civilization.types)
+		{
+			hash.add(type);
+			for (const uint32_t gain : bonus.gains) hash.add(gain);
+			for (const uint32_t value : {bonus.attack_rate, bonus.splash_radius, bonus.ammunition, bonus.cost_reduction, bonus.time_reduction}) hash.add(value);
+		}
+		for (const uint32_t value : civilization.gathering) hash.add(value);
+		for (const uint32_t value : {civilization.population, civilization.conversion_resistance, civilization.high_ground}) hash.add(value);
+	}
 	return hash.get();
 }
 } // namespace
 
-World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.rules), grid(setup.map_size, setup.terrain), is_producer(setup.rules.types.size())
+World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.rules), grid(setup.map_size, setup.terrain), heights(setup.heights), is_producer(setup.rules.types.size())
 {
 	for (const Tech& tech : rules.techs)
 	{
@@ -86,18 +101,33 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	{
 		if (type.improvement && *type.improvement >= rules.improvements.size()) throw std::invalid_argument("A type has an unknown improvement");
 	}
-	for (const Setup::Player& player : setup.players) players.push_back({.team = player.team, .epoch = player.epoch, .resources = player.resources});
+	if (!heights.empty() && heights.size() != setup.terrain.size()) throw std::invalid_argument("The heights don't fit the map");
+	for (const Setup::Player& player : setup.players)
+	{
+		const PlayerId id = PlayerId(players.size());
+		players.push_back({.team = player.team, .epoch = player.epoch, .resources = player.resources});
+		civilizations.push_back(player.civilization);
+		player_types.emplace_back();
+		for (const auto& [type, bonus] : player.civilization.types)
+		{
+			if (type >= rules.types.size()) throw std::invalid_argument("A civilization has a bonus for an unknown type");
+			if (bonus.cost_reduction > 100 || bonus.time_reduction > 100) throw std::invalid_argument("A civilization saves more than everything");
+			update_type(id, type);
+		}
+	}
 	first_in_cell.resize(grid.get_cell_count() + 1);
 	for (const Setup::Entity& entity : setup.entities)
 	{
 		if (entity.type >= rules.types.size()) throw std::invalid_argument("An entity has an unknown type");
 		if (!grid.find_cell(entity.position)) throw std::invalid_argument("An entity is outside of the map");
 		if (entity.player >= players.size()) players.resize(std::size_t(entity.player) + 1);
-		improved_types.resize(players.size());
+		player_types.resize(players.size());
+		civilizations.resize(players.size());
 		add_entity(entity.type, entity.player, entity.position, entity.facing);
 	}
 	if (players.empty()) players.resize(1);
-	improved_types.resize(players.size());
+	player_types.resize(players.size());
+	civilizations.resize(players.size());
 	grid.update_areas();
 	has_grid_changed = false;
 	sort_into_cells();
@@ -154,12 +184,67 @@ std::optional<uint32_t> World::get_winner() const
 	return has_loser ? winner : std::nullopt;
 }
 
-const EntityType& World::get_type(const Entity& entity) const
+void World::update_type(PlayerId player, uint32_t index)
 {
-	const std::map<uint32_t, EntityType>& improved = improved_types[entity.player];
-	if (improved.empty()) return rules.types[entity.type];
-	const auto type = improved.find(entity.type);
-	return type == improved.end() ? rules.types[entity.type] : type->second;
+	const EntityType& type = rules.types[index];
+	const auto found_bonus = civilizations[player].types.find(index);
+	const Bonus bonus = found_bonus == civilizations[player].types.end() ? Bonus() : found_bonus->second;
+	const auto found_levels = players[player].improvement_levels.find(index);
+	std::array<uint32_t, stat_count> gains{};
+	if (type.improvement && found_levels != players[player].improvement_levels.end())
+	{
+		for (std::size_t i = 0; i < stat_count; i++) gains[i] = rules.improvements[*type.improvement].gains[i] * found_levels->second[i];
+	}
+	const auto add_bonus = [](uint32_t value, uint32_t percentage) { return uint32_t((uint64_t(value) * (100 + percentage) + 50) / 100); };
+	const auto improve = [&](uint32_t value, Stat stat) { return uint32_t(uint64_t(add_bonus(value, bonus.gains[std::size_t(stat)])) * (100 + gains[std::size_t(stat)]) / 100); };
+	const auto get_ratio = [](uint32_t percentage) { return Fixed::from_ratio(100 + percentage, 100); };
+	const auto improve_distance = [&](Fixed value, Stat stat) { return value * get_ratio(bonus.gains[std::size_t(stat)]) * get_ratio(gains[std::size_t(stat)]); };
+	EntityType improved = type;
+	improved.damage = improve(type.damage, Stat::Damage);
+	improved.hit_points = improve(type.hit_points, Stat::HitPoints);
+	improved.speed = improve_distance(type.speed, Stat::Speed);
+	improved.attack_range = improve_distance(type.attack_range, Stat::Range);
+	for (std::size_t i = 0; i < weapon_count; i++)
+	{
+		const std::size_t stat = std::size_t(Stat::Armor) + i;
+		// so that something without armor gets some
+		const uint32_t base = std::max(type.armor[i], min_armor_base);
+		improved.armor[i] = type.armor[i] + add_bonus(base, bonus.gains[stat]) - base + base * gains[stat] / 100;
+	}
+	improved.ticks_between_attacks = type.ticks_between_attacks * 100 / (100 + bonus.attack_rate);
+	improved.splash_radius = type.splash_radius * get_ratio(bonus.splash_radius);
+	improved.ammunition = add_bonus(type.ammunition, bonus.ammunition);
+	improved.ticks_to_rearm = type.ticks_to_rearm * 100 / (100 + bonus.ammunition);
+	if (player_types[player].empty()) player_types[player] = rules.types;
+	player_types[player][index] = std::move(improved);
+}
+
+const Bonus* World::find_bonus(PlayerId player, const Tech& tech) const
+{
+	if (!tech.type) return nullptr;
+	const auto bonus = civilizations[player].types.find(*tech.type);
+	return bonus == civilizations[player].types.end() ? nullptr : &bonus->second;
+}
+
+Resources World::get_costs(PlayerId player, const Tech& tech) const
+{
+	Resources costs = tech.costs;
+	if (const Bonus* const bonus = find_bonus(player, tech))
+	{
+		for (uint32_t& cost : costs) cost = (cost * (100 - bonus->cost_reduction) + 50) / 100;
+	}
+	return costs;
+}
+
+uint32_t World::get_ticks(PlayerId player, const Tech& tech) const
+{
+	const Bonus* const bonus = find_bonus(player, tech);
+	return bonus ? tech.ticks * (100 - bonus->time_reduction) / 100 : tech.ticks;
+}
+
+uint32_t World::get_max_population(PlayerId player) const
+{
+	return rules.max_population * (100 + civilizations[player].population) / 100;
 }
 
 std::optional<Resources> World::get_improvement_costs(PlayerId player, uint32_t type, std::size_t stat) const
@@ -178,7 +263,7 @@ std::optional<Resources> World::get_improvement_costs(PlayerId player, uint32_t 
 	}
 	const auto tech = std::ranges::find_if(rules.techs, [&](const Tech& t) { return t.type == type && t.first_epoch <= players[player].epoch; });
 	if (tech == rules.techs.end()) return std::nullopt;
-	Resources costs = tech->costs;
+	Resources costs = get_costs(player, *tech);
 	for (uint32_t& cost : costs) cost = cost * improvement.costs[stat] * (level + 1) / 100;
 	return costs;
 }

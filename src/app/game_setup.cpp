@@ -182,6 +182,21 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 	return type;
 }
 
+// of the middle of each cell
+std::vector<sim::Fixed> make_heights(const formats::TerrainMap& map)
+{
+	std::vector<sim::Fixed> heights;
+	for (uint32_t y = 0; y < map.size; y++)
+	{
+		for (uint32_t x = 0; x < map.size; x++)
+		{
+			const sim::Fixed sum = to_fixed(map.get_corner_height(x, y)) + to_fixed(map.get_corner_height(x + 1, y)) + to_fixed(map.get_corner_height(x, y + 1)) + to_fixed(map.get_corner_height(x + 1, y + 1));
+			heights.push_back(sum * sim::Fixed::from_ratio(1, 4));
+		}
+	}
+	return heights;
+}
+
 // The terrain of a cell depends on the height of its middle.
 std::vector<sim::Terrain> make_terrain(const formats::TerrainMap& map)
 {
@@ -265,6 +280,7 @@ GameRules::GameRules(const GameData& data)
 	replace_old_versions(data);
 	add_gates(data);
 	remove_useless_buildings();
+	civilizations = make_civilizations(data, rules);
 }
 
 // The original upgrades those that exist. Here, only the newest ones can be built.
@@ -349,7 +365,7 @@ void GameRules::remove_useless_buildings()
 
 sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_rules, std::vector<sim::Setup::Player> players)
 {
-	sim::Setup setup{.map_size = scenario.terrain.size, .terrain = make_terrain(scenario.terrain), .rules = game_rules.rules, .players = std::move(players), .entities = {}};
+	sim::Setup setup{.map_size = scenario.terrain.size, .terrain = make_terrain(scenario.terrain), .heights = make_heights(scenario.terrain), .rules = game_rules.rules, .players = std::move(players), .entities = {}};
 	// something unknown is just there
 	const uint32_t unknown_type = uint32_t(setup.rules.types.size());
 	setup.rules.types.push_back(sim::EntityType{});

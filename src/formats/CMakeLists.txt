@@ -7,6 +7,8 @@ add_library(formats STATIC
 	button_table.hpp
 	cem.cpp
 	cem.hpp
+	civilization_tables.cpp
+	civilization_tables.hpp
 	color_table.cpp
 	color_table.hpp
 	damage_tables.cpp

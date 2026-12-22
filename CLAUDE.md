@@ -37,7 +37,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
   skirmish:<numbers>` with a certain skirmish, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
-  write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables.
+  write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables. `civilizations` does the same for those of the game; what a player pays or can have
+  has to be asked from `sim::World` (`get_costs`, `get_ticks`, `get_type`), not from the rules.
   Saved games (`saved_games`) are replays that are run again, so they only work as long as the rules and the computer player don't change.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 

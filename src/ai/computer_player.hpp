@@ -81,8 +81,8 @@ private:
 	void sail(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	std::optional<sim::Vec2> find_dock_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around, uint32_t land_area);
 	bool is_saving(const sim::World& world) const;
-	bool can_pay(const sim::Tech& tech) const;
-	void pay(const sim::Tech& tech);
+	bool can_pay(const sim::World& world, const sim::Tech& tech) const;
+	void pay(const sim::World& world, const sim::Tech& tech);
 	std::optional<sim::Vec2> find_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around, int64_t min_radius, uint32_t area);
 	uint32_t get_worker_goal(const sim::World& world) const;
 	// how many workers it wants for each resource, relative to each other

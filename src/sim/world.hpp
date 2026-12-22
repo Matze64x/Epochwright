@@ -131,10 +131,13 @@ struct Setup
 		uint32_t team = 0;
 		uint32_t epoch = 0;
 		Resources resources{};
+		Civilization civilization{};
 	};
 
 	uint32_t map_size = 0;
 	std::vector<Terrain> terrain;
+	// of the ground in each cell, in cells; none if all of it is flat
+	std::vector<Fixed> heights;
 	Rules rules;
 	// Starts with nature. There can be entities of players that are not in it, who are all in the team 0.
 	std::vector<Player> players;
@@ -151,8 +154,13 @@ public:
 	void tick(std::span<const Command> commands);
 	uint64_t get_tick_count() const { return tick_count; }
 	std::span<const Entity> get_entities() const { return entities; }
-	// with the improvements of its player
-	const EntityType& get_type(const Entity& entity) const;
+	// with what its player's civilization and improvements add
+	const EntityType& get_type(const Entity& entity) const { return get_type(entity.player, entity.type); }
+	const EntityType& get_type(PlayerId player, uint32_t type) const { return player_types[player].empty() ? rules.types[type] : player_types[player][type]; }
+	// for this player, as civilizations differ
+	Resources get_costs(PlayerId player, const Tech& tech) const;
+	uint32_t get_ticks(PlayerId player, const Tech& tech) const;
+	uint32_t get_max_population(PlayerId player) const;
 	const Rules& get_rules() const { return rules; }
 	std::span<const Player> get_players() const { return players; }
 	const NavGrid& get_grid() const { return grid; }
@@ -192,14 +200,17 @@ private:
 	std::vector<Player> players;
 	std::vector<Entity> entities;
 	NavGrid grid;
+	// both never change; by player and by cell
+	std::vector<Civilization> civilizations;
+	std::vector<Fixed> heights;
 
 	// the rest can be derived from the above
 	// those that can move and the buildings, as long as they live
 	std::vector<EntityId> movable_entities;
 	std::vector<EntityId> buildings;
 	std::vector<EntityId> gates;
-	// by player and type
-	std::vector<std::map<uint32_t, EntityType>> improved_types;
+	// by player and type; none for players whose types are those of the rules
+	std::vector<std::vector<EntityType>> player_types;
 	// by type, whether anything can be trained there
 	std::vector<bool> is_producer;
 	bool has_grid_changed = false;
@@ -211,6 +222,8 @@ private:
 	std::vector<Vec2> pushes;
 
 	// world.cpp
+	void update_type(PlayerId player, uint32_t type);
+	const Bonus* find_bonus(PlayerId player, const Tech& tech) const;
 	EntityId add_entity(uint32_t type, PlayerId player, Vec2 position, Vec2 facing);
 	void remove_entity(EntityId id);
 	void remove_dead();
@@ -255,6 +268,8 @@ private:
 	bool can_get_in_range(const Entity& entity, const Entity& target) const;
 	void strike(Entity& attacker, EntityId target);
 	void hurt(const Entity& attacker, EntityId target_id);
+	bool stands_higher(const Entity& entity, const Entity& other) const;
+	uint32_t get_gathering_bonus(const Entity& worker, const Entity& resource) const;
 	void heal_around(const Entity& healer);
 	void work_on_conversion(Entity& entity);
 	bool is_protected(const Entity& entity) const;

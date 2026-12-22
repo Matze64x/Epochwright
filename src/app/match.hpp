@@ -29,6 +29,11 @@ enum class Teams : uint32_t
 
 constexpr std::array<const char*, 3> teams_names{"Everyone for themselves", "Two teams", "All against you"};
 
+// SkirmishSettings::civilization; higher values are those of the game
+constexpr uint32_t no_civilizations = 0;
+constexpr uint32_t random_civilization = 1;
+constexpr uint32_t first_civilization = 2;
+
 struct SkirmishSettings
 {
 	RandomMapSettings map;
@@ -40,6 +45,8 @@ struct SkirmishSettings
 	// no human player, to watch
 	bool is_demo = false;
 	bool has_fog = true;
+	// of the human; the computer players get random ones, unless nobody has any
+	uint32_t civilization = no_civilizations;
 };
 
 // everything that a game starts with
@@ -53,14 +60,16 @@ struct Match
 	std::optional<sim::PlayerId> human;
 	std::vector<ai::ComputerPlayer> computers;
 	bool has_fog = true;
+	// by player, in GameRules::civilizations
+	std::vector<std::optional<uint32_t>> civilizations;
 };
 
 // what the name of a skirmish stands for; none if it is another name, a std::runtime_error if it is invalid
 std::optional<SkirmishSettings> parse_skirmish(std::string_view name);
 // against the computer on a random map; the human is player 1
-Match make_skirmish(const SkirmishSettings& settings);
+Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules);
 // The map of the first scenario in the campaigns with this in its name, or a skirmish if it is the name of one. Throws a
 // std::runtime_error if there is none.
-Match make_match(const GameData& data, std::string_view name);
+Match make_match(const GameData& data, const GameRules& rules, std::string_view name);
 sim::Setup make_setup(const Match& match, const GameRules& rules);
 } // namespace app

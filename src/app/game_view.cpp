@@ -513,7 +513,7 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 	const sim::World& world = get_world();
 	const sim::Tech& tech = rules.rules.techs[*building_tech];
 	const sim::EntityType& type = rules.rules.types[*tech.type];
-	sim::Resources costs = tech.costs;
+	sim::Resources costs = world.get_costs(get_player(), tech);
 	for (uint32_t& cost : costs) cost *= earlier_count + 1;
 	if (!world.can_afford(get_player(), costs)) return describe_missing(world.get_players()[get_player()].resources, costs);
 	if (!fog.is_explored(uint32_t(place.x.floor()), uint32_t(place.y.floor()))) return "Nobody has been there yet";
@@ -1264,7 +1264,7 @@ void GameView::draw_overlay()
 		ImGui::GetBackgroundDrawList()->AddRect(ImVec2(lower.x, lower.y), ImVec2(upper.x, upper.y), IM_COL32(255, 255, 255, 220));
 	}
 	const glm::vec2 size = get_window_size();
-	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused};
+	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations};
 	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
 	for (std::size_t i = 0; i < corners.size(); i++) state.visible_ground[i] = find_ground(corners[i]).value_or(glm::vec2(0.0f));
 	Hud::Actions actions = hud.draw(state);

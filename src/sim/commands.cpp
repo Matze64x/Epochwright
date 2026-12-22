@@ -11,7 +11,6 @@ namespace
 // what a cheat fills up to
 constexpr uint32_t max_resources = 1000000;
 constexpr std::size_t max_queue_length = 10;
-constexpr uint32_t min_armor_base = 10;
 
 // so that a position is always on the map
 Vec2 clamp_to_map(const NavGrid& grid, Vec2 position)
@@ -107,15 +106,15 @@ void World::execute(const BuildCommand& command)
 {
 	if (command.tech >= rules.techs.size() || command.player >= players.size()) return;
 	const Tech& tech = rules.techs[command.tech];
-	if (!tech.type || !rules.types[*tech.type].is_building || !can_afford(command.player, tech.costs)) return;
+	if (!tech.type || !rules.types[*tech.type].is_building || !can_afford(command.player, get_costs(command.player, tech))) return;
 	const Vec2 position = align_building(rules.types[*tech.type], clamp_to_map(grid, command.position));
 	if (!grid.find_cell(position) || !can_build_at(rules.types[*tech.type], position)) return;
 	std::vector<EntityId> workers = select_entities(command.player, command.entities);
 	std::erase_if(workers, [&](EntityId id) { return !get_type(entities[id]).is_worker || !is_available(command.player, tech, entities[id].type) || !can_reach(entities[id], position, rules.types[*tech.type].size); });
 	if (workers.empty()) return;
-	pay(command.player, tech.costs);
+	pay(command.player, get_costs(command.player, tech));
 	const EntityId id = add_entity(*tech.type, command.player, position, {Fixed::from_int(1), Fixed()});
-	entities[id].total_ticks_to_build = std::max(tech.ticks, 1u);
+	entities[id].total_ticks_to_build = std::max(get_ticks(command.player, tech), 1u);
 	entities[id].ticks_to_build = entities[id].total_ticks_to_build;
 	entities[id].hit_points = 1;
 	for (const EntityId worker : workers) set_order(entities[worker], Order::Build, id);
@@ -126,11 +125,11 @@ void World::execute(const TrainCommand& command)
 	Entity* const building = find_building(command.player, command.building);
 	if (!building || command.tech >= rules.techs.size() || building->queue.size() >= max_queue_length) return;
 	const Tech& tech = rules.techs[command.tech];
-	if (!is_available(command.player, tech, building->type) || !can_afford(command.player, tech.costs)) return;
+	if (!is_available(command.player, tech, building->type) || !can_afford(command.player, get_costs(command.player, tech))) return;
 	if (tech.type && rules.types[*tech.type].is_building) return;
 	// only once at a time
 	if (!tech.type && std::ranges::any_of(buildings, [&](EntityId id) { return entities[id].player == command.player && std::ranges::contains(entities[id].queue, command.tech); })) return;
-	pay(command.player, tech.costs);
+	pay(command.player, get_costs(command.player, tech));
 	building->queue.push_back(command.tech);
 }
 
@@ -141,14 +140,15 @@ void World::execute(const CancelCommand& command)
 	{
 		// what isn't built yet is paid back
 		const auto origin = std::ranges::find(rules.techs, std::optional(foundation.type), &Tech::type);
-		for (std::size_t i = 0; origin != rules.techs.end() && i < resource_count; i++) players[command.player].resources[i] += uint32_t(uint64_t(origin->costs[i]) * foundation.ticks_to_build / foundation.total_ticks_to_build);
+		const Resources costs = origin == rules.techs.end() ? Resources() : get_costs(command.player, *origin);
+		for (std::size_t i = 0; i < resource_count; i++) players[command.player].resources[i] += uint32_t(uint64_t(costs[i]) * foundation.ticks_to_build / foundation.total_ticks_to_build);
 		remove_entity(command.building);
 		return;
 	}
 	Entity* const building = find_building(command.player, command.building);
 	if (!building || building->queue.empty()) return;
-	const Tech& tech = rules.techs[building->queue.back()];
-	for (std::size_t i = 0; i < resource_count; i++) players[command.player].resources[i] += tech.costs[i];
+	const Resources costs = get_costs(command.player, rules.techs[building->queue.back()]);
+	for (std::size_t i = 0; i < resource_count; i++) players[command.player].resources[i] += costs[i];
 	building->queue.pop_back();
 	if (building->queue.empty()) building->queue_ticks = 0;
 }
@@ -184,27 +184,10 @@ void World::execute(const ImproveCommand& command)
 	const std::optional<Resources> costs = get_improvement_costs(command.player, command.type, command.stat);
 	if (!costs || !can_afford(command.player, *costs)) return;
 	pay(command.player, *costs);
-	std::array<uint8_t, stat_count>& levels = players[command.player].improvement_levels[command.type];
-	levels[command.stat]++;
-
-	const EntityType& type = rules.types[command.type];
-	const Improvement& improvement = rules.improvements[*type.improvement];
-	const auto get_percentage = [&](std::size_t stat) { return 100 + improvement.gains[stat] * levels[stat]; };
-	const auto improve = [&](uint32_t value, std::size_t stat) { return uint32_t(uint64_t(value) * get_percentage(stat) / 100); };
-	EntityType improved = type;
-	improved.damage = improve(type.damage, std::size_t(Stat::Damage));
-	improved.hit_points = improve(type.hit_points, std::size_t(Stat::HitPoints));
-	improved.speed = type.speed * Fixed::from_ratio(get_percentage(std::size_t(Stat::Speed)), 100);
-	improved.attack_range = type.attack_range * Fixed::from_ratio(get_percentage(std::size_t(Stat::Range)), 100);
-	for (std::size_t i = 0; i < weapon_count; i++)
-	{
-		const std::size_t stat = std::size_t(Stat::Armor) + i;
-		// so that something without armor gets some
-		improved.armor[i] = type.armor[i] + std::max(type.armor[i], min_armor_base) * improvement.gains[stat] * levels[stat] / 100;
-	}
-	const uint32_t old_hit_points = rules.types[command.type].hit_points * (get_percentage(std::size_t(Stat::HitPoints)) - (command.stat == std::size_t(Stat::HitPoints) ? improvement.gains[command.stat] : 0)) / 100;
-	const uint32_t added = improved.hit_points - old_hit_points;
-	improved_types[command.player].insert_or_assign(command.type, std::move(improved));
+	const uint32_t old_hit_points = get_type(command.player, command.type).hit_points;
+	players[command.player].improvement_levels[command.type][command.stat]++;
+	update_type(command.player, command.type);
+	const uint32_t added = get_type(command.player, command.type).hit_points - old_hit_points;
 	if (added == 0) return;
 	for (Entity& entity : entities)
 	{

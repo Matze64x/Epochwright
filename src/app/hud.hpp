@@ -34,6 +34,8 @@ public:
 		std::array<glm::vec2, 4> visible_ground;
 		int speed;
 		bool is_paused;
+		// by player, in GameRules::civilizations
+		std::span<const std::optional<uint32_t>> civilizations;
 	};
 	// what the player did with it
 	struct Actions
@@ -63,6 +65,7 @@ private:
 
 	void draw_resources(const State& state, Actions& actions);
 	void draw_wonders(const State& state);
+	void draw_civilizations(const State& state) const;
 	void draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions);
 	float get_improvements_height(uint32_t type, ImVec2 size) const;
 	bool draw_text_button(const char* label, ImVec2 position, const char* description);

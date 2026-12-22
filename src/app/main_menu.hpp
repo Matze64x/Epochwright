@@ -19,7 +19,7 @@ class MainMenu : public Viewer
 {
 public:
 	// where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
-	MainMenu(Ui& ui, OptionsWindow& options, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates);
+	MainMenu(Ui& ui, OptionsWindow& options, const GameRules& rules, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -50,6 +50,7 @@ private:
 
 	Ui& ui;
 	OptionsWindow& options;
+	const GameRules& rules;
 	Updates* updates;
 	Screen screen = Screen::Title;
 	SkirmishSettings settings;
@@ -64,6 +65,7 @@ private:
 	void draw_installation();
 	void draw_updates();
 	void draw_skirmish();
+	void draw_civilization(ImVec2 center, ImVec2 size);
 	void draw_load();
 };
 } // namespace app

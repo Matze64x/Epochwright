@@ -13,6 +13,7 @@ add_executable(formats_tests
 	formats/byte_writer.hpp
 	formats/button_table_tests.cpp
 	formats/cem_tests.cpp
+	formats/civilization_tables_tests.cpp
 	formats/color_table_tests.cpp
 	formats/damage_tables_tests.cpp
 	formats/dcl_tests.cpp
@@ -40,6 +41,7 @@ target_link_libraries(formats_tests PRIVATE formats engine_options Catch2::Catch
 catch_discover_tests(formats_tests)
 
 add_executable(sim_tests
+	sim/civilization_tests.cpp
 	sim/combat_tests.cpp
 	sim/economy_tests.cpp
 	sim/effect_tests.cpp

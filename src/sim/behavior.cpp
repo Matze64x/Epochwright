@@ -38,6 +38,8 @@ constexpr Fixed landing_range = Fixed::from_int(4);
 constexpr uint64_t ticks_between_boarding_paths = 2 * ticks_per_second;
 // how close to an airport aircraft get new ammunition
 constexpr Fixed rearming_range = Fixed::from_int(3);
+// how much higher one has to stand than the other for it to matter
+constexpr Fixed high_ground_difference = Fixed::from_ratio(1, 4);
 constexpr uint32_t ticks_to_convert = 6 * ticks_per_second;
 constexpr uint32_t ticks_between_conversions = 30 * ticks_per_second;
 } // namespace
@@ -234,13 +236,34 @@ void World::update_gathering(Entity& entity)
 	if (!approach_work(entity, *resource)) return;
 	const Vec2 direction = normalize(resource->position - entity.position);
 	if (direction != Vec2()) entity.facing = direction;
-	if (++entity.work_ticks < rules.ticks_per_resource) return;
-	entity.work_ticks = 0;
+	// in percent of a tick, for those who work faster
+	const uint32_t work = rules.ticks_per_resource * 100;
+	entity.work_ticks += 100 + get_gathering_bonus(entity, *resource);
+	if (entity.work_ticks < work) return;
+	entity.work_ticks -= work;
 	entity.carried_amount++;
 	// animals don't walk away from it
 	Entity& source = entities[entity.target];
 	if (source.is_moving) set_order(source, Order::Idle);
 	if (get_type(source).resource_amount > 0 && --source.resource_left == 0) remove_entity(entity.target);
+}
+
+uint32_t World::get_gathering_bonus(const Entity& worker, const Entity& resource) const
+{
+	const EntityType& type = get_type(resource);
+	Work work = Work::Hunting;
+	switch (*type.resource)
+	{
+	case Resource::Food:
+		if (type.is_building) work = Work::Farming;
+		else if (type.medium == Medium::Water) work = Work::Fishing;
+		break;
+	case Resource::Wood: work = Work::Woodcutting; break;
+	case Resource::Stone: work = Work::StoneMining; break;
+	case Resource::Gold: work = Work::GoldMining; break;
+	case Resource::Iron: work = Work::IronMining; break;
+	}
+	return civilizations[worker.player].gathering[std::size_t(work)];
 }
 
 void World::update_construction(EntityId id)
@@ -382,14 +405,15 @@ void World::update_building(EntityId id)
 	const Tech& tech = rules.techs[entities[id].queue.front()];
 	const PlayerId player_id = entities[id].player;
 	Player& player = players[player_id];
-	if (player.works_fast) entities[id].queue_ticks = tech.ticks;
-	else if (entities[id].queue_ticks < tech.ticks) entities[id].queue_ticks++;
-	if (entities[id].queue_ticks < tech.ticks) return;
+	const uint32_t ticks = get_ticks(player_id, tech);
+	if (player.works_fast) entities[id].queue_ticks = ticks;
+	else if (entities[id].queue_ticks < ticks) entities[id].queue_ticks++;
+	if (entities[id].queue_ticks < ticks) return;
 	if (!tech.type) player.epoch++;
 	else
 	{
 		const EntityType& type = rules.types[*tech.type];
-		if (player.population + type.population > rules.max_population)
+		if (player.population + type.population > get_max_population(player_id))
 		{
 			// what needs no room goes first
 			std::vector<uint32_t>& queue = entities[id].queue;
@@ -511,6 +535,7 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 	const uint32_t attacker_morale = type.speed > Fixed() ? get_morale(attacker) : 0;
 	const uint32_t target_morale = target_type.speed > Fixed() ? get_morale(target) : 0;
 	if (attacker_morale != target_morale) full_damage = full_damage * (10 + attacker_morale) / (10 + target_morale);
+	if (stands_higher(attacker, target)) full_damage = full_damage * (100 + civilizations[attacker.player].high_ground) / 100;
 	const uint32_t damage = uint32_t(full_damage);
 	const uint32_t armor = std::min(target_type.armor[type.weapon], damage - damage / min_damage_divisor);
 	const uint32_t taken = std::max(damage - armor, 1u);
@@ -530,6 +555,17 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 	target.is_target_automatic = true;
 	target.revenge_ticks = revenge_ticks;
 	target.attack_move_destination = destination;
+}
+
+bool World::stands_higher(const Entity& entity, const Entity& other) const
+{
+	if (heights.empty() || get_type(entity).medium != Medium::Land || get_type(other).medium != Medium::Land) return false;
+	const auto get_height = [&](const Entity& e)
+	{
+		const std::optional<CellIndex> cell = grid.find_cell(e.position);
+		return cell ? heights[*cell] : Fixed();
+	};
+	return get_height(entity) - get_height(other) >= high_ground_difference;
 }
 
 // whether there is a place from which it could hit the target
@@ -571,7 +607,7 @@ void World::work_on_conversion(Entity& entity)
 		set_order(entity, Order::Idle);
 		return;
 	}
-	if (++entity.work_ticks < ticks_to_convert) return;
+	if (++entity.work_ticks < ticks_to_convert * (100 + civilizations[target.player].conversion_resistance) / 100) return;
 	const uint32_t population = rules.types[target.type].population;
 	players[target.player].population -= population;
 	target.player = entity.player;

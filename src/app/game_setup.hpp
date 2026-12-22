@@ -5,6 +5,7 @@
 #include <map>
 #include <vector>
 
+#include "app/civilizations.hpp"
 #include "app/game_data.hpp"
 #include "formats/scenario.hpp"
 #include "sim/world.hpp"
@@ -21,6 +22,7 @@ struct GameRules
 	std::vector<const formats::TechEntry*> techs;
 	// by the number of the object
 	std::map<uint32_t, uint32_t> types_by_object_id;
+	std::vector<GameCivilization> civilizations;
 
 private:
 	void replace_old_versions(const GameData& data);

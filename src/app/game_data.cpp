@@ -39,6 +39,9 @@ GameData::GameData(const std::filesystem::path& game_directory) : game_directory
 	music = formats::read_music_table(read_file("db/dbmusic.dat"));
 	area_effects = formats::read_area_effect_table(read_file("db/dbareaeffect.dat"));
 	effects = formats::read_effect_table(read_file("db/dbeffects.dat"));
+	unit_sets = formats::read_unit_set_table(read_file("db/dbunitset.dat"));
+	bonus_groups = formats::read_bonus_table(read_file("db/dbcivilization.dat"));
+	premade_civilizations = formats::read_premade_civilization_table(read_file("db/dbpremadecivs.dat"));
 	read_epoch_changes();
 	strings = load_strings(game_directory / "Language.dll");
 }

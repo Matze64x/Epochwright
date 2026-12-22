@@ -7,6 +7,8 @@ add_executable(engine
 	battle_effects.hpp
 	cheat_window.cpp
 	cheat_window.hpp
+	civilizations.cpp
+	civilizations.hpp
 	console.cpp
 	console.hpp
 	display.cpp

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <random>
 #include <string>
 #include <utility>
@@ -48,7 +49,7 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, OptionsWindow& options, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates) : ui(ui), options(options), updates(updates), saved_games(ui, std::move(save_directory))
+MainMenu::MainMenu(Ui& ui, OptionsWindow& options, const GameRules& rules, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates) : ui(ui), options(options), rules(rules), updates(updates), saved_games(ui, std::move(save_directory))
 {
 	const uint32_t seed = std::random_device()();
 	if (last_settings)
@@ -58,6 +59,7 @@ MainMenu::MainMenu(Ui& ui, OptionsWindow& options, std::filesystem::path save_di
 		return;
 	}
 	settings.map = {.seed = seed, .kind = MapKind::Continental, .side_length = 70, .player_count = 2};
+	settings.civilization = random_civilization;
 }
 
 void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
@@ -245,14 +247,47 @@ void MainMenu::draw_load()
 	else if (!saved_games.is_open()) screen = Screen::Title;
 }
 
+void MainMenu::draw_civilization(ImVec2 center, ImVec2 size)
+{
+	const float scale = Ui::get_scale();
+	const GameCivilization& civilization = rules.civilizations[settings.civilization - first_civilization];
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
+	begin_window("civilization", center, size);
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(30.0f * scale, 26.0f * scale));
+	ImGui::TextUnformatted(civilization.name.c_str());
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPosY(100.0f * scale);
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f * scale, 12.0f * scale));
+	ImGui::PushTextWrapPos(size.x - 30.0f * scale);
+	for (const std::string& description : civilization.descriptions)
+	{
+		ImGui::SetCursorPosX(30.0f * scale);
+		ImGui::TextUnformatted(description.c_str());
+	}
+	ImGui::PopTextWrapPos();
+	ImGui::PopStyleVar();
+	ImGui::PopFont();
+	ImGui::End();
+}
+
 void MainMenu::draw_skirmish()
 {
 	ui.draw_background("textures/singleplayer");
 	const GameData& data = ui.get_data();
 	const float scale = Ui::get_scale();
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(860.0f * scale, 850.0f * scale);
-	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	const ImVec2 size(860.0f * scale, 910.0f * scale);
+	ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	if (settings.civilization >= first_civilization)
+	{
+		// next to the settings
+		const float gap = 20.0f * scale;
+		const float width = std::min(720.0f * scale, screen_size.x - size.x - 3.0f * gap);
+		center.x = (screen_size.x - width - gap) / 2.0f;
+		draw_civilization(ImVec2(center.x + (size.x + width) / 2.0f + gap, center.y), ImVec2(width, size.y));
+	}
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
 	begin_window("skirmish", center, size);
 	ImGui::PushFont(ui.get_title_font());
@@ -292,6 +327,13 @@ void MainMenu::draw_skirmish()
 	uint32_t opponents = settings.map.player_count - 2;
 	draw_choice("Opponents", opponents, 7, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;
+	draw_choice("Civilization", settings.civilization, first_civilization + uint32_t(rules.civilizations.size()), [&](uint32_t i)
+	{
+		if (i == no_civilizations) return std::string("None, for nobody");
+		if (i == random_civilization) return std::string("Random");
+		const GameCivilization& civilization = rules.civilizations[i - first_civilization];
+		return std::format("{} ({})", civilization.name, civilization.period);
+	});
 	uint32_t teams = uint32_t(settings.teams);
 	draw_choice("Teams", teams, uint32_t(teams_names.size()), [](uint32_t i) { return std::string(teams_names[i]); });
 	settings.teams = Teams(teams);

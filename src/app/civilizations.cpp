@@ -1,0 +1,202 @@
+#include "app/civilizations.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <format>
+#include <ranges>
+#include <set>
+#include <string_view>
+
+namespace app
+{
+namespace
+{
+// by PremadeCivilizationEntry::number, from 1
+constexpr std::array<std::string_view, 21> file_names{"babylon", "assyrian empire", "byzantine rome", "carthage", "classical greece", "kingdom of israel", "austria", "england", "franks", "kingdom of italy", "ottoman empire", "spain", "france", "germany", "great britain", "italy", "russia", "united states", "china", "novaya russia", "rebel forces"};
+
+struct Period
+{
+	uint32_t string_id;
+	uint32_t first_epoch;
+	uint32_t last_epoch;
+};
+constexpr std::array<Period, 4> periods{{{31816, 0, 4}, {31817, 5, 8}, {31818, 9, 13}, {31819, 12, 13}}};
+
+// the names of the bonuses follow each other in Language.dll
+constexpr uint32_t first_bonus_string_id = 29717;
+
+// in formats::BonusGroupEntry::bonuses; the others have no meaning, or none here
+enum class BonusKind : uint32_t
+{
+	Attack = 0,
+	HitPoints = 1,
+	AttackRate = 2,
+	Armor = 3,
+	Range = 4,
+	Speed = 5,
+	FlightTime = 6,
+	SplashRadius = 7,
+	Hunting = 8,
+	Woodcutting = 9,
+	GoldMining = 10,
+	Farming = 11,
+	StoneMining = 12,
+	IronMining = 13,
+	BuildTime = 14,
+	ConversionResistance = 15,
+	Fishing = 16,
+	HighGround = 19,
+	Population = 20,
+	Costs = 22
+};
+
+std::optional<sim::Work> find_work(BonusKind kind)
+{
+	switch (kind)
+	{
+	case BonusKind::Hunting: return sim::Work::Hunting;
+	case BonusKind::Woodcutting: return sim::Work::Woodcutting;
+	case BonusKind::GoldMining: return sim::Work::GoldMining;
+	case BonusKind::Farming: return sim::Work::Farming;
+	case BonusKind::StoneMining: return sim::Work::StoneMining;
+	case BonusKind::IronMining: return sim::Work::IronMining;
+	case BonusKind::Fishing: return sim::Work::Fishing;
+	default: return std::nullopt;
+	}
+}
+
+// returns whether it makes a difference for this type
+bool add_bonus(sim::Bonus& bonus, BonusKind kind, uint32_t percentage, const sim::EntityType& type)
+{
+	const auto add_gain = [&](sim::Stat stat) { bonus.gains[std::size_t(stat)] += percentage; };
+	switch (kind)
+	{
+	case BonusKind::Attack: add_gain(sim::Stat::Damage); return type.damage > 0;
+	case BonusKind::HitPoints: add_gain(sim::Stat::HitPoints); return type.hit_points > 0;
+	case BonusKind::AttackRate: bonus.attack_rate += percentage; return type.damage > 0;
+	case BonusKind::Armor:
+		for (std::size_t i = 0; i < sim::weapon_count; i++) bonus.gains[std::size_t(sim::Stat::Armor) + i] += percentage;
+		return type.hit_points > 0;
+	case BonusKind::Range: add_gain(sim::Stat::Range); return type.attack_range > sim::Fixed() && (type.damage > 0 || type.converts);
+	case BonusKind::Speed: add_gain(sim::Stat::Speed); return type.speed > sim::Fixed();
+	case BonusKind::FlightTime: bonus.ammunition += percentage; return type.ammunition > 0;
+	case BonusKind::SplashRadius: bonus.splash_radius += percentage; return type.damage > 0 && type.splash_radius > sim::Fixed();
+	case BonusKind::BuildTime: bonus.time_reduction = std::min(bonus.time_reduction + percentage, 100u); return true;
+	case BonusKind::Costs: bonus.cost_reduction = std::min(bonus.cost_reduction + percentage, 100u); return true;
+	default: return false;
+	}
+}
+
+// the positions of the objects in a set and those that continue it
+std::vector<uint32_t> find_types(const GameData& data, uint32_t set_number)
+{
+	std::vector<uint32_t> types;
+	std::set<uint32_t> visited;
+	while (set_number != 0 && visited.insert(set_number).second)
+	{
+		const auto set = std::ranges::find(data.unit_sets, set_number, &formats::UnitSetEntry::number);
+		if (set == data.unit_sets.end()) break;
+		for (uint32_t i = 0; i < data.objects.size(); i++)
+		{
+			const formats::ObjectEntry& object = data.objects[i];
+			if (object.name.empty()) continue;
+			if (std::ranges::contains(set->families, object.family_index) || std::ranges::contains(set->object_ids, object.id)) types.push_back(i);
+		}
+		set_number = set->next;
+	}
+	return types;
+}
+
+GameCivilization make_civilization(const GameData& data, const sim::Rules& rules, const formats::CivilizationFile& file)
+{
+	GameCivilization civilization{.name = file.name, .period = {}, .first_epoch = 0, .last_epoch = 0, .bonuses = {}, .descriptions = {}};
+	for (uint32_t group_index = 0; group_index < data.bonus_groups.size(); group_index++)
+	{
+		const formats::BonusGroupEntry& group = data.bonus_groups[group_index];
+		std::vector<uint32_t> types;
+		std::string description;
+		for (const formats::CivilizationBonus& entry : file.bonuses)
+		{
+			const formats::BonusGroupEntry::Bonus& bonus = group.bonuses[entry.bonus];
+			if (entry.group != group_index || !(bonus.amount > 0.0f && bonus.amount <= 1.0f)) continue;
+			const BonusKind kind = BonusKind(entry.bonus);
+			const uint32_t percentage = uint32_t(std::lround(bonus.amount * 100.0f));
+			bool has_effect = true;
+			if (const std::optional<sim::Work> work = find_work(kind)) civilization.bonuses.gathering[std::size_t(*work)] += percentage;
+			else if (kind == BonusKind::ConversionResistance) civilization.bonuses.conversion_resistance += percentage;
+			else if (kind == BonusKind::HighGround) civilization.bonuses.high_ground += percentage;
+			else if (kind == BonusKind::Population) civilization.bonuses.population += percentage;
+			else
+			{
+				if (types.empty()) types = find_types(data, group.unit_set);
+				has_effect = false;
+				for (const uint32_t type : types)
+				{
+					const bool is_better = add_bonus(civilization.bonuses.types[type], kind, percentage, rules.types[type]);
+					if (is_better && std::ranges::contains(rules.techs, std::optional(type), &sim::Tech::type)) has_effect = true;
+				}
+			}
+			if (!has_effect) continue;
+			description += std::format("{}{} {}%", description.empty() ? "" : ", ", data.get_text(first_bonus_string_id + entry.bonus, "?"), percentage);
+		}
+		if (description.empty()) continue;
+		// such as "Civ - Economy"
+		constexpr std::string_view prefix = "Civ - ";
+		std::string name = data.get_text(group.name_string_id, "?");
+		if (name.starts_with(prefix)) name.erase(0, prefix.size());
+		civilization.descriptions.push_back(std::format("{}: {}", name, description));
+	}
+	return civilization;
+}
+} // namespace
+
+std::vector<GameCivilization> make_civilizations(const GameData& data, const sim::Rules& rules)
+{
+	std::vector<GameCivilization> civilizations;
+	for (const formats::PremadeCivilizationEntry& entry : data.premade_civilizations)
+	{
+		if (entry.number == 0 || entry.number > file_names.size()) continue;
+		const std::string path = std::format("civilizations/{}.civ", file_names[entry.number - 1]);
+		if (!data.archive.find(path)) continue;
+		GameCivilization civilization = make_civilization(data, rules, formats::read_civilization(data.read_file(path)));
+		civilization.name = data.get_text(entry.name_string_id, civilization.name);
+		civilization.period = data.get_text(entry.period_string_id, "");
+		const auto period = std::ranges::find(periods, entry.period_string_id, &Period::string_id);
+		civilization.first_epoch = period == periods.end() ? 0 : period->first_epoch;
+		civilization.last_epoch = period == periods.end() ? uint32_t(data.epochs.size()) : period->last_epoch;
+		civilizations.push_back(std::move(civilization));
+	}
+	return civilizations;
+}
+
+std::vector<uint32_t> choose_civilizations(const std::vector<GameCivilization>& civilizations, std::optional<uint32_t> first, uint32_t player_count, uint32_t epoch, uint32_t seed)
+{
+	std::vector<uint32_t> chosen;
+	if (first) chosen.push_back(*first);
+	if (civilizations.empty()) return chosen;
+	uint32_t state = seed;
+	// the same on every machine
+	const auto get_random = [&](std::size_t count)
+	{
+		state = state * 1664525 + 1013904223;
+		return std::size_t(state >> 16) % count;
+	};
+	const auto is_suitable = [&](uint32_t i) { return civilizations[i].first_epoch <= epoch && epoch <= civilizations[i].last_epoch; };
+	while (chosen.size() < player_count)
+	{
+		std::vector<uint32_t> candidates;
+		for (const bool has_to_suit : {true, false})
+		{
+			for (uint32_t i = 0; i < civilizations.size() && (has_to_suit || candidates.empty()); i++)
+			{
+				if (!std::ranges::contains(chosen, i) && (!has_to_suit || is_suitable(i))) candidates.push_back(i);
+			}
+		}
+		if (candidates.empty()) candidates.push_back(uint32_t(get_random(civilizations.size())));
+		chosen.push_back(candidates[get_random(candidates.size())]);
+	}
+	return chosen;
+}
+} // namespace app

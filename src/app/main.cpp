@@ -254,7 +254,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	std::optional<app::SkirmishSettings> skirmish_settings;
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, save_directory, skirmish_settings, updates);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, rules, save_directory, skirmish_settings, updates);
 		menu = new_menu.get();
 		game_view = nullptr;
 		viewer = std::move(new_menu);
@@ -262,7 +262,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	const bool starts_with_menu = options.map_name.empty() && options.model_name.empty();
 	if (!options.map_name.empty())
 	{
-		app::Match match = app::make_match(data, options.map_name);
+		app::Match match = app::make_match(data, rules, options.map_name);
 		app::GameView::Start start = make_start(options);
 		start.has_fog = start.has_fog && match.has_fog;
 		std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, rules, std::move(match), std::move(start));
@@ -302,7 +302,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 			if (skirmish) skirmish_settings = skirmish;
 			app::GameView::Start start{.save_directory = save_directory};
 			if (saved_game) start.saved_game = app::load_replay(*saved_game);
-			app::Match match = saved_game ? app::make_match(data, start.saved_game->map_name) : app::make_skirmish(*skirmish);
+			app::Match match = saved_game ? app::make_match(data, rules, start.saved_game->map_name) : app::make_skirmish(*skirmish, rules);
 			start.has_fog = match.has_fog;
 			std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, rules, std::move(match), std::move(start));
 			menu = nullptr;
@@ -421,7 +421,7 @@ int check_replay(const app::Options& options)
 	const app::GameData data(get_game_directory(options));
 	const app::GameRules rules(data);
 	const sim::Replay replay = app::load_replay(*options.check_replay_path);
-	const std::optional<sim::Replay::Checkpoint> difference = sim::find_difference(app::make_setup(app::make_match(data, replay.map_name), rules), replay);
+	const std::optional<sim::Replay::Checkpoint> difference = sim::find_difference(app::make_setup(app::make_match(data, rules, replay.map_name), rules), replay);
 	if (difference)
 	{
 		std::fprintf(stderr, "The game differs after %llu ticks\n", static_cast<unsigned long long>(difference->tick_count));
@@ -458,7 +458,7 @@ void simulate(const app::Options& options)
 {
 	const app::GameData data(get_game_directory(options));
 	const app::GameRules rules(data);
-	app::Match match = app::make_match(data, options.map_name);
+	app::Match match = app::make_match(data, rules, options.map_name);
 	sim::Recorder game(app::make_setup(match, rules), match.name);
 	const uint64_t tick_count = uint64_t(*options.simulated_seconds) * uint64_t(sim::ticks_per_second);
 	const uint64_t print_interval = std::max<uint64_t>(tick_count / 10, 1);

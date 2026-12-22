@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -52,6 +53,47 @@ struct Improvement
 	std::array<uint32_t, stat_count> gains{};
 	// for the first level, in percent of what the unit costs; the second one costs twice as much, and so on
 	std::array<uint32_t, stat_count> costs{};
+};
+
+// what a civilization does better than others with a type of unit or building, in percent
+struct Bonus
+{
+	// by Stat
+	std::array<uint32_t, stat_count> gains{};
+	uint32_t attack_rate = 0;
+	uint32_t splash_radius = 0;
+	// attacks until it has to go back, and how fast it gets them again
+	uint32_t ammunition = 0;
+	uint32_t cost_reduction = 0;
+	uint32_t time_reduction = 0;
+};
+
+// what workers do to get resources
+enum class Work : uint8_t
+{
+	// and collecting what grows on its own
+	Hunting,
+	Farming,
+	Fishing,
+	Woodcutting,
+	StoneMining,
+	GoldMining,
+	IronMining
+};
+constexpr std::size_t work_count = 7;
+
+// all of it in percent; without any, a player is like everybody else
+struct Civilization
+{
+	// by type
+	std::map<uint32_t, Bonus> types;
+	// by Work, how much faster it goes
+	std::array<uint32_t, work_count> gathering{};
+	uint32_t population = 0;
+	// how much longer it takes to convert its units
+	uint32_t conversion_resistance = 0;
+	// more damage for units on land that stand higher than their target
+	uint32_t high_ground = 0;
 };
 
 // what something does to those around it

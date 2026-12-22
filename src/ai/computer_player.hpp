@@ -32,6 +32,9 @@ private:
 		std::vector<sim::EntityId> idle_workers;
 		std::array<std::vector<sim::EntityId>, sim::resource_count> gatherers;
 		std::vector<sim::EntityId> soldiers;
+		std::vector<sim::EntityId> docks;
+		std::vector<sim::EntityId> fishing_boats;
+		std::vector<sim::EntityId> warships;
 		std::vector<sim::EntityId> buildings;
 		std::vector<sim::EntityId> unfinished_buildings;
 		// where the town is
@@ -63,6 +66,8 @@ private:
 	void train_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void improve_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void fight(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	void sail(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	std::optional<sim::Vec2> find_dock_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around);
 	bool is_saving(const sim::World& world) const;
 	bool can_pay(const sim::Tech& tech) const;
 	void pay(const sim::Tech& tech);

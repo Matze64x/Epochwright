@@ -33,6 +33,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
   skirmish:<numbers>` with a certain skirmish, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables.
+  Saved games are replays that are run again, so they only work as long as the rules and the computer player don't change.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
 Add a library (own directory, own CMake target) when its first code exists, not before. The simulation stays
@@ -69,6 +70,9 @@ To see how the computer plays without watching, let it play against itself; the 
 ```sh
 ./build/release/src/app/engine --simulate 1800 --map skirmish:1,0,70,2,0,0,1,1
 ```
+
+`--input <file>` plays mouse and keyboard events and takes screenshots at given frames (see `input_script.hpp`), to check the
+interface; add `--mute`, and `--saves <directory>` to stay out of the user's saved games. Run only one window at a time then.
 
 Always run the app with a timeout (`timeout -k 5 40 ...`). Present with mailbox, not FIFO: on Wayland a FIFO present blocks
 for as long as the window isn't visible, which freezes the whole process.

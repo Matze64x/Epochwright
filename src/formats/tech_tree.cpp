@@ -17,6 +17,7 @@ constexpr std::size_t gold_offset = 136;
 constexpr std::size_t iron_offset = 144;
 constexpr std::size_t food_offset = 148;
 constexpr std::size_t duration_offset = 152;
+constexpr std::size_t object_id_offset = 172;
 constexpr std::size_t button_id_offset = 176;
 
 TechEntry read_tech(ByteReader& reader)
@@ -34,6 +35,9 @@ TechEntry read_tech(ByteReader& reader)
 	tech.costs.gold = read_u32_at(gold_offset);
 	tech.costs.iron = read_u32_at(iron_offset);
 	tech.duration_ms = read_u32_at(duration_offset);
+	// research has either of the two
+	const uint32_t object_id = read_u32_at(object_id_offset);
+	if (object_id != 0 && object_id != 0xffffffff) tech.object_id = object_id;
 	tech.button_id = read_u32_at(button_id_offset);
 	// one at a time, so that a wrong count runs into the end of the data instead of allocating memory for it
 	const uint32_t producer_count = reader.read_u32();

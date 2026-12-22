@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -31,7 +32,9 @@ struct TechEntry
 	ResourceCosts costs;
 	// how long it takes to build, train or research
 	uint32_t duration_ms;
-	// its entry in dbbuttons
+	// the ObjectEntry::id of what it creates; none for research
+	std::optional<uint32_t> object_id;
+	// its entry in the button table
 	uint32_t button_id;
 	// the ObjectEntry::id of those that offer it, such as the barracks for its soldiers
 	std::vector<uint32_t> producer_ids;

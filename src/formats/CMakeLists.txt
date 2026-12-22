@@ -1,8 +1,12 @@
 add_library(formats STATIC
 	byte_reader.cpp
 	byte_reader.hpp
+	button_table.cpp
+	button_table.hpp
 	cem.cpp
 	cem.hpp
+	color_table.cpp
+	color_table.hpp
 	damage_tables.cpp
 	damage_tables.hpp
 	dcl.cpp
@@ -22,6 +26,8 @@ add_library(formats STATIC
 	ssa.hpp
 	sst.cpp
 	sst.hpp
+	string_table.cpp
+	string_table.hpp
 	tech_tree.cpp
 	tech_tree.hpp
 	terrain_table.cpp

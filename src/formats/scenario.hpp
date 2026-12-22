@@ -31,6 +31,9 @@ struct TerrainMap
 	float get_corner_height(uint32_t x, uint32_t y) const { return corner_heights[std::size_t(y) * (size + 1) + x]; }
 };
 
+// a map without any heights that has the same terrain everywhere
+TerrainMap make_flat_terrain(uint32_t width, uint32_t height, uint8_t terrain_index);
+
 // something that stands on the map, such as a tree, a building or a unit
 struct MapObject
 {

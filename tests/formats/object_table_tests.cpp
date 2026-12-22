@@ -81,6 +81,7 @@ TEST_CASE("an object table has the confirmed columns")
 	CHECK(entries[1].sight_range == 4.0f);
 	CHECK(entries[1].attack_interval_seconds == 2.0f);
 	CHECK(entries[1].speed == 0.75f);
+	CHECK(!entries[1].accepts_all_resources);
 	CHECK(entries[1].turn_rate == 3.5f);
 	CHECK(entries[1].weapon_type == formats::WeaponType::Pierce);
 	CHECK(entries[1].attack_damage == 8);

@@ -36,6 +36,8 @@ constexpr std::size_t collision_radius_offset = 516;
 constexpr std::size_t tech_id_offset = 888;
 
 constexpr uint32_t no_reference = 0xffffffff;
+// marks the buildings that accept every resource, in the column of the resource type
+constexpr uint32_t all_resources = 1;
 
 std::optional<uint32_t> to_reference(uint32_t value)
 {
@@ -52,8 +54,7 @@ std::optional<WeaponType> to_weapon_type(uint32_t value)
 
 std::optional<ResourceType> to_resource_type(uint32_t value)
 {
-	// 1 marks the buildings that accept every resource
-	if (value <= 1) return std::nullopt;
+	if (value <= all_resources) return std::nullopt;
 	if (value > uint32_t(ResourceType::Iron)) throw FormatError(std::format("An object has the unknown resource type {}", value));
 	return ResourceType(value);
 }
@@ -84,6 +85,7 @@ std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
 		entry.ai_script_name = read_at(ai_script_name_offset).read_padded_string(ai_script_name_byte_size);
 		entry.tile_count = read_at(tile_count_offset).read_u32();
 		entry.resource_type = to_resource_type(read_at(resource_type_offset).read_u32());
+		entry.accepts_all_resources = read_at(resource_type_offset).read_u32() == all_resources;
 		entry.resource_amount = read_at(resource_amount_offset).read_f32();
 		entry.population = read_at(population_offset).read_u32();
 		entry.name_string_id = read_at(name_string_id_offset).read_u32();

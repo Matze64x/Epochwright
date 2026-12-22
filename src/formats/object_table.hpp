@@ -55,6 +55,8 @@ struct ObjectEntry
 	// what can be gathered from it, and how much; buildings that accept only this resource have it with an amount of 0
 	std::optional<ResourceType> resource_type;
 	float resource_amount;
+	// a building that every resource can be brought to
+	bool accepts_all_resources;
 	// how much of the population limit it takes up
 	uint32_t population;
 	// its name for the player, in the game's Language.dll

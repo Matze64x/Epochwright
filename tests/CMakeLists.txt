@@ -11,7 +11,9 @@ include(Catch)
 add_executable(formats_tests
 	formats/byte_writer.cpp
 	formats/byte_writer.hpp
+	formats/button_table_tests.cpp
 	formats/cem_tests.cpp
+	formats/color_table_tests.cpp
 	formats/damage_tables_tests.cpp
 	formats/dcl_tests.cpp
 	formats/graphics_table_tests.cpp
@@ -21,6 +23,7 @@ add_executable(formats_tests
 	formats/scenario_tests.cpp
 	formats/ssa_tests.cpp
 	formats/sst_tests.cpp
+	formats/string_table_tests.cpp
 	formats/table_helpers.cpp
 	formats/table_helpers.hpp
 	formats/tech_tree_tests.cpp

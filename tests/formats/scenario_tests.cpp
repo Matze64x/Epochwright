@@ -172,6 +172,15 @@ TEST_CASE("the sides of a map can have any ratio")
 	}
 }
 
+TEST_CASE("a flat map has the same cells as one that is read")
+{
+	const formats::TerrainMap flat = formats::make_flat_terrain(5, 2, 7);
+	const formats::TerrainMap map = formats::read_scenario(make_scenario({.width = 5, .height = 2, .repeated_width = 5})).terrain;
+	REQUIRE(flat.size == map.size);
+	for (std::size_t i = 0; i < map.terrain_indices.size(); i++) CHECK((flat.terrain_indices[i] == 7) == (map.terrain_indices[i] != formats::TerrainMap::no_terrain));
+	CHECK(flat.corner_heights.size() == map.corner_heights.size());
+}
+
 TEST_CASE("an invalid map is rejected")
 {
 	CHECK_THROWS_AS(formats::read_scenario(make_scenario({.width = 0, .repeated_width = 0})), formats::FormatError);

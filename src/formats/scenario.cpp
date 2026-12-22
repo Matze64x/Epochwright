@@ -231,6 +231,19 @@ std::vector<MapObject> read_objects(std::span<const std::byte> data, const Terra
 }
 } // namespace
 
+TerrainMap make_flat_terrain(uint32_t width, uint32_t height, uint8_t terrain_index)
+{
+	TerrainMap map{.width = width, .height = height, .size = width + height, .terrain_indices = {}, .corner_heights = {}};
+	map.terrain_indices.assign(std::size_t(map.size) * map.size, TerrainMap::no_terrain);
+	map.corner_heights.assign((std::size_t(map.size) + 1) * (map.size + 1), 0.0f);
+	for (uint32_t y = 0; y < map.size; y++)
+	{
+		const Range row = get_cell_row(width, height, y);
+		for (int64_t x = row.first; x <= row.last; x++) map.terrain_indices[std::size_t(y) * map.size + std::size_t(x)] = terrain_index;
+	}
+	return map;
+}
+
 Scenario read_scenario(std::span<const std::byte> data)
 {
 	const std::vector<Chunk> chunks = find_chunks(data);

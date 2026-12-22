@@ -31,7 +31,8 @@ void append_tech(std::vector<std::byte>& data, std::string_view name, uint32_t i
 	append_u32(record, 40);
 	append_u32(record, 50);
 	append_u32(record, 32000);
-	append_padding(record, 176);
+	append_padding(record, 172);
+	append_u32(record, id == 1071 ? 34 : 0xffffffff);
 	append_u32(record, 249);
 	append_padding(record, 264);
 	append_u32(record, producer_ids.size());
@@ -72,6 +73,8 @@ TEST_CASE("a tech tree has the techs of every epoch")
 	CHECK(tech.costs.iron == 40);
 	CHECK(tech.costs.food == 50);
 	CHECK(tech.duration_ms == 32000);
+	CHECK(tech.object_id == 34);
+	CHECK(!epochs[1].advance.object_id);
 	CHECK(tech.button_id == 249);
 	CHECK(tech.producer_ids == std::vector<uint32_t>{32, 480});
 }

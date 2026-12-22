@@ -93,6 +93,27 @@ fields, then a count and as many object numbers:
 
 The name, tech number, epochs, button and producers of all 652 techs in the converter's log agree with this.
 
+## dbbuttons
+
+The buttons of the game's command panel, 1309 records of 224 bytes:
+
+| Offset | Contents |
+|---|---|
+| 0 | name, 100 bytes with a terminating zero |
+| 100 | path of the icon, 100 bytes with a terminating zero |
+| 204 | button number |
+| 216 | position in the panel, or -1 if it is not shown |
+
+## dbcolortable
+
+69 records of 168 bytes: the name in 100 bytes, the color's number, the record's index, then red, green and blue as floats from 0 to 1.
+More colors follow, which are not known yet. The first 16 colors are those of the players.
+
+## dbstartingresources
+
+6 records of 132 bytes: the name in 100 bytes, a number, the record's index and a string resource, then what each player starts with in
+an order that is only assumed: food, wood, gold, stone and iron. "Standard - Low" has 500, 400, 630, 0 and 0.
+
 ## dbterrain
 
 What the ground looks like. The count, then per entry the path of its texture, as a length and as many characters without a

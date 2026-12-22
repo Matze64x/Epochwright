@@ -21,7 +21,7 @@
    - radius
    - per vertex: position (3), normal (3, not always of unit length), texture coordinates (2)
    - per attachment point: position (3)
-   - a 4x4 matrix, mostly the identity
+   - a 4x4 matrix, row by row: where a part is in the model that it belongs to. It is the identity for whole models.
    - lower and upper bound (3 each)
 8. The parts, each a complete model with its own header
 
@@ -29,7 +29,7 @@ A `player color` material is tinted in the owner's color; its texture is mostly 
 
 Models are animated by replacing all vertices, so each file is one animation. The height is the third coordinate. Names carry
 meaning: an attachment point `light_<r>_<g>_<b>_...` is a blinking light, `attack` the place that shots come from, and a
-part `orbital_cw_...` turns on its own.
+part `orbital_cw_375_1` turns on its own, here clockwise by 375 degrees per second (`ccw` is the other way), around its third axis.
 
 Three models end with 12 or 24 more bytes, which repeat their bounds.
 

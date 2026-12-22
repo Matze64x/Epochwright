@@ -2,7 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <cmath>
 #include <span>
+#include <string_view>
+
+#include <glm/gtc/type_ptr.hpp>
 
 #include "render/multisampling.hpp"
 #include "render/texture_upload.hpp"
@@ -27,11 +32,12 @@ struct PushConstants
 	uint32_t first_vertex;
 	uint32_t vertex_count;
 	uint32_t frame_count;
-	uint32_t has_player_color;
+	// 1 for the player's color, 2 for coverage
+	uint32_t flags;
 	glm::vec3 player_color;
 	uint32_t shadow_map_id;
 	uint32_t shadow_map_generation;
-	uint32_t has_coverage;
+	float seconds;
 };
 static_assert(sizeof(PushConstants) == 128);
 
@@ -48,6 +54,22 @@ struct GpuInstance
 };
 static_assert(sizeof(GpuInstance) == 76);
 static_assert(sizeof(formats::CemVertex) == 32);
+
+// after that many seconds everything has turned a whole number of times, as the speeds are whole degrees per second
+constexpr float turn_period = 360.0f;
+
+// The names of parts that turn on their own tell the direction and the degrees per second, such as "orbital_cw_375_1".
+float get_turn_speed(std::string_view name)
+{
+	constexpr std::string_view clockwise = "orbital_cw_";
+	constexpr std::string_view counterclockwise = "orbital_ccw_";
+	const bool is_clockwise = name.starts_with(clockwise);
+	if (!is_clockwise && !name.starts_with(counterclockwise)) return 0.0f;
+	name.remove_prefix(is_clockwise ? clockwise.size() : counterclockwise.size());
+	int degrees = 0;
+	std::from_chars(name.data(), name.data() + name.size(), degrees);
+	return glm::radians(float(is_clockwise ? -degrees : degrees));
+}
 } // namespace
 
 void ModelRenderer::declare_resources(vkte::ResourceDeclarations& declarations, vkte::MemoryManager& memory_manager, const vkte::FrameSettings& frame_settings)
@@ -90,7 +112,7 @@ uint32_t ModelRenderer::add_model(vkte::MemoryManager& memory_manager, const Mod
 		for (const formats::PixelImage& image : asset.texture->levels.at(0)) model.textures.push_back(add_texture(memory_manager, "model texture", image));
 	}
 	Geometry geometry;
-	add_draws(asset.model, model, geometry);
+	add_draws(asset.model, {}, model, geometry);
 	if (!model.draws.empty())
 	{
 		model.vertex_buffer = add_buffer(memory_manager, "model vertices", geometry.vertices, vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
@@ -158,9 +180,9 @@ void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory
 	draw_models(engine, memory_manager, cb, view, shadow_map, sample_count, false);
 }
 
-void ModelRenderer::draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, vkte::BufferHandle shadow_map) const
+void ModelRenderer::draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, const glm::mat4& light_view_projection, vkte::BufferHandle shadow_map) const
 {
-	draw_models(engine, memory_manager, cb, ModelView{.view_projection = view_projection}, shadow_map, vk::SampleCountFlagBits::e1, true);
+	draw_models(engine, memory_manager, cb, ModelView{.view_projection = light_view_projection, .seconds = view.seconds}, shadow_map, vk::SampleCountFlagBits::e1, true);
 }
 
 void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, bool only_shadows) const
@@ -191,11 +213,11 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 				.first_vertex = draw.first_vertex,
 				.vertex_count = draw.vertex_count,
 				.frame_count = draw.frame_count,
-				.has_player_color = draw.has_player_color ? 1u : 0u,
+				.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u),
 				.player_color = view.player_color,
 				.shadow_map_id = shadow_map.id,
 				.shadow_map_generation = shadow_map.generation,
-				.has_coverage = has_coverage ? 1u : 0u
+				.seconds = std::fmod(view.seconds, turn_period)
 			};
 			cb.pushConstants(engine.get_pipeline_layout(used_pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
 			cb.drawIndexed(draw.index_count, instance_count, draw.first_index, int32_t(draw.vertex_offset), first_instance);
@@ -203,14 +225,33 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 	}
 }
 
-void ModelRenderer::add_draws(const formats::CemModel& part, Model& model, Geometry& geometry) const
+void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm::mat4> parent_transforms, Model& model, Geometry& geometry) const
 {
+	std::vector<glm::mat4> transforms;
+	for (std::size_t i = 0; i < part.frames.size(); i++)
+	{
+		// the whole model's are the identity
+		transforms.push_back(parent_transforms.empty() ? glm::mat4(1.0f) : parent_transforms[i % parent_transforms.size()] * glm::transpose(glm::make_mat4(part.frames[i].transform.data())));
+	}
 	if (!part.levels.empty() && !part.frames.empty())
 	{
 		const uint32_t first_index = uint32_t(geometry.indices.size());
-		const uint32_t first_vertex = uint32_t(geometry.vertices.size());
 		geometry.indices.insert(geometry.indices.end(), part.levels[0].begin(), part.levels[0].end());
-		for (const formats::CemFrame& frame : part.frames) geometry.vertices.insert(geometry.vertices.end(), frame.vertices.begin(), frame.vertices.end());
+		const auto to_array = [](glm::vec3 v) { return formats::CemVector{v.x, v.y, v.z}; };
+		// around its own third axis
+		const glm::vec3 axis(transforms[0][2]);
+		geometry.vertices.push_back({.position = to_array(glm::vec3(transforms[0][3])), .normal = to_array(axis / std::max(glm::length(axis), 1e-6f)), .texture_coordinates = {get_turn_speed(part.name), 0.0f}});
+		const uint32_t first_vertex = uint32_t(geometry.vertices.size());
+		for (std::size_t i = 0; i < part.frames.size(); i++)
+		{
+			const glm::mat3 rotation(transforms[i]);
+			for (formats::CemVertex vertex : part.frames[i].vertices)
+			{
+				vertex.position = to_array(glm::vec3(transforms[i] * glm::vec4(glm::make_vec3(vertex.position.data()), 1.0f)));
+				vertex.normal = to_array(rotation * glm::make_vec3(vertex.normal.data()));
+				geometry.vertices.push_back(vertex);
+			}
+		}
 		for (const formats::CemMaterial& material : part.materials)
 		{
 			const formats::CemMaterial::TriangleRange& range = material.ranges.at(0);
@@ -227,6 +268,6 @@ void ModelRenderer::add_draws(const formats::CemModel& part, Model& model, Geome
 			});
 		}
 	}
-	for (const formats::CemModel& child : part.parts) add_draws(child, model, geometry);
+	for (const formats::CemModel& child : part.parts) add_draws(child, transforms, model, geometry);
 }
 } // namespace render

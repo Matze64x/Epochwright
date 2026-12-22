@@ -42,6 +42,7 @@ render::View ModelViewer::get_view(vk::Extent2D resolution) const
 {
 	render::View current_view{.model = view, .terrain = {}};
 	current_view.model.instances = std::span(&instance, 1);
+	current_view.model.seconds = float(ImGui::GetTime());
 	current_view.model.view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height));
 	return current_view;
 }

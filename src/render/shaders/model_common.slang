@@ -29,19 +29,27 @@ namespace model
 		public vkte.BufferHandle vertices;
 		public vkte.ImageHandle texture;
 		public vkte.BufferHandle instances;
-		// the animation frames follow one another
+		// the animation frames follow one another; the vertex before them tells how all of it turns
 		public uint first_vertex;
 		public uint vertex_count;
 		public uint frame_count;
-		public uint has_player_color;
+		public uint flags;
 		public float3 player_color;
 		// light.ShadowMap
 		public vkte.BufferHandle shadow_map;
-		// whether the alpha that is written tells how much of the pixel is covered
-		public uint has_coverage;
+		public float seconds;
 	};
 
 	public static const float alpha_threshold = 0.5;
+	// PushConstants::flags
+	public static const uint has_player_color = 1;
+	// the alpha that is written tells how much of the pixel is covered
+	public static const uint has_coverage = 2;
+
+	float3 turn(float3 v, float3 axis, float angle)
+	{
+		return v * cos(angle) + cross(axis, v) * sin(angle) + axis * dot(axis, v) * (1.0 - cos(angle));
+	}
 
 	public struct Varyings
 	{
@@ -73,8 +81,17 @@ namespace model
 		const vkte.RWBuffer<Vertex> vertices = vkte.get_buffer<Vertex>(constants.vertices);
 		const Vertex current = vertices[constants.first_vertex + instance.frame % constants.frame_count * constants.vertex_count + vertex_index];
 		const Vertex next = vertices[constants.first_vertex + instance.next_frame % constants.frame_count * constants.vertex_count + vertex_index];
-		const float4 position = float4(lerp(current.position, next.position, instance.frame_blend), 1.0);
-		const float3 normal = lerp(current.normal, next.normal, instance.frame_blend);
+		float3 local_position = lerp(current.position, next.position, instance.frame_blend);
+		float3 normal = lerp(current.normal, next.normal, instance.frame_blend);
+		// a point on the axis, its direction, and the radians per second
+		const Vertex axis = vertices[constants.first_vertex - 1];
+		if (axis.uv.x != 0.0)
+		{
+			const float angle = axis.uv.x * constants.seconds;
+			local_position = axis.position + turn(local_position - axis.position, axis.normal, angle);
+			normal = turn(normal, axis.normal, angle);
+		}
+		const float4 position = float4(local_position, 1.0);
 		PlacedVertex vertex;
 		vertex.position = float3(dot(instance.transform[0], position), dot(instance.transform[1], position), dot(instance.transform[2], position));
 		vertex.normal = float3(dot(instance.transform[0].xyz, normal), dot(instance.transform[1].xyz, normal), dot(instance.transform[2].xyz, normal));

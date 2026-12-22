@@ -53,6 +53,8 @@ struct ModelView
 	glm::vec3 player_color{1.0f};
 	// has to exist until the frame is recorded
 	std::span<const ModelInstance> instances;
+	// how far rotors and the like have turned
+	float seconds = 0.0f;
 };
 
 // Draws any number of models, each of them any number of times, in their finest level of detail.
@@ -73,7 +75,7 @@ public:
 	void update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view);
 	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
 	// into the shadow map
-	void draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, vkte::BufferHandle shadow_map) const;
+	void draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, const glm::mat4& light_view_projection, vkte::BufferHandle shadow_map) const;
 
 private:
 	struct Draw
@@ -82,7 +84,7 @@ private:
 		uint32_t index_count;
 		// the draw's indices count from this vertex of its part
 		uint32_t vertex_offset;
-		// the frames of the draw's part follow one another
+		// the frames of the draw's part follow one another, after one vertex that tells how it turns
 		uint32_t first_vertex;
 		uint32_t vertex_count;
 		uint32_t frame_count;
@@ -121,6 +123,7 @@ private:
 	};
 
 	void draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, bool only_shadows) const;
-	void add_draws(const formats::CemModel& part, Model& model, Geometry& geometry) const;
+	// with the transforms of the parent's frames, which its parts follow
+	void add_draws(const formats::CemModel& part, std::span<const glm::mat4> parent_transforms, Model& model, Geometry& geometry) const;
 };
 } // namespace render

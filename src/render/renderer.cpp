@@ -274,7 +274,7 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	if (view.has_shadows && has_shadows)
 	{
 		shadow_map.begin(memory_manager, cb);
-		model_renderer.draw_shadows(engine, memory_manager, cb, shadow_map.get_view_projection(), shadow_buffer);
+		model_renderer.draw_shadows(engine, memory_manager, cb, view.model, shadow_map.get_view_projection(), shadow_buffer);
 		shadow_map.end(memory_manager, cb);
 	}
 

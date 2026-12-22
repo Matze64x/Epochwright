@@ -1226,7 +1226,7 @@ render::View GameView::get_view(vk::Extent2D resolution) const
 {
 	const glm::mat4 view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height));
 	return render::View{
-		.model = {.view_projection = view_projection, .instances = instances},
+		.model = {.view_projection = view_projection, .instances = instances, .seconds = elapsed_seconds},
 		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds, .brightness = fog.get_brightness()},
 		.particles = effects.get_particles(),
 		.has_shadows = true

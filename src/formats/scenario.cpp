@@ -61,11 +61,10 @@ struct Range
 	int64_t last;
 };
 
-// The map's cells are stored in rows along the second coordinate, which are cut off where the rotated map ends. These are the
-// cells of the row for a first coordinate, relative to the square that the map is in.
-Range get_cell_row(int64_t width, int64_t height, int64_t x)
+// The first coordinates of the cells in a row, which is cut off where the rotated map ends.
+Range get_cell_row(int64_t width, int64_t height, int64_t y)
 {
-	return {.first = std::max(-x, x - 2 * height + 1) + height - 1, .last = std::min(2 * width - x, x + 1) + height - 1};
+	return {.first = std::max(-y, y - 2 * height + 1) + height - 1, .last = std::min(2 * width - y, y + 1) + height - 1};
 }
 
 TerrainMap read_terrain(std::span<const std::byte> data)
@@ -84,16 +83,16 @@ TerrainMap read_terrain(std::span<const std::byte> data)
 	reader.read_bytes(cell_count * cell_heights_byte_size); // the lowest of its corners, then zeros
 	if (reader.read_u32() != map.width || reader.read_u32() != map.height) throw FormatError("The map's size changes");
 
-	const auto get_row = [&](uint32_t x) { return get_cell_row(map.width, map.height, x); };
+	const auto get_row = [&](uint32_t y) { return get_cell_row(map.width, map.height, y); };
 	map.terrain_indices.assign(std::size_t(map.size) * map.size, TerrainMap::no_terrain);
-	for (uint32_t x = 0; x < map.size; x++)
+	for (uint32_t y = 0; y < map.size; y++)
 	{
-		const Range row = get_row(x);
-		for (int64_t y = row.first; y <= row.last; y++)
+		const Range row = get_row(y);
+		for (int64_t x = row.first; x <= row.last; x++)
 		{
 			const uint8_t terrain_index = reader.read_u8();
 			if (terrain_index == TerrainMap::no_terrain) throw FormatError("The map has a cell without terrain");
-			map.terrain_indices[std::size_t(y) * map.size + x] = terrain_index;
+			map.terrain_indices[std::size_t(y) * map.size + std::size_t(x)] = terrain_index;
 			reader.read_u8(); // which of its corners are above the water
 		}
 	}
@@ -101,14 +100,14 @@ TerrainMap read_terrain(std::span<const std::byte> data)
 	constexpr std::size_t corner_byte_size = 5;
 	if (reader.get_remaining() < corner_count * corner_byte_size) throw FormatError("The map has too few corners");
 	map.corner_heights.assign((std::size_t(map.size) + 1) * (map.size + 1), 0.0f);
-	for (uint32_t x = 0; x <= map.size; x++)
+	for (uint32_t y = 0; y <= map.size; y++)
 	{
 		// the corners of the cells on both sides
-		const Range before = get_row(x == 0 ? 0 : x - 1);
-		const Range after = get_row(x == map.size ? x - 1 : x);
-		for (int64_t y = std::min(before.first, after.first); y <= std::max(before.last, after.last) + 1; y++)
+		const Range before = get_row(y == 0 ? 0 : y - 1);
+		const Range after = get_row(y == map.size ? y - 1 : y);
+		for (int64_t x = std::min(before.first, after.first); x <= std::max(before.last, after.last) + 1; x++)
 		{
-			map.corner_heights[std::size_t(y) * (map.size + 1) + x] = reader.read_f32();
+			map.corner_heights[std::size_t(y) * (map.size + 1) + std::size_t(x)] = reader.read_f32();
 			reader.read_u8(); // a shade that belongs to a terrain type, perhaps for the minimap
 		}
 	}

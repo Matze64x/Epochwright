@@ -89,18 +89,18 @@ TEST_CASE("a scenario has a rotated map")
 	const uint8_t none = formats::TerrainMap::no_terrain;
 	// the cells, one line per second coordinate
 	CHECK(map.terrain_indices == std::vector<uint8_t>{
-		0, 2, none,
-		1, 3, 5,
-		none, 4, 6
+		0, 1, none,
+		2, 3, 4,
+		none, 5, 6
 	});
 	CHECK(map.corner_heights == std::vector<float>{
-		0.0f, 3.0f, 7.0f, 0.0f,
-		1.0f, 4.0f, 8.0f, 11.0f,
-		2.0f, 5.0f, 9.0f, 12.0f,
-		0.0f, 6.0f, 10.0f, 13.0f
+		0.0f, 1.0f, 2.0f, 0.0f,
+		3.0f, 4.0f, 5.0f, 6.0f,
+		7.0f, 8.0f, 9.0f, 10.0f,
+		0.0f, 11.0f, 12.0f, 13.0f
 	});
-	CHECK(map.get_terrain_index(1, 0) == 2);
-	CHECK(map.get_corner_height(3, 1) == 11.0f);
+	CHECK(map.get_terrain_index(1, 0) == 1);
+	CHECK(map.get_corner_height(3, 1) == 6.0f);
 }
 
 TEST_CASE("the sides of a map can have any ratio")

@@ -19,12 +19,12 @@ The types come in the order 1, 2, 4, 3, 6, 10, 12, 5, 7, 8, 11. Only 4 is known.
 ## Terrain (type 4)
 
 The map is a rectangle of W x H, measured in diagonals of its square cells: it is rotated by 45 degrees against them, so that it is
-upright on the screen. With x and y counting the cells, it has the cells with
+upright on the screen, with north at the top. x counts the cells to the southeast and y to the northeast. It has the cells with
 
 - 0 <= x + y <= 2 W and
-- -(2 H - 1) <= y - x <= 1
+- -(2 H - 1) <= x - y <= 1
 
-which are N = 2 W H + W + H. They are stored by x and then by y, both ascending. So are the corners, which are all corners of these
+which are N = 2 W H + W + H. They are stored row by row, by y and then by x, both ascending. So are the corners, which are all corners of these
 cells: C = N + 2 (W + H) + 1.
 
 | Size | Contents |
@@ -38,5 +38,5 @@ cells: C = N + 2 (W + H) + 1.
 | 16 | not known |
 
 The water is at height 0. The flags follow from the heights: 1 if any corner is below the water, and then 2, 4, 8 and 16 for the
-corners (0, 0), (1, 0), (1, 1) and (0, 1) that are not. The shade is in the range that dbterraintype has for a kind of ground, for
+corners (0, 0), (0, 1), (1, 1) and (1, 0) that are not. The shade is in the range that dbterraintype has for a kind of ground, for
 example 40 to 47 for grass.

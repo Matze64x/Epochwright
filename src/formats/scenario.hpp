@@ -14,7 +14,7 @@ struct TerrainMap
 	static constexpr uint8_t no_terrain = 0xff;
 
 	// The map's extent along its own sides, in diagonals of a cell. The first side runs in the direction (1, 1) of the
-	// cells, the second one in the direction (-1, 1).
+	// cells, which is east, the second one in the direction (-1, 1), which is north.
 	uint32_t width = 0;
 	uint32_t height = 0;
 	// how many cells the square has in each direction

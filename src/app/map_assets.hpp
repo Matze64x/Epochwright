@@ -27,14 +27,19 @@ public:
 	// removes all models that the renderer had
 	ModelLibrary(const GameData& data, render::Renderer& renderer);
 
-	// By the position in the object table and what MapObject::look_index means. None for what can't be seen.
-	std::optional<uint32_t> find(uint32_t object, uint32_t look_index);
+	// By the position in the object table and what MapObject::look_index means. Buildings and citizens look differently in each
+	// epoch if one is given. None for what can't be seen.
+	std::optional<uint32_t> find(uint32_t object, uint32_t look_index, std::optional<uint32_t> epoch = std::nullopt);
 
 private:
 	const GameData& data;
 	render::Renderer& renderer;
+	// by graphics entry and look
 	std::map<std::pair<uint32_t, uint32_t>, std::optional<uint32_t>> models;
+	// by object and epoch, the graphics entry
+	std::map<std::pair<uint32_t, uint32_t>, uint32_t> entries_in_epochs;
 
-	std::optional<uint32_t> load(uint32_t object, uint32_t look_index);
+	uint32_t find_entry(uint32_t object, uint32_t epoch) const;
+	std::optional<uint32_t> load(uint32_t entry, uint32_t look_index);
 };
 } // namespace app

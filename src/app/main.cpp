@@ -18,11 +18,13 @@
 #include "app/game_data.hpp"
 #include "app/game_setup.hpp"
 #include "app/game_view.hpp"
+#include "app/input_script.hpp"
 #include "app/main_menu.hpp"
 #include "app/match.hpp"
 #include "app/model_viewer.hpp"
 #include "app/options.hpp"
 #include "app/replay_file.hpp"
+#include "app/sound_player.hpp"
 #include "app/ui.hpp"
 #include "render/renderer.hpp"
 #include "sim/replay.hpp"
@@ -43,7 +45,7 @@ std::filesystem::path find_game_directory(const app::Options& options)
 
 app::GameView::Start make_start(const app::Options& options)
 {
-	app::GameView::Start start{.distance = options.map_distance, .target = std::nullopt, .replay = std::nullopt, .record_path = options.record_path, .speed = options.speed};
+	app::GameView::Start start{.distance = options.map_distance, .target = std::nullopt, .replay = std::nullopt, .record_path = options.record_path, .speed = options.speed, .has_fog = !options.reveals_map};
 	if (options.map_target) start.target = glm::vec2((*options.map_target)[0], (*options.map_target)[1]);
 	if (options.replay_path) start.replay = app::load_replay(*options.replay_path);
 	return start;
@@ -53,6 +55,12 @@ void run(const app::Options& options)
 {
 	const app::GameData data(find_game_directory(options));
 	const app::GameRules rules(data);
+	std::optional<app::InputScript> input_script;
+	if (options.input_path)
+	{
+		input_script.emplace(*options.input_path);
+		app::InputScript::prepare();
+	}
 	render::RendererSettings settings;
 	settings.window_title = "engine";
 	settings.gpu_name = options.gpu_name;
@@ -62,6 +70,8 @@ void run(const app::Options& options)
 	// needs the renderer's UI, which gets the events first
 	vkte::EventHandler event_handler;
 	app::Ui ui(data, renderer);
+	app::SoundPlayer sound_player(data);
+	if (options.is_muted) sound_player.set_volume(0.0f);
 
 	std::unique_ptr<app::Viewer> viewer;
 	// what the viewer is as well while it is shown
@@ -73,7 +83,7 @@ void run(const app::Options& options)
 		viewer = std::move(new_menu);
 	};
 	const bool starts_with_menu = options.map_name.empty() && options.model_name.empty();
-	if (!options.map_name.empty()) viewer = std::make_unique<app::GameView>(renderer, ui, rules, app::make_match(data, options.map_name), make_start(options));
+	if (!options.map_name.empty()) viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, app::make_match(data, options.map_name), make_start(options));
 	else if (!options.model_name.empty()) viewer = std::make_unique<app::ModelViewer>(renderer, data.game_directory.string(), options.model_name);
 	else show_menu();
 
@@ -84,6 +94,7 @@ void run(const app::Options& options)
 	while (!quit)
 	{
 		event_handler.begin_frame();
+		if (input_script) input_script->play(drawn_frames, [&](const std::string& path) { renderer.request_screenshot(path); });
 		SDL_Event event;
 		while (SDL_PollEvent(&event))
 		{
@@ -106,7 +117,7 @@ void run(const app::Options& options)
 			if (const std::optional<app::SkirmishSettings> skirmish = menu->take_start())
 			{
 				menu = nullptr;
-				viewer = std::make_unique<app::GameView>(renderer, ui, rules, app::make_skirmish(*skirmish), app::GameView::Start());
+				viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, app::make_skirmish(*skirmish), app::GameView::Start{.has_fog = skirmish->has_fog});
 				// loading doesn't count
 				last_time = std::chrono::steady_clock::now();
 			}

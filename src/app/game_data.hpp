@@ -12,6 +12,7 @@
 #include "formats/damage_tables.hpp"
 #include "formats/graphics_table.hpp"
 #include "formats/object_table.hpp"
+#include "formats/sound_table.hpp"
 #include "formats/ssa.hpp"
 #include "formats/tech_tree.hpp"
 #include "formats/terrain_table.hpp"
@@ -34,6 +35,7 @@ struct GameData
 	std::vector<formats::TerrainEntry> terrains;
 	std::vector<formats::ButtonEntry> buttons;
 	std::vector<formats::ColorEntry> colors;
+	std::vector<formats::SoundEntry> sounds;
 	std::map<uint32_t, std::string> strings;
 
 	std::vector<std::byte> read_file(std::string_view name) const;

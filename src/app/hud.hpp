@@ -9,6 +9,7 @@
 
 #include <glm/glm.hpp>
 
+#include "app/fog_of_war.hpp"
 #include "app/game_setup.hpp"
 #include "app/ui.hpp"
 #include "formats/scenario.hpp"
@@ -23,6 +24,7 @@ public:
 	struct State
 	{
 		const sim::World& world;
+		const FogOfWar& fog;
 		sim::PlayerId player;
 		std::span<const sim::EntityId> selection;
 		// the part of the ground that is on the screen, as its corners in cells
@@ -55,6 +57,7 @@ private:
 
 	void draw_resources(const State& state);
 	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
+	void draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	void draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	std::optional<UiImage> find_icon(uint32_t tech);

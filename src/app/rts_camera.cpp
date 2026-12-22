@@ -50,9 +50,14 @@ void RtsCamera::look_at(glm::vec2 cell)
 	target = glm::clamp(glm::vec2(offset.x + offset.y, offset.y - offset.x) / 2.0f, glm::vec2(0.0f), map_extent);
 }
 
+glm::vec2 RtsCamera::get_target() const
+{
+	return map_origin + target.x * glm::vec2(1.0f, 1.0f) + target.y * glm::vec2(-1.0f, 1.0f);
+}
+
 glm::mat4 RtsCamera::get_view_projection(float aspect_ratio) const
 {
-	const glm::vec3 center(map_origin + target.x * glm::vec2(1.0f, 1.0f) + target.y * glm::vec2(-1.0f, 1.0f), 0.0f);
+	const glm::vec3 center(get_target(), 0.0f);
 	const glm::vec3 up(-1.0f / diagonal, 1.0f / diagonal, 0.0f);
 	const glm::vec3 eye = center - up * (distance * std::cos(pitch)) + glm::vec3(0.0f, 0.0f, distance * std::sin(pitch));
 	const float near_plane = std::max((eye.z - max_height) * 0.5f, 0.5f);

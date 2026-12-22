@@ -8,10 +8,13 @@
 
 #include <glm/glm.hpp>
 
+#include "app/fog_of_war.hpp"
+#include "app/game_sounds.hpp"
 #include "app/hud.hpp"
 #include "app/map_assets.hpp"
 #include "app/match.hpp"
 #include "app/rts_camera.hpp"
+#include "app/sound_player.hpp"
 #include "app/ui.hpp"
 #include "app/viewer.hpp"
 #include "sim/replay.hpp"
@@ -33,9 +36,11 @@ public:
 		// where the game is written to at the end
 		std::optional<std::string> record_path;
 		int speed = 1;
+		// whether the human only sees what is close to their own
+		bool has_fog = true;
 	};
 
-	GameView(render::Renderer& renderer, Ui& ui, const GameRules& rules, Match new_match, Start new_start);
+	GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, const GameRules& rules, Match new_match, Start new_start);
 	~GameView() override;
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
@@ -54,6 +59,9 @@ private:
 	sim::Recorder game;
 	ModelLibrary models;
 	Hud hud;
+	FogOfWar fog;
+	SoundPlayer& sound_player;
+	GameSounds sounds;
 	std::size_t next_replay_tick = 0;
 	// given in the next tick
 	std::vector<sim::Command> pending_commands;
@@ -81,6 +89,8 @@ private:
 	// whose commands the input gives
 	sim::PlayerId get_player() const;
 	bool can_command() const;
+	// adds a command that the selected ones confirm
+	void give_command(sim::Command command);
 	void move_camera(const vkte::EventHandler& event_handler, float seconds);
 	void give_commands(const vkte::EventHandler& event_handler);
 	void give_order(glm::vec2 window_position, bool attacks);
@@ -88,6 +98,8 @@ private:
 	void run_ticks(float seconds);
 	void update_instances();
 	void add_ghost();
+	// none if the type looks the same in all of them
+	std::optional<uint32_t> get_epoch(uint32_t type, sim::PlayerId player) const;
 	uint32_t get_look(const sim::Entity& entity, std::size_t id) const;
 	void select(glm::vec2 first_corner, glm::vec2 second_corner, bool add);
 	void remove_dead_from_selection();

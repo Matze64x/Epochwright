@@ -1,13 +1,19 @@
 add_executable(engine
 	game_data.cpp
 	game_data.hpp
+	fog_of_war.cpp
+	fog_of_war.hpp
 	game_setup.cpp
 	game_setup.hpp
 	main.cpp
+	game_sounds.cpp
+	game_sounds.hpp
 	game_view.cpp
 	game_view.hpp
 	hud.cpp
 	hud.hpp
+	input_script.cpp
+	input_script.hpp
 	main_menu.cpp
 	main_menu.hpp
 	map_assets.cpp
@@ -28,6 +34,8 @@ add_executable(engine
 	replay_file.hpp
 	rts_camera.cpp
 	rts_camera.hpp
+	sound_player.cpp
+	sound_player.hpp
 	ui.cpp
 	ui.hpp
 	viewer.hpp

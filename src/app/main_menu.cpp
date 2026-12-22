@@ -22,6 +22,8 @@ constexpr uint32_t resources_text = 30252;
 constexpr uint32_t epoch_text = 30255;
 constexpr uint32_t difficulty_text = 30279;
 constexpr uint32_t loading_text = 30293;
+constexpr uint32_t reveal_map_text = 30283;
+constexpr std::array<uint32_t, 2> no_yes_texts{30289, 30288};
 
 constexpr std::array<uint32_t, 4> map_kind_texts{27000, 27006, 27002, 27001};
 constexpr std::array<uint32_t, 3> difficulty_texts{30269, 30248, 30270};
@@ -173,6 +175,9 @@ void MainMenu::draw_skirmish()
 	settings.difficulty = ai::Difficulty(difficulty);
 	draw_choice(data.get_text(resources_text, "Resources"), settings.resources, uint32_t(starting_resources.size()), [&](uint32_t i) { return data.get_text(starting_resources_texts[i], starting_resources[i].name); });
 	draw_choice(data.get_text(epoch_text, "Starting Epoch"), settings.epoch, uint32_t(data.epochs.size()), [&](uint32_t i) { return data.get_epoch_name(i); });
+	uint32_t reveals_map = settings.has_fog ? 0 : 1;
+	draw_choice(data.get_text(reveal_map_text, "Reveal Map"), reveals_map, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
+	settings.has_fog = reveals_map == 0;
 	ImGui::SetCursorPosX(label_x);
 	ImGui::AlignTextToFramePadding();
 	ImGui::Text("Map number");

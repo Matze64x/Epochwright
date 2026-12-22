@@ -31,8 +31,13 @@ struct Options
 	std::optional<std::string> check_replay_path;
 	// how many times faster than usual the game runs
 	int speed = 1;
+	// shows the whole map without a fog of war
+	bool reveals_map = false;
+	bool is_muted = false;
 	// runs the match without a window for this many seconds of the game and prints how it went
 	std::optional<uint32_t> simulated_seconds;
+	// input that is given automatically, see InputScript
+	std::optional<std::string> input_path;
 	// quits after this many drawn frames, for automated checks
 	std::optional<uint32_t> frame_limit;
 	// written from the last frame before quitting, so it needs a frame limit

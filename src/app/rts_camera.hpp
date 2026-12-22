@@ -21,6 +21,9 @@ public:
 	void look_at(glm::vec2 cell);
 	// to the middle of the screen, in cells
 	void set_distance(float new_distance);
+	// the cell in the middle of the screen
+	glm::vec2 get_target() const;
+	float get_distance() const { return distance; }
 	glm::mat4 get_view_projection(float aspect_ratio) const;
 
 private:

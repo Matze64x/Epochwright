@@ -29,6 +29,9 @@ constexpr int max_ticks_per_frame = 16;
 constexpr float click_radius = 24.0f;
 constexpr float min_box_size = 6.0f;
 constexpr float start_distance = 34.0f;
+// how much of the ground around their town the player knows at first, in cells
+constexpr int64_t explored_radius = 17;
+constexpr uint64_t ticks_between_fog_updates = 5;
 // relative to how many cells they are wide
 constexpr float building_ring_size = 0.6f;
 // how much of a building is there at the start of its construction
@@ -95,7 +98,7 @@ glm::vec2 to_window(const glm::mat4& view_projection, glm::vec3 position)
 } // namespace
 
 // the map's first corner touches the side of the square that it is stored in
-GameView::GameView(render::Renderer& renderer, Ui& ui, const GameRules& rules, Match new_match, Start new_start) :
+GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, const GameRules& rules, Match new_match, Start new_start) :
 	ui(ui),
 	rules(rules),
 	match(std::move(new_match)),
@@ -105,6 +108,9 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, const GameRules& rules, M
 	game(make_setup(match, rules), match.name),
 	models(ui.get_data(), renderer),
 	hud(ui, rules, terrain, renderer),
+	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog),
+	sound_player(sound_player),
+	sounds(sound_player, ui.get_data(), game.get_world()),
 	speed(start.speed),
 	selection_model_index(renderer.add_model(make_ring()))
 {
@@ -115,10 +121,16 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, const GameRules& rules, M
 	{
 		const auto home = std::ranges::find_if(entities, [&](const sim::Entity& entity) { return entity.player == *match.human && get_world().get_type(entity).is_building; });
 		camera.set_distance(start_distance);
-		if (home != entities.end()) camera.look_at(to_vec2(home->position));
+		if (home != entities.end())
+		{
+			camera.look_at(to_vec2(home->position));
+			fog.explore(home->position, explored_radius);
+		}
 	}
 	if (start.distance) camera.set_distance(*start.distance);
 	if (start.target) camera.look_at(*start.target);
+	fog.update(get_world());
+	fog.animate(1.0f);
 	update_instances();
 }
 
@@ -152,6 +164,8 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		give_commands(event_handler);
 	}
 	run_ticks(seconds);
+	fog.animate(seconds);
+	sound_player.update();
 	update_instances();
 }
 
@@ -159,6 +173,12 @@ sim::PlayerId GameView::get_player() const
 {
 	if (match.human) return *match.human;
 	return selection.empty() ? sim::PlayerId(std::min<std::size_t>(1, get_world().get_players().size() - 1)) : get_world().get_entities()[selection[0]].player;
+}
+
+void GameView::give_command(sim::Command command)
+{
+	sounds.play_order(get_world().get_entities()[selection[0]]);
+	pending_commands.push_back(std::move(command));
 }
 
 bool GameView::can_command() const
@@ -211,6 +231,7 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 	{
 		select(*selection_start, mouse_position, is_shift_down);
 		selection_start.reset();
+		if (!selection.empty()) sounds.play_selection(get_world().get_entities()[selection[0]]);
 	}
 	if (!can_command()) return;
 	if (event_handler.was_key_pressed(vkte::Key::MouseRight)) give_order(mouse_position, is_shift_down);
@@ -226,6 +247,7 @@ void GameView::give_order(glm::vec2 window_position, bool attacks)
 	const std::span<const sim::Entity> entities = world.get_entities();
 	if (world.get_type(entities[selection[0]]).is_building)
 	{
+		sounds.play_order(entities[selection[0]]);
 		for (const sim::EntityId id : selection) pending_commands.push_back(sim::RallyCommand{.player = player, .building = id, .target = to_sim(*ground)});
 		return;
 	}
@@ -238,11 +260,11 @@ void GameView::give_order(glm::vec2 window_position, bool attacks)
 		const bool is_useful = world.are_enemies(player, target.player) || (has_worker && ((type.resource && (is_own || target.player == 0)) || (is_own && type.is_building)));
 		if (is_useful)
 		{
-			pending_commands.push_back(sim::InteractCommand{.player = player, .entities = selection, .target = *target_id});
+			give_command(sim::InteractCommand{.player = player, .entities = selection, .target = *target_id});
 			return;
 		}
 	}
-	pending_commands.push_back(sim::MoveCommand{.player = player, .entities = selection, .target = to_sim(*ground), .attacks = attacks});
+	give_command(sim::MoveCommand{.player = player, .entities = selection, .target = to_sim(*ground), .attacks = attacks});
 }
 
 std::optional<sim::Vec2> GameView::find_building_place() const
@@ -257,7 +279,8 @@ void GameView::place_building(bool keeps_going)
 	const std::optional<sim::Vec2> place = find_building_place();
 	if (!place || !can_command()) return;
 	if (!get_world().can_build_at(rules.rules.types[*rules.rules.techs[*building_tech].type], *place)) return;
-	pending_commands.push_back(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place});
+	if (!fog.is_explored(uint32_t(place->x.floor()), uint32_t(place->y.floor()))) return;
+	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place});
 	if (!keeps_going) building_tech.reset();
 }
 
@@ -284,6 +307,8 @@ void GameView::run_ticks(float seconds)
 			}
 		}
 		game.tick(std::move(commands));
+		if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
+		sounds.update(get_world(), {.position = camera.get_target(), .distance = camera.get_distance(), .player = get_player()}, fog.get_visible_entities());
 		const std::span<const sim::Entity> entities = get_world().get_entities();
 		walked_distances.resize(entities.size());
 		for (std::size_t i = 0; i < entities.size(); i++)
@@ -291,6 +316,18 @@ void GameView::run_ticks(float seconds)
 			if (entities[i].is_moving) walked_distances[i] += to_float(sim::get_length(entities[i].position - entities[i].previous_position));
 		}
 	}
+}
+
+std::optional<uint32_t> GameView::get_epoch(uint32_t type, sim::PlayerId player) const
+{
+	// the maps of the campaigns don't have players with an epoch yet
+	if (match.players.empty() || player == 0 || type >= ui.get_data().objects.size()) return std::nullopt;
+	const sim::EntityType& entity_type = rules.rules.types[type];
+	const std::string& name = ui.get_data().objects[type].name;
+	// those have a type for each epoch
+	if (name.contains("Tower") || name.contains("Wall") || name.contains("Gate")) return std::nullopt;
+	if (!entity_type.is_building && !(entity_type.is_worker && entity_type.medium == sim::Medium::Land)) return std::nullopt;
+	return get_world().get_players()[player].epoch;
 }
 
 // Workers look like what they do; the numbers are the places in GraphicsEntry::alternative_looks.
@@ -325,8 +362,8 @@ void GameView::update_instances()
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];
-		if (!entity.is_alive) continue;
-		const std::optional<uint32_t> model = models.find(entity.type, get_look(entity, i));
+		if (!entity.is_alive || !fog.is_visible(sim::EntityId(i))) continue;
+		const std::optional<uint32_t> model = models.find(entity.type, get_look(entity, i), get_epoch(entity.type, entity.player));
 		if (!model) continue;
 		const sim::EntityType& type = world.get_type(entity);
 		render::ModelInstance instance{
@@ -334,7 +371,8 @@ void GameView::update_instances()
 			.transform = glm::mat4(1.0f),
 			.player_color = get_player_color(ui.get_data(), entity.player),
 			// different ones shouldn't move in step
-			.animation_position = elapsed_seconds * animation_frames_per_second + float(i % 64)
+			.animation_position = elapsed_seconds * animation_frames_per_second + float(i % 64),
+			.brightness = fog.get_brightness(entity.position)
 		};
 		if (type.speed > sim::Fixed())
 		{
@@ -377,13 +415,13 @@ void GameView::add_ghost()
 	const glm::vec2 position = to_vec2(*place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
 	const glm::vec3 color = fits ? glm::vec3(0.2f, 1.0f, 0.2f) : glm::vec3(1.0f, 0.15f, 0.1f);
-	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX)) instances.push_back({.model_index = *model, .transform = transform, .player_color = color, .animation_position = 0.0f});
+	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(type, get_player()))) instances.push_back({.model_index = *model, .transform = transform, .player_color = color, .animation_position = 0.0f});
 	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(float(rules.rules.types[type].size) * building_ring_size)), .player_color = color, .animation_position = 0.0f});
 }
 
 void GameView::remove_dead_from_selection()
 {
-	const auto is_dead = [&](sim::EntityId id) { return !get_world().get_entities()[id].is_alive; };
+	const auto is_dead = [&](sim::EntityId id) { return !get_world().get_entities()[id].is_alive || !fog.is_visible(id); };
 	std::erase_if(selection, is_dead);
 	for (std::vector<sim::EntityId>& group : groups) std::erase_if(group, is_dead);
 	if (selection.empty()) building_tech.reset();
@@ -409,7 +447,7 @@ void GameView::select(glm::vec2 first_corner, glm::vec2 second_corner, bool add)
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
 		const sim::Entity& entity = entities[id];
-		if (!entity.is_alive || entity.player == 0 || world.get_type(entity).speed == sim::Fixed()) continue;
+		if (!entity.is_alive || entity.player == 0 || world.get_type(entity).speed == sim::Fixed() || !fog.is_visible(id)) continue;
 		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, 0.3f));
 		if (glm::all(glm::greaterThanEqual(position, lower)) && glm::all(glm::lessThanEqual(position, upper))) found.push_back(id);
 	}
@@ -433,7 +471,7 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position)
 	float best_distance = click_radius * Ui::get_scale();
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
-		if (!entities[id].is_alive || world.get_type(entities[id]).speed == sim::Fixed()) continue;
+		if (!entities[id].is_alive || !fog.is_visible(id) || world.get_type(entities[id]).speed == sim::Fixed()) continue;
 		const float distance = glm::length(to_window(view_projection, get_position(entities[id]) + glm::vec3(0.0f, 0.0f, 0.3f)) - window_position);
 		if (distance > best_distance) continue;
 		best = id;
@@ -446,7 +484,7 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position)
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
 		const sim::EntityType& type = world.get_type(entities[id]);
-		if (!entities[id].is_alive || type.size == 0 || (!type.is_building && !type.resource)) continue;
+		if (!entities[id].is_alive || !fog.is_visible(id) || type.size == 0 || (!type.is_building && !type.resource)) continue;
 		const glm::vec2 offset = glm::abs(to_vec2(entities[id].position) - *ground);
 		const float distance = std::max(offset.x, offset.y) - float(type.size) / 2.0f;
 		// a bit around it as well, since most of them are high
@@ -500,7 +538,7 @@ render::View GameView::get_view(vk::Extent2D resolution) const
 	const glm::mat4 view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height));
 	return render::View{
 		.model = {.view_projection = view_projection, .instances = instances},
-		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds}
+		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds, .brightness = fog.get_brightness()}
 	};
 }
 
@@ -530,7 +568,7 @@ void GameView::draw_overlay()
 		ImGui::GetBackgroundDrawList()->AddRect(ImVec2(lower.x, lower.y), ImVec2(upper.x, upper.y), IM_COL32(255, 255, 255, 220));
 	}
 	const glm::vec2 size = get_window_size();
-	Hud::State state{.world = get_world(), .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused};
+	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused};
 	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
 	for (std::size_t i = 0; i < corners.size(); i++) state.visible_ground[i] = find_ground(corners[i]).value_or(glm::vec2(0.0f));
 	Hud::Actions actions = hud.draw(state);
@@ -553,7 +591,7 @@ void GameView::draw_health_bars()
 	{
 		const sim::Entity& entity = world.get_entities()[id];
 		const sim::EntityType& type = world.get_type(entity);
-		if (!entity.is_alive || entity.player == 0 || type.hit_points == 0) continue;
+		if (!entity.is_alive || entity.player == 0 || type.hit_points == 0 || !fog.is_visible(id)) continue;
 		const bool is_selected = std::ranges::contains(selection, id);
 		if (!is_selected && (entity.hit_points >= type.hit_points || entity.ticks_to_build > 0)) continue;
 		const float height = type.size > 0 ? 0.9f + float(type.size) * 0.5f : 1.2f;
@@ -571,7 +609,7 @@ void GameView::draw_menu()
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 button(460.0f * scale, 84.0f * scale);
-	const ImVec2 size(button.x + 60.0f * scale, 2.0f * button.y + 90.0f * scale);
+	const ImVec2 size(button.x + 60.0f * scale, 2.0f * button.y + 150.0f * scale);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
@@ -583,6 +621,15 @@ void GameView::draw_menu()
 	if (ui.draw_button("Continue", button)) is_menu_open = false;
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPos(ImVec2(30.0f * scale, size.y - 58.0f * scale));
+	ImGui::AlignTextToFramePadding();
+	ImGui::Text("Sound");
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(button.x - 80.0f * scale);
+	float volume = sound_player.get_volume() * 100.0f;
+	if (ImGui::SliderFloat("##volume", &volume, 0.0f, 100.0f, "%.0f %%")) sound_player.set_volume(volume / 100.0f);
 	ImGui::PopFont();
 	ImGui::End();
 	ImGui::PopStyleColor();

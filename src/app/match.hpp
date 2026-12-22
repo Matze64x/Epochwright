@@ -24,6 +24,7 @@ struct SkirmishSettings
 	ai::Difficulty difficulty = ai::Difficulty::Normal;
 	// no human player, to watch
 	bool is_demo = false;
+	bool has_fog = true;
 };
 
 // everything that a game starts with

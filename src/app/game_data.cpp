@@ -33,6 +33,7 @@ GameData::GameData(const std::filesystem::path& game_directory) : game_directory
 	terrains = formats::read_terrain_table(read_file("db/dbterrain.dat"));
 	buttons = formats::read_button_table(read_file("db/dbbuttons.dat"));
 	colors = formats::read_color_table(read_file("db/dbcolortable.dat"));
+	sounds = formats::read_sound_table(read_file("db/dbsounds.dat"));
 	strings = load_strings(game_directory / "Language.dll");
 }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstddef>
 #include <format>
 #include <set>
@@ -65,6 +66,15 @@ std::optional<render::ModelAsset> load_look(const formats::SsaArchive& archive, 
 	return asset;
 }
 
+// the number at the end, counted from 1
+std::optional<uint32_t> get_epoch(std::string_view model_path)
+{
+	if (model_path.size() < 3 || model_path[model_path.size() - 3] != '_') return std::nullopt;
+	uint32_t epoch = 0;
+	const char* const end = model_path.data() + model_path.size();
+	const auto [parsed_end, error] = std::from_chars(end - 2, end, epoch);
+	return error == std::errc() && parsed_end == end ? std::optional(epoch) : std::nullopt;
+}
 } // namespace
 
 render::TerrainAsset load_terrain(const GameData& data, formats::TerrainMap map)
@@ -116,19 +126,53 @@ ModelLibrary::ModelLibrary(const GameData& data, render::Renderer& renderer) : d
 	renderer.clear_models();
 }
 
-std::optional<uint32_t> ModelLibrary::find(uint32_t object, uint32_t look_index)
-{
-	const std::pair<uint32_t, uint32_t> key(object, look_index);
-	const auto model = models.find(key);
-	return model != models.end() ? model->second : models.emplace(key, load(object, look_index)).first->second;
-}
-
-std::optional<uint32_t> ModelLibrary::load(uint32_t object, uint32_t look_index)
+std::optional<uint32_t> ModelLibrary::find(uint32_t object, uint32_t look_index, std::optional<uint32_t> epoch)
 {
 	if (object >= data.objects.size() || data.objects[object].name == camera_object_name) return std::nullopt;
 	const std::optional<uint32_t>& graphics_index = data.objects[object].graphics_index;
 	if (!graphics_index || *graphics_index >= data.graphics.size()) return std::nullopt;
-	const formats::GraphicsEntry& graphics = data.graphics[*graphics_index];
+	uint32_t entry = *graphics_index;
+	if (epoch)
+	{
+		const std::pair<uint32_t, uint32_t> key(object, *epoch);
+		const auto known = entries_in_epochs.find(key);
+		entry = known != entries_in_epochs.end() ? known->second : entries_in_epochs.emplace(key, find_entry(object, *epoch)).first->second;
+	}
+	const std::pair<uint32_t, uint32_t> key(entry, look_index);
+	const auto model = models.find(key);
+	return model != models.end() ? model->second : models.emplace(key, load(entry, look_index)).first->second;
+}
+
+// The entries for the epochs have the same model name except for the epoch's number at the end.
+uint32_t ModelLibrary::find_entry(uint32_t object, uint32_t epoch) const
+{
+	const uint32_t own_entry = *data.objects[object].graphics_index;
+	const std::string& own_path = data.graphics[own_entry].look.model_path;
+	const std::optional<uint32_t> own_epoch = get_epoch(own_path);
+	if (!own_epoch) return own_entry;
+	uint32_t best = own_entry;
+	uint32_t best_epoch = *own_epoch;
+	for (uint32_t i = 0; i < data.graphics.size(); i++)
+	{
+		const std::string& path = data.graphics[i].look.model_path;
+		// variants for the campaigns
+		if (data.graphics[i].name.starts_with("x ") || path.size() != own_path.size() || !path.starts_with(std::string_view(own_path).substr(0, own_path.size() - 2))) continue;
+		const std::optional<uint32_t> entry_epoch = get_epoch(path);
+		if (!entry_epoch) continue;
+		// the newest one that isn't too new, otherwise the oldest one
+		const bool fits = *entry_epoch <= epoch + 1;
+		const bool best_fits = best_epoch <= epoch + 1;
+		const bool is_better = fits != best_fits ? fits : fits ? *entry_epoch > best_epoch : *entry_epoch < best_epoch;
+		if (!is_better) continue;
+		best = i;
+		best_epoch = *entry_epoch;
+	}
+	return best;
+}
+
+std::optional<uint32_t> ModelLibrary::load(uint32_t entry, uint32_t look_index)
+{
+	const formats::GraphicsEntry& graphics = data.graphics[entry];
 	formats::GraphicsEntry::Look look = graphics.look;
 	if (look_index < graphics.alternative_looks.size() && !graphics.alternative_looks[look_index].model_path.empty())
 	{

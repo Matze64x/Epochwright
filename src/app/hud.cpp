@@ -160,10 +160,12 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	};
 	list->AddRectFilled(ImVec2(position.x - 3.0f, position.y - 3.0f), ImVec2(end.x + 3.0f, end.y + 3.0f), IM_COL32(20, 14, 8, 255));
 	list->AddImageQuad(map_image.texture, ImVec2(position.x, end.y), end, ImVec2(end.x, position.y), position, to_uv({0.0f, 0.0f}), to_uv({1.0f, 0.0f}), to_uv({1.0f, 1.0f}), to_uv({0.0f, 1.0f}));
+	if (state.fog.is_enabled()) draw_fog(list, state, position, size);
 	const float dot = std::max(size.y / map_extent.y * 0.8f, 1.5f);
-	for (const sim::Entity& entity : state.world.get_entities())
+	for (sim::EntityId id = 0; id < state.world.get_entities().size(); id++)
 	{
-		if (!entity.is_alive || entity.player == 0) continue;
+		const sim::Entity& entity = state.world.get_entities()[id];
+		if (!entity.is_alive || entity.player == 0 || !state.fog.is_visible(id)) continue;
 		const ImVec2 center = to_screen(to_vec2(entity.position));
 		const float radius = state.world.get_type(entity).is_building ? dot * 1.5f : dot;
 		list->AddRectFilled(ImVec2(center.x - radius, center.y - radius), ImVec2(center.x + radius, center.y + radius), to_color(get_player_color(ui.get_data(), entity.player)));
@@ -180,6 +182,34 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	const glm::vec2 cell = from_map(glm::clamp(glm::vec2((mouse.x - position.x) / size.x, (end.y - mouse.y) / size.y), 0.0f, 1.0f));
 	if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) actions.camera_target = cell;
 	if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) actions.move_target = cell;
+}
+
+// Each row of cells as a few strips of the same darkness.
+void Hud::draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const
+{
+	const auto to_screen = [&](float x, float y)
+	{
+		const glm::vec2 part = to_map({x, y});
+		return ImVec2(position.x + part.x * size.x, position.y + (1.0f - part.y) * size.y);
+	};
+	const auto get_color = [&](uint32_t x, uint32_t y) { return state.fog.is_cell_visible(x, y) ? 0 : state.fog.is_explored(x, y) ? IM_COL32(0, 0, 0, 110) : IM_COL32(0, 0, 0, 255); };
+	list->PushClipRect(position, ImVec2(position.x + size.x, position.y + size.y), true);
+	const ImDrawListFlags flags = list->Flags;
+	// smooth edges would show as lines between the strips
+	list->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+	for (uint32_t y = 0; y < map_size; y++)
+	{
+		uint32_t start = 0;
+		for (uint32_t x = 1; x <= map_size; x++)
+		{
+			const ImU32 color = get_color(start, y);
+			if (x < map_size && get_color(x, y) == color) continue;
+			if (color != 0) list->AddQuadFilled(to_screen(float(start), float(y)), to_screen(float(x), float(y)), to_screen(float(x), float(y + 1)), to_screen(float(start), float(y + 1)), color);
+			start = x;
+		}
+	}
+	list->Flags = flags;
+	list->PopClipRect();
 }
 
 void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions)

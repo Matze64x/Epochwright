@@ -52,8 +52,11 @@ The first build compiles Slang and takes several minutes; later ones are fast. T
 	--game <directory with Data/> --model bld_barracks_08
 ```
 
-Validation messages appear on the console as `Vulkan: ...`; there must be none. Test on both GPUs of the laptop with
-`--gpu NVIDIA` and `--gpu Intel`.
+Validation messages appear on the console as `Vulkan: ...`; there must be none. Test on both GPUs of the machine: `--gpu NVIDIA`
+and `--gpu Intel` on the laptop, `--gpu NVIDIA` and `--gpu AMD` on the Windows PC.
+
+On Windows, run the CMake commands from a Visual Studio developer shell (x64), which provides `cl` and `ninja`. The debug preset has
+no sanitizers with MSVC. Without the Vulkan SDK, `VK_ADD_LAYER_PATH` must point to a directory with the validation layer.
 
 Always run the app with a timeout (`timeout -k 5 40 ...`). Present with mailbox, not FIFO: on Wayland a FIFO present blocks
 for as long as the window isn't visible, which freezes the whole process.

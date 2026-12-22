@@ -16,11 +16,11 @@ if (ENGINE_SANITIZE AND NOT MSVC)
 	target_link_options(slang-glslang PRIVATE LINKER:-soname,$<TARGET_FILE_NAME:slang-glslang>)
 endif()
 
-# vkte is static, but its dependencies may come as DLLs
+# vkte is static, but its dependencies may come as DLLs; Slang loads slang-glslang at runtime, so it is not among them
 if (WIN32)
 	add_custom_command(
 		TARGET engine POST_BUILD
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:engine> $<TARGET_FILE_DIR:engine>
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:engine> $<TARGET_FILE:slang-glslang> $<TARGET_FILE_DIR:engine>
 		COMMAND_EXPAND_LISTS
 	)
 endif()

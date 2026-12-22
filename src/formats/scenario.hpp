@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -22,17 +24,35 @@ struct TerrainMap
 	// per cell, the index in the terrain table or no_terrain
 	std::vector<uint8_t> terrain_indices;
 	// Per corner, of which there is one more than cells in each direction; 0 where there is no terrain around it. The water is
-	// at 0. That a cell is as long and wide as a height of 1 is assumed.
+	// at 0, and a height of 1 is as long as a cell.
 	std::vector<float> corner_heights;
 
 	uint8_t get_terrain_index(uint32_t x, uint32_t y) const { return terrain_indices[std::size_t(y) * size + x]; }
 	float get_corner_height(uint32_t x, uint32_t y) const { return corner_heights[std::size_t(y) * (size + 1) + x]; }
 };
 
-// A map with everything on it (see docs/formats/scn.md), of which only the ground is read so far.
+// something that stands on the map, such as a tree, a building or a unit
+struct MapObject
+{
+	// its entry in the object table is the one with this id
+	uint32_t object_id;
+	// the player it belongs to; 0 is nature
+	uint32_t owner;
+	uint32_t cell_x;
+	uint32_t cell_y;
+	// The first three rows of a matrix that places the model in the map's coordinates: cells, and the height as third one. Only
+	// plants and resources have none; they stand on the ground in the middle of their cell.
+	std::optional<std::array<float, 12>> transform;
+	// Which of GraphicsEntry::alternative_looks it has, if there is a model for it; otherwise it looks as usual. Walls and gates
+	// use this for their corners and diagonals.
+	uint32_t look_index;
+};
+
+// A map with everything on it (see docs/formats/scn.md). The players, the triggers and the texts are not read yet.
 struct Scenario
 {
 	TerrainMap terrain;
+	std::vector<MapObject> objects;
 };
 
 Scenario read_scenario(std::span<const std::byte> data);

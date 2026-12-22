@@ -1,8 +1,11 @@
 #include "formats/scenario.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <format>
 #include <optional>
+#include <string_view>
 
 #include "formats/byte_reader.hpp"
 #include "formats/error.hpp"
@@ -16,6 +19,7 @@ constexpr uint32_t version = 231;
 constexpr std::size_t chunk_header_byte_size = 16;
 constexpr uint32_t first_chunk_type = 1;
 constexpr uint32_t terrain_chunk_type = 4;
+constexpr uint32_t player_chunk_type = 5;
 // the largest maps of the game have less than 200
 constexpr uint32_t max_side_length = 1024;
 
@@ -113,6 +117,118 @@ TerrainMap read_terrain(std::span<const std::byte> data)
 	}
 	return map;
 }
+
+// The start of an object, which all kinds of them share. What follows depends on the kind and isn't known well enough to skip it.
+constexpr std::size_t object_header_byte_size = 37;
+constexpr std::size_t waypoint_count_offset = 45;
+constexpr std::size_t waypoint_byte_size = 20;
+// if there are no waypoints before it
+constexpr std::size_t transform_offset = 65;
+// from the start of the transform
+constexpr std::size_t look_index_offset = 157;
+constexpr std::size_t placement_byte_size = look_index_offset + sizeof(uint32_t);
+
+struct FoundObject
+{
+	MapObject object;
+	// at least this many bytes belong to it
+	std::size_t byte_size;
+};
+
+bool has_unit_rows(const std::array<float, 12>& transform)
+{
+	constexpr float tolerance = 0.02f;
+	for (std::size_t row = 0; row < 3; row++)
+	{
+		const float* const values = &transform[row * 4];
+		if (std::abs(values[0] * values[0] + values[1] * values[1] + values[2] * values[2] - 1.0f) > tolerance) return false;
+	}
+	return true;
+}
+
+// the part of an object that only those with a transform have
+struct Placement
+{
+	std::array<float, 12> transform;
+	uint32_t look_index;
+	// where it ends in the object
+	std::size_t end;
+};
+
+std::optional<Placement> find_placement(std::span<const std::byte> data)
+{
+	if (data.size() < waypoint_count_offset + sizeof(uint32_t)) return std::nullopt;
+	const uint32_t waypoint_count = ByteReader(data.subspan(waypoint_count_offset)).read_u32();
+	if (waypoint_count > data.size() / waypoint_byte_size) return std::nullopt;
+	const std::size_t offset = transform_offset + waypoint_count * waypoint_byte_size;
+	if (data.size() < offset + placement_byte_size) return std::nullopt;
+	std::array<float, 16> matrix;
+	std::memcpy(matrix.data(), data.data() + offset, sizeof(matrix));
+	if (!std::ranges::all_of(matrix, [](float value) { return std::isfinite(value); })) return std::nullopt;
+	if (matrix[12] != 0.0f || matrix[13] != 0.0f || matrix[14] != 0.0f || matrix[15] != 1.0f) return std::nullopt;
+	Placement placement{.transform = {}, .look_index = ByteReader(data.subspan(offset + look_index_offset)).read_u32(), .end = offset + placement_byte_size};
+	std::copy_n(matrix.begin(), placement.transform.size(), placement.transform.begin());
+	if (!has_unit_rows(placement.transform)) return std::nullopt;
+	return placement;
+}
+
+// none if there can't be an object at the start of the data
+std::optional<FoundObject> find_object(std::span<const std::byte> data, const TerrainMap& map)
+{
+	constexpr uint32_t max_object_id = 9999;
+	constexpr uint32_t max_kind = 15;
+	constexpr uint32_t one_as_float = 0x3f800000;
+	if (data.size() < object_header_byte_size) return std::nullopt;
+	ByteReader reader(data);
+	const uint32_t object_id = reader.read_u32();
+	// first, as most data fails here
+	if (object_id == 0 || object_id > max_object_id) return std::nullopt;
+	if (reader.read_u8() > 1 || reader.read_u8() > 1) return std::nullopt;
+	const uint32_t cell_x = reader.read_u32();
+	const uint32_t cell_y = reader.read_u32();
+	if (cell_x >= map.size || cell_y >= map.size || map.get_terrain_index(cell_x, cell_y) == TerrainMap::no_terrain) return std::nullopt;
+	const uint32_t instance_id = reader.read_u32();
+	if (reader.read_u16() != 0 || reader.read_u8() > 1 || reader.read_u32() > max_kind || reader.read_u32() != one_as_float) return std::nullopt;
+
+	FoundObject found{.object = {.object_id = object_id, .owner = instance_id >> 24, .cell_x = cell_x, .cell_y = cell_y, .transform = std::nullopt, .look_index = 0}, .byte_size = object_header_byte_size};
+	if (const std::optional<Placement> placement = find_placement(data))
+	{
+		found.object.transform = placement->transform;
+		found.object.look_index = placement->look_index;
+		found.byte_size = placement->end;
+	}
+	return found;
+}
+
+// The objects are scattered over the data of the players, between things that are not known yet. So they are found by what they
+// look like. Those of nature come first and are counted; as only they can be without a transform, the others are safe to find.
+std::vector<MapObject> read_objects(std::span<const std::byte> data, const TerrainMap& map)
+{
+	constexpr std::string_view nature_name("\6\0\0\0World\0", 10);
+	const std::span<const std::byte> name = std::as_bytes(std::span(nature_name));
+	const auto nature = std::ranges::search(data, name);
+	if (nature.empty()) throw FormatError("The scenario has no objects");
+	std::size_t offset = std::size_t(nature.end() - data.begin());
+	ByteReader reader(data.subspan(offset));
+	const uint32_t nature_count = reader.read_u32();
+	reader.read_u32(); // not known
+	offset += reader.get_position();
+
+	std::vector<MapObject> objects;
+	while (offset < data.size())
+	{
+		const std::optional<FoundObject> found = find_object(data.subspan(offset), map);
+		const bool is_nature = objects.size() < nature_count;
+		if (found && (is_nature ? found->object.owner == 0 : found->object.transform.has_value()))
+		{
+			objects.push_back(found->object);
+			offset += found->byte_size;
+		}
+		else offset++;
+	}
+	if (objects.size() < nature_count) throw FormatError(std::format("The scenario has {} of its {} natural objects", objects.size(), nature_count));
+	return objects;
+}
 } // namespace
 
 Scenario read_scenario(std::span<const std::byte> data)
@@ -120,6 +236,10 @@ Scenario read_scenario(std::span<const std::byte> data)
 	const std::vector<Chunk> chunks = find_chunks(data);
 	const auto terrain_chunk = std::ranges::find(chunks, terrain_chunk_type, &Chunk::type);
 	if (terrain_chunk == chunks.end()) throw FormatError("The scenario has no terrain");
-	return Scenario{.terrain = read_terrain(unpack_block(terrain_chunk->data))};
+	const auto player_chunk = std::ranges::find(chunks, player_chunk_type, &Chunk::type);
+	if (player_chunk == chunks.end()) throw FormatError("The scenario has no players");
+	Scenario scenario{.terrain = read_terrain(unpack_block(terrain_chunk->data)), .objects = {}};
+	scenario.objects = read_objects(unpack_block(player_chunk->data), scenario.terrain);
+	return scenario;
 }
 } // namespace formats

@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <random>
 #include <span>
 #include <string_view>
@@ -67,7 +69,57 @@ std::vector<std::byte> pack(std::span<const std::byte> contents)
 	return packed;
 }
 
-std::vector<std::byte> make_scenario(const TestMap& settings, uint32_t version = 231)
+struct TestObject
+{
+	uint32_t object_id = 340;
+	uint32_t x = 1;
+	uint32_t y = 1;
+	uint32_t owner = 0;
+	std::optional<std::array<float, 12>> transform;
+	uint32_t waypoint_count = 0;
+	uint32_t look_index = 0;
+};
+
+constexpr std::array<float, 12> test_transform{0.0f, 1.0f, 0.0f, 1.5f, -1.0f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f, 1.0f, 3.0f};
+
+void append_object(std::vector<std::byte>& data, const TestObject& object)
+{
+	append_u32(data, object.object_id);
+	append_u8(data, 1);
+	append_u8(data, 0);
+	append_u32(data, object.x);
+	append_u32(data, object.y);
+	append_u32(data, object.owner << 24 | 0x1234);
+	for (const uint32_t value : {0, 0, 1}) append_u8(data, value);
+	append_u32(data, 3);
+	append_f32(data, {1.0f});
+	append_u32(data, 400);
+	append_u32(data, 0);
+	if (!object.transform) return;
+	append_u32(data, 0);
+	append_u32(data, 0);
+	append_u32(data, object.waypoint_count);
+	for (uint32_t i = 0; i < object.waypoint_count * 20 + 16; i++) append_u8(data, 0);
+	for (const float value : *object.transform) append_f32(data, {value});
+	append_f32(data, {0.0f, 0.0f, 0.0f, 1.0f});
+	for (uint32_t i = 0; i < 93; i++) append_u8(data, 0xff);
+	append_u32(data, object.look_index);
+	for (uint32_t i = 0; i < 100; i++) append_u8(data, 0xff);
+}
+
+std::vector<std::byte> make_objects(uint32_t nature_count, const std::vector<TestObject>& objects)
+{
+	std::vector<std::byte> data = to_bytes("something before it");
+	append_u32(data, 6);
+	append(data, to_bytes("World"));
+	append_u8(data, 0);
+	append_u32(data, nature_count);
+	append_u32(data, 40);
+	for (const TestObject& object : objects) append_object(data, object);
+	return data;
+}
+
+std::vector<std::byte> make_scenario(const TestMap& settings, uint32_t version = 231, std::span<const std::byte> objects = make_objects(0, {}))
 {
 	std::vector<std::byte> data = to_bytes("a briefing");
 	// looks like the start of the chunks, but isn't
@@ -76,7 +128,13 @@ std::vector<std::byte> make_scenario(const TestMap& settings, uint32_t version =
 	append_chunk(data, 1, to_bytes("first"), version);
 	append_chunk(data, 4, pack(make_map(settings)), version);
 	append_chunk(data, 3, {}, version);
+	append_chunk(data, 5, pack(objects), version);
 	return data;
+}
+
+std::vector<formats::MapObject> read_objects(uint32_t nature_count, const std::vector<TestObject>& objects)
+{
+	return formats::read_scenario(make_scenario({}, 231, make_objects(nature_count, objects))).objects;
 }
 } // namespace
 
@@ -133,6 +191,56 @@ TEST_CASE("a map larger than its data is rejected")
 	CHECK_THROWS_AS(formats::read_scenario(data), formats::FormatError);
 }
 
+TEST_CASE("a scenario has the objects of nature and of the players")
+{
+	const std::vector<formats::MapObject> objects = read_objects(2, {
+		{.object_id = 340, .x = 1, .y = 1},
+		{.object_id = 326, .x = 0, .y = 1, .transform = test_transform},
+		{.object_id = 467, .x = 2, .y = 1, .owner = 3, .transform = test_transform, .look_index = 9},
+		{.object_id = 136, .x = 1, .y = 2, .owner = 5, .transform = test_transform, .waypoint_count = 2, .look_index = 7}
+	});
+	REQUIRE(objects.size() == 4);
+	CHECK(objects[0].object_id == 340);
+	CHECK(objects[0].owner == 0);
+	CHECK(objects[0].cell_x == 1);
+	CHECK(objects[0].cell_y == 1);
+	CHECK(!objects[0].transform);
+	CHECK(objects[0].look_index == 0);
+	CHECK(objects[1].cell_x == 0);
+	CHECK(objects[1].transform == test_transform);
+	CHECK(objects[2].object_id == 467);
+	CHECK(objects[2].owner == 3);
+	CHECK(objects[2].look_index == 9);
+	CHECK(objects[3].owner == 5);
+	CHECK(objects[3].cell_y == 2);
+	CHECK(objects[3].transform == test_transform);
+	CHECK(objects[3].look_index == 7);
+}
+
+TEST_CASE("what only looks like an object is ignored")
+{
+	std::array<float, 12> scaled = test_transform;
+	scaled[1] = 2.0f;
+	// the corners of the square that the map is stored in are empty
+	const TestObject outside{.x = 2, .y = 0, .owner = 1, .transform = test_transform};
+	const TestObject far_outside{.x = 3, .y = 1, .owner = 1, .transform = test_transform};
+	const TestObject no_object{.object_id = 0, .owner = 1, .transform = test_transform};
+	const TestObject without_transform{.owner = 1};
+	const TestObject wrong_transform{.owner = 1, .transform = scaled};
+	CHECK(read_objects(0, {outside, far_outside, no_object, without_transform, wrong_transform}).empty());
+}
+
+TEST_CASE("a scenario with too few natural objects is rejected")
+{
+	CHECK_THROWS_AS(read_objects(2, {{}}), formats::FormatError);
+	CHECK_THROWS_AS(read_objects(1, {{.owner = 1}}), formats::FormatError);
+	CHECK_THROWS_AS(formats::read_scenario(make_scenario({}, 231, to_bytes("nothing"))), formats::FormatError);
+	std::vector<std::byte> data;
+	append_chunk(data, 1, {});
+	append_chunk(data, 4, pack(make_map({})));
+	CHECK_THROWS_AS(formats::read_scenario(data), formats::FormatError);
+}
+
 TEST_CASE("a scenario without terrain is rejected")
 {
 	std::vector<std::byte> data;
@@ -143,7 +251,7 @@ TEST_CASE("a scenario without terrain is rejected")
 
 TEST_CASE("a damaged scenario is read or rejected, but nothing else happens")
 {
-	const std::vector<std::byte> valid = make_scenario({});
+	const std::vector<std::byte> valid = make_scenario({}, 231, make_objects(1, {{}, {.owner = 1, .transform = test_transform, .waypoint_count = 1}}));
 	for (std::size_t size = 0; size < valid.size(); size++)
 	{
 		try

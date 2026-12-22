@@ -58,7 +58,7 @@ void OptionsWindow::draw()
 {
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(860.0f * scale, 720.0f * scale);
+	const ImVec2 size(860.0f * scale, 780.0f * scale);
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y / 2.0f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
 	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(25, 18, 10, 240));
@@ -130,6 +130,19 @@ void OptionsWindow::draw_graphics(float field_x, float field_width)
 	std::size_t shadows = std::size_t(settings.shadows);
 	has_changed |= draw_choice("Shadows", shadows, {"Off", "Low", "High"}, field_x, field_width);
 	new_settings.shadows = ShadowQuality(shadows);
+
+	std::vector<std::string> sample_names{"Off"};
+	std::size_t samples = 0;
+	for (uint32_t count = 2; count <= display.get_max_sample_count(); count *= 2)
+	{
+		if (count <= settings.sample_count) samples = sample_names.size();
+		sample_names.push_back(std::format("{}x", count));
+	}
+	if (draw_choice("Antialiasing", samples, sample_names, field_x, field_width))
+	{
+		has_changed = true;
+		new_settings.sample_count = 1u << samples;
+	}
 
 	std::size_t frame_rate = settings.limits_frame_rate ? 0 : 1;
 	has_changed |= draw_choice("Frame rate", frame_rate, {"Same as the display", "Unlimited"}, field_x, field_width);

@@ -4,6 +4,7 @@
 #include <array>
 #include <span>
 
+#include "render/multisampling.hpp"
 #include "render/texture_upload.hpp"
 #include "vkte/engine.hpp"
 
@@ -30,8 +31,9 @@ struct PushConstants
 	glm::vec3 player_color;
 	uint32_t shadow_map_id;
 	uint32_t shadow_map_generation;
+	uint32_t has_coverage;
 };
-static_assert(sizeof(PushConstants) == 124);
+static_assert(sizeof(PushConstants) == 128);
 
 // laid out like in model_common.slang
 struct GpuInstance
@@ -151,22 +153,24 @@ void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryMan
 	memory_manager.get_buffer(instance_buffers[engine.get_current_frame()].handle).update_data(instances);
 }
 
-void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map) const
+void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const
 {
-	draw_models(engine, memory_manager, cb, view, shadow_map, false);
+	draw_models(engine, memory_manager, cb, view, shadow_map, sample_count, false);
 }
 
 void ModelRenderer::draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, vkte::BufferHandle shadow_map) const
 {
-	draw_models(engine, memory_manager, cb, ModelView{.view_projection = view_projection}, shadow_map, true);
+	draw_models(engine, memory_manager, cb, ModelView{.view_projection = view_projection}, shadow_map, vk::SampleCountFlagBits::e1, true);
 }
 
-void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, bool only_shadows) const
+void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, bool only_shadows) const
 {
 	if (first_instances.empty()) return;
 	const vkte::BufferHandle instance_buffer = instance_buffers[engine.get_current_frame()].handle;
 	const vkte::PipelineHandle used_pipeline = only_shadows ? shadow_pipeline : pipeline;
 	engine.bind(cb, used_pipeline);
+	const bool has_coverage = sample_count != vk::SampleCountFlagBits::e1;
+	set_sample_count(cb, sample_count, has_coverage);
 	for (std::size_t i = 0; i < models.size(); i++)
 	{
 		const Model& model = models[i];
@@ -190,7 +194,8 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 				.has_player_color = draw.has_player_color ? 1u : 0u,
 				.player_color = view.player_color,
 				.shadow_map_id = shadow_map.id,
-				.shadow_map_generation = shadow_map.generation
+				.shadow_map_generation = shadow_map.generation,
+				.has_coverage = has_coverage ? 1u : 0u
 			};
 			cb.pushConstants(engine.get_pipeline_layout(used_pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
 			cb.drawIndexed(draw.index_count, instance_count, draw.first_index, int32_t(draw.vertex_offset), first_instance);

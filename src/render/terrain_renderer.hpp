@@ -61,7 +61,7 @@ public:
 	void update_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map);
 	// makes room for the brightness; has to come before the engine begins the frame
 	void reserve_brightness(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t cell_count);
-	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view, vkte::BufferHandle shadow_map) const;
+	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
 
 private:
 	struct BrightnessBuffer

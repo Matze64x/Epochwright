@@ -71,7 +71,7 @@ public:
 	void reserve_instances(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t instance_count);
 	// has to come before the others, once per frame
 	void update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view);
-	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map) const;
+	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
 	// into the shadow map
 	void draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, vkte::BufferHandle shadow_map) const;
 
@@ -120,7 +120,7 @@ private:
 		std::vector<uint32_t> indices;
 	};
 
-	void draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, bool only_shadows) const;
+	void draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, bool only_shadows) const;
 	void add_draws(const formats::CemModel& part, Model& model, Geometry& geometry) const;
 };
 } // namespace render

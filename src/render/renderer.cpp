@@ -1,5 +1,7 @@
 #include "render/renderer.hpp"
 
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <fstream>
 #include <stdexcept>
@@ -62,6 +64,7 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 Renderer::~Renderer()
 {
 	engine.wait_idle();
+	destroy_sampled_images();
 	clear_ui_textures();
 	engine.destruct_components();
 }
@@ -160,6 +163,53 @@ void Renderer::set_shadow_resolution(uint32_t resolution)
 	if (has_shadows) shadow_map.set_resolution(engine.get_memory_manager(), resolution);
 }
 
+uint32_t Renderer::get_max_sample_count() const
+{
+	const vk::PhysicalDeviceLimits limits = engine.get_physical_device_properties().limits;
+	const vk::SampleCountFlags counts = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+	for (const vk::SampleCountFlagBits count : {vk::SampleCountFlagBits::e8, vk::SampleCountFlagBits::e4, vk::SampleCountFlagBits::e2})
+	{
+		if (counts & count) return uint32_t(count);
+	}
+	return 1;
+}
+
+void Renderer::set_sample_count(uint32_t count)
+{
+	const vk::SampleCountFlagBits new_count = vk::SampleCountFlagBits(std::min(std::bit_floor(std::max(count, 1u)), get_max_sample_count()));
+	if (new_count == sample_count) return;
+	sample_count = new_count;
+	// they are made anew with that
+	resize_requested = true;
+}
+
+void Renderer::destroy_sampled_images()
+{
+	for (vkte::ResourceHandle* const image : {&sampled_color, &sampled_depth})
+	{
+		if (image->valid()) engine.get_storage().destroy(*image);
+		*image = vkte::ResourceHandle();
+	}
+}
+
+void Renderer::create_sampled_images()
+{
+	destroy_sampled_images();
+	if (sample_count == vk::SampleCountFlagBits::e1) return;
+	const vkte::Swapchain& swapchain = engine.get_swapchain();
+	vkte::Image::Settings settings;
+	settings.width = swapchain.get_extent().width;
+	settings.height = swapchain.get_extent().height;
+	settings.sample_count = sample_count;
+	settings.queues = QueueFamilyFlags::Graphics;
+	settings.format = swapchain.get_color_format();
+	settings.usage_flags = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
+	sampled_color = engine.get_storage().add_image("sampled color", settings);
+	settings.format = swapchain.get_depth_format();
+	settings.usage_flags = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment;
+	sampled_depth = engine.get_storage().add_image("sampled depth", settings);
+}
+
 void Renderer::set_frame_limit(bool is_limited)
 {
 	if (is_limited == present_settings.limit_to_refresh_rate) return;
@@ -185,6 +235,7 @@ bool Renderer::resize()
 	engine.wait_idle();
 	if (!engine.resize(present_settings)) return false;
 	ensure_render_finished_semaphores();
+	create_sampled_images();
 	resize_requested = false;
 	return true;
 }
@@ -249,6 +300,42 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	depth_attachment.storeOp = vk::AttachmentStoreOp::eDontCare;
 	depth_attachment.clearValue.depthStencil = vk::ClearDepthStencilValue(1.0f, 0);
 
+	const bool has_samples = sampled_color.valid();
+	if (has_samples)
+	{
+		vkte::Image& color = engine.get_storage().get_image(sampled_color);
+		vkte::Image& depth = engine.get_storage().get_image(sampled_depth);
+		constexpr vk::PipelineStageFlags2 depth_stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
+		// the previous frame may still draw into them
+		vkte::perform_image_layout_transition(cb, std::vector<vkte::ImageTransitionDescription>{
+			{
+				.image = color.get_image(),
+				.old_layout = vk::ImageLayout::eUndefined,
+				.new_layout = vk::ImageLayout::eColorAttachmentOptimal,
+				.src_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+				.src_access = vk::AccessFlagBits2::eColorAttachmentWrite,
+				.dst_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+				.dst_access = vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite
+			},
+			{
+				.image = depth.get_image(),
+				.range = {.aspect = vkte::default_aspect_for_format(swapchain.get_depth_format())},
+				.old_layout = vk::ImageLayout::eUndefined,
+				.new_layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+				.src_stage = depth_stages,
+				.src_access = vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+				.dst_stage = depth_stages,
+				.dst_access = vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite
+			}
+		});
+		color_attachment.resolveMode = vk::ResolveModeFlagBits::eAverage;
+		color_attachment.resolveImageView = color_attachment.imageView;
+		color_attachment.resolveImageLayout = vk::ImageLayout::eColorAttachmentOptimal;
+		color_attachment.imageView = color.get_view();
+		color_attachment.storeOp = vk::AttachmentStoreOp::eDontCare;
+		depth_attachment.imageView = depth.get_view();
+	}
+
 	vk::RenderingInfo rendering_info;
 	rendering_info.renderArea = vk::Rect2D(vk::Offset2D(0, 0), swapchain.get_extent());
 	rendering_info.layerCount = 1;
@@ -260,9 +347,30 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	// flipped, so that the second clip space coordinate points up
 	cb.setViewportWithCount(vk::Viewport(0.0f, float(resolution.height), float(resolution.width), -float(resolution.height), 0.0f, 1.0f));
 	cb.setScissorWithCount(vk::Rect2D(vk::Offset2D(0, 0), resolution));
-	model_renderer.draw(engine, memory_manager, cb, view.model, shadow_buffer);
-	terrain_renderer.draw(engine, memory_manager, cb, view.terrain, shadow_buffer);
-	particle_renderer.draw(engine, memory_manager, cb, view.model.view_projection, view.particles);
+	model_renderer.draw(engine, memory_manager, cb, view.model, shadow_buffer, sample_count);
+	terrain_renderer.draw(engine, memory_manager, cb, view.terrain, shadow_buffer, sample_count);
+	particle_renderer.draw(engine, memory_manager, cb, view.model.view_projection, view.particles, sample_count);
+	if (has_samples)
+	{
+		// the interface goes on top of the finished picture
+		cb.endRendering();
+		vkte::perform_image_layout_transition(cb, vkte::ImageTransitionDescription{
+			.image = color_image,
+			.old_layout = vk::ImageLayout::eColorAttachmentOptimal,
+			.new_layout = vk::ImageLayout::eColorAttachmentOptimal,
+			.src_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+			.src_access = vk::AccessFlagBits2::eColorAttachmentWrite,
+			.dst_stage = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+			.dst_access = vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite
+		});
+		color_attachment = vk::RenderingAttachmentInfo();
+		color_attachment.imageView = swapchain.get_view(image_idx);
+		color_attachment.imageLayout = vk::ImageLayout::eColorAttachmentOptimal;
+		color_attachment.loadOp = vk::AttachmentLoadOp::eLoad;
+		color_attachment.storeOp = vk::AttachmentStoreOp::eStore;
+		depth_attachment.imageView = swapchain.get_depth_view();
+		cb.beginRendering(rendering_info);
+	}
 	// ImGui skips windows that are fully transparent, along with their input
 	ImGui::GetStyle().Alpha = show_debug_window ? 1.0f : 0.0f;
 	engine.get_ui().new_frame("Debug");

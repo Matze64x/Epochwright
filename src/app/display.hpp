@@ -21,6 +21,7 @@ public:
 	void apply(const GraphicsSettings& new_settings);
 	// F11
 	void toggle_fullscreen();
+	uint32_t get_max_sample_count() const { return renderer.get_max_sample_count(); }
 	// what the display can show, or what a window on it can have, the largest first
 	std::vector<ScreenSize> find_sizes(bool is_fullscreen) const;
 

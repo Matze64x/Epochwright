@@ -69,6 +69,9 @@ public:
 	void request_screenshot(const std::filesystem::path& path) { screenshot_path = path; }
 	// of the map that the shadows are drawn into; 0 for no shadows
 	void set_shadow_resolution(uint32_t resolution);
+	// how many samples of a pixel are drawn, to smooth edges: a power of two, or 1 for none; at most what the GPU can do
+	void set_sample_count(uint32_t count);
+	uint32_t get_max_sample_count() const;
 	// whether there are at most as many frames as the display shows
 	void set_frame_limit(bool is_limited);
 	std::string get_gpu_name() const;
@@ -94,10 +97,17 @@ private:
 	std::vector<uint64_t> ui_texture_ids;
 	bool resize_requested = false;
 	bool has_shadows = true;
+	vk::SampleCountFlagBits sample_count = vk::SampleCountFlagBits::e1;
+	// only with several samples: what the world is drawn into before it gets into the window
+	vkte::ResourceHandle sampled_color;
+	vkte::ResourceHandle sampled_depth;
 	vkte::PresentSettings present_settings;
 	std::optional<std::filesystem::path> screenshot_path;
 
 	bool resize();
+	void destroy_sampled_images();
+	// as large as the window; the GPU must not use the old ones anymore
+	void create_sampled_images();
 	void ensure_render_finished_semaphores();
 	std::optional<uint32_t> acquire_image(const FrameResources& frame);
 	void record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_ui, bool show_debug_window, const std::optional<vkte::ResourceHandle>& screenshot_buffer);

@@ -37,6 +37,8 @@ namespace model
 		public float3 player_color;
 		// light.ShadowMap
 		public vkte.BufferHandle shadow_map;
+		// whether the alpha that is written tells how much of the pixel is covered
+		public uint has_coverage;
 	};
 
 	public static const float alpha_threshold = 0.5;

@@ -62,7 +62,7 @@ public:
 	void clear_images(vkte::MemoryManager& memory_manager);
 	// makes room for them; has to come before the engine begins the frame
 	void reserve(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t particle_count);
-	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, std::span<const Particle> particles) const;
+	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, std::span<const Particle> particles, vk::SampleCountFlagBits sample_count) const;
 
 private:
 	struct ParticleBuffer

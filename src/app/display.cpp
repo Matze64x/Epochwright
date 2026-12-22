@@ -49,7 +49,7 @@ void Display::apply(const GraphicsSettings& new_settings)
 	const GraphicsSettings old_settings = get_settings();
 	settings = new_settings;
 	if (new_settings.is_fullscreen != old_settings.is_fullscreen || (new_settings.is_fullscreen ? new_settings.fullscreen_size != old_settings.fullscreen_size : new_settings.window_size != old_settings.window_size)) apply_window();
-	if (new_settings.shadows != old_settings.shadows || new_settings.limits_frame_rate != old_settings.limits_frame_rate) apply_rendering();
+	if (new_settings.shadows != old_settings.shadows || new_settings.sample_count != old_settings.sample_count || new_settings.limits_frame_rate != old_settings.limits_frame_rate) apply_rendering();
 }
 
 void Display::toggle_fullscreen()
@@ -88,6 +88,7 @@ void Display::apply_rendering()
 	constexpr uint32_t low_resolution = 2048;
 	constexpr uint32_t high_resolution = 4096;
 	renderer.set_shadow_resolution(settings.shadows == ShadowQuality::Off ? 0 : settings.shadows == ShadowQuality::Low ? low_resolution : high_resolution);
+	renderer.set_sample_count(settings.sample_count);
 	renderer.set_frame_limit(settings.limits_frame_rate);
 }
 

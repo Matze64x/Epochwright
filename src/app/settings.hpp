@@ -30,6 +30,8 @@ struct GraphicsSettings
 	// none is that of the display
 	std::optional<ScreenSize> fullscreen_size;
 	ShadowQuality shadows = ShadowQuality::High;
+	// per pixel, to smooth edges; 1 for none
+	uint32_t sample_count = 4;
 	// to what the display can show
 	bool limits_frame_rate = true;
 

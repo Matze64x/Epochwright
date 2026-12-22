@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "render/multisampling.hpp"
 #include "render/texture_upload.hpp"
 #include "vkte/engine.hpp"
 
@@ -83,7 +84,7 @@ void ParticleRenderer::reserve(vkte::MemoryManager& memory_manager, uint32_t fra
 	buffer.handle = memory_manager.add_bindless_buffer("particles", settings);
 }
 
-void ParticleRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, std::span<const Particle> particles) const
+void ParticleRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const glm::mat4& view_projection, std::span<const Particle> particles, vk::SampleCountFlagBits sample_count) const
 {
 	if (particles.empty()) return;
 	const glm::mat4 rows = glm::transpose(view_projection);
@@ -130,6 +131,7 @@ void ParticleRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& mem
 	{
 		if (count == 0) return;
 		engine.bind(cb, pipeline);
+		set_sample_count(cb, sample_count);
 		cb.pushConstants(engine.get_pipeline_layout(pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
 		cb.draw(6, uint32_t(count), 0, uint32_t(first));
 	};

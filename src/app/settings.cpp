@@ -21,6 +21,7 @@ constexpr std::string_view fullscreen_prefix = "fullscreen=";
 constexpr std::string_view window_size_prefix = "window_size=";
 constexpr std::string_view fullscreen_size_prefix = "fullscreen_size=";
 constexpr std::string_view shadows_prefix = "shadows=";
+constexpr std::string_view antialiasing_prefix = "antialiasing=";
 constexpr std::string_view frame_limit_prefix = "frame_limit=";
 // by ShadowQuality
 constexpr std::array<std::string_view, 3> shadow_names{"off", "low", "high"};
@@ -63,6 +64,13 @@ Settings load_settings(const std::filesystem::path& path)
 		else if (line.starts_with(window_size_prefix)) settings.graphics.window_size = read_size(std::string_view(line).substr(window_size_prefix.size())).value_or(settings.graphics.window_size);
 		else if (line.starts_with(fullscreen_size_prefix)) settings.graphics.fullscreen_size = read_size(std::string_view(line).substr(fullscreen_size_prefix.size()));
 		else if (line.starts_with(frame_limit_prefix)) settings.graphics.limits_frame_rate = line.substr(frame_limit_prefix.size()) != "off";
+		else if (line.starts_with(antialiasing_prefix))
+		{
+			constexpr std::array<uint32_t, 4> counts{1, 2, 4, 8};
+			uint32_t count = 0;
+			std::from_chars(line.data() + antialiasing_prefix.size(), line.data() + line.size(), count);
+			if (std::ranges::contains(counts, count)) settings.graphics.sample_count = count;
+		}
 		else if (line.starts_with(shadows_prefix))
 		{
 			const auto name = std::ranges::find(shadow_names, std::string_view(line).substr(shadows_prefix.size()));
@@ -82,7 +90,7 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	const GraphicsSettings& graphics = settings.graphics;
 	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';
 	if (graphics.fullscreen_size) file << fullscreen_size_prefix << graphics.fullscreen_size->width << 'x' << graphics.fullscreen_size->height << '\n';
-	file << shadows_prefix << shadow_names[std::size_t(graphics.shadows)] << '\n' << frame_limit_prefix << (graphics.limits_frame_rate ? "on" : "off") << '\n';
+	file << shadows_prefix << shadow_names[std::size_t(graphics.shadows)] << '\n' << antialiasing_prefix << graphics.sample_count << '\n' << frame_limit_prefix << (graphics.limits_frame_rate ? "on" : "off") << '\n';
 	file.close();
 	if (!file) throw std::runtime_error("The settings can't be saved in " + path.string());
 }

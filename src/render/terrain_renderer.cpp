@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <utility>
 
+#include "render/multisampling.hpp"
 #include "render/texture_upload.hpp"
 #include "vkte/engine.hpp"
 
@@ -184,7 +185,7 @@ void TerrainRenderer::update_heights(vkte::MemoryManager& memory_manager, const 
 	index_buffer = add_buffer(memory_manager, "terrain indices", indices, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
 }
 
-void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view, vkte::BufferHandle shadow_map) const
+void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const TerrainView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const
 {
 	if (ground_index_count == 0) return;
 	const vkte::BufferHandle brightness_buffer = brightness_buffers[engine.get_current_frame()].handle;
@@ -212,6 +213,7 @@ void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memo
 	{
 		if (index_count == 0) return;
 		engine.bind(cb, pipeline);
+		set_sample_count(cb, sample_count);
 		cb.pushConstants(engine.get_pipeline_layout(pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
 		cb.drawIndexed(index_count, 1, first_index, 0, 0);
 	};

@@ -6,12 +6,15 @@
 |---|---|
 | 1 | 0 |
 | 1 | number of mip levels |
-| 4 | number of frames |
+| 4 | number of images |
 | 4, 4 | width and height of the largest level |
 
-Then follow the images: for every level, starting with the largest, one per frame. Each level has half the size of the one
+Then follow the images: for every level, starting with the largest, one after another. Each level has half the size of the one
 before. An image is a zero byte and a complete TGA file of the simplest kind: no identification, no color map, image type
 2, rows from bottom to top, pixels as blue, green, red and, with 32 bits, alpha (descriptor 8). Two textures mix images
 with 24 and 32 bits.
+
+Several images are either the frames of an animation or the textures of a model with several materials, which refer to them by their
+position. A few models refer to more images than there are.
 
 Most textures have a single level, so mip levels have to be generated.

@@ -88,7 +88,7 @@ private:
 		frame_count = asset.model.frames.size();
 		triangle_count = asset.model.levels.empty() ? 0 : asset.model.levels[0].size() / 3;
 		part_count = asset.model.parts.size();
-		texture_count = asset.textures.size();
+		texture_count = asset.texture ? asset.texture->levels.at(0).size() : 0;
 		if (asset.model.frames.empty()) return;
 		const formats::CemFrame& first_frame = asset.model.frames[0];
 		const glm::vec3 lower(first_frame.lower_bound[0], first_frame.lower_bound[1], first_frame.lower_bound[2]);

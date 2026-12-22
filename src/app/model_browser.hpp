@@ -3,12 +3,14 @@
 #include <cstddef>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "formats/graphics_table.hpp"
 #include "formats/ssa.hpp"
+#include "formats/sst.hpp"
 #include "render/model_renderer.hpp"
 
 namespace app
@@ -32,6 +34,6 @@ private:
 	std::map<std::string, std::string> texture_paths;
 
 	void add_look(const formats::GraphicsEntry::Look& look);
-	void add_textures(const std::string& model_name, const formats::CemModel& model, render::ModelAsset& asset) const;
+	std::optional<formats::SstTexture> load_texture(const std::string& model_name, const formats::CemModel& model) const;
 };
 } // namespace app

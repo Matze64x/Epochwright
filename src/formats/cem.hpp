@@ -30,12 +30,12 @@ struct CemMaterial
 
 	// "player color" marks what is tinted in the owner's color
 	std::string name;
-	// which of the object's textures is used
+	// which image of the object's texture is used
 	uint32_t texture_index;
 	std::vector<TriangleRange> ranges;
 	uint32_t first_vertex;
 	uint32_t vertex_count;
-	// what the artists used; the game takes the textures from its tables instead
+	// what the artists used; the game takes the texture from its tables instead
 	std::string texture_name;
 };
 

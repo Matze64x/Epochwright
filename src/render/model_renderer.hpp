@@ -2,8 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
-#include <string>
+#include <optional>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -21,13 +20,12 @@ class Engine;
 
 namespace render
 {
-// a model with the textures of its materials
+// a model with its texture
 struct ModelAsset
 {
 	formats::CemModel model;
-	std::vector<formats::SstTexture> textures;
-	// from the texture names in the model's materials to indices of textures; a material without one is drawn in gray
-	std::map<std::string, std::size_t> texture_indices;
+	// without one, it is drawn in gray
+	std::optional<formats::SstTexture> texture;
 };
 
 struct ModelView
@@ -69,10 +67,11 @@ private:
 	vkte::ImageHandle fallback_texture;
 	vkte::BufferHandle vertex_buffer;
 	vkte::BufferHandle index_buffer;
+	// the images of the model's texture
 	std::vector<vkte::ImageHandle> textures;
 	std::vector<Draw> draws;
 
 	void destroy_model(vkte::MemoryManager& memory_manager);
-	void add_draws(const ModelAsset& asset, const formats::CemModel& model, std::vector<formats::CemVertex>& vertices, std::vector<uint32_t>& indices);
+	void add_draws(const formats::CemModel& model, std::vector<formats::CemVertex>& vertices, std::vector<uint32_t>& indices);
 };
 } // namespace render

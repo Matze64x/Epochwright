@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <format>
-#include <optional>
 #include <stdexcept>
 
 namespace app
@@ -22,6 +21,12 @@ std::string to_lower_case(std::string_view text)
 		if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
 	}
 	return lower_case;
+}
+
+void add_material_texture_paths(const formats::CemModel& model, std::vector<std::string>& paths)
+{
+	for (const formats::CemMaterial& material : model.materials) paths.push_back("textures/" + material.texture_name);
+	for (const formats::CemModel& part : model.parts) add_material_texture_paths(part, paths);
 }
 } // namespace
 
@@ -57,7 +62,7 @@ render::ModelAsset ModelBrowser::load(std::size_t index) const
 	const std::string& name = names.at(index);
 	render::ModelAsset asset;
 	asset.model = formats::read_cem(archive.read(*archive.find(std::format("{}{}{}", model_directory, name, model_extension))));
-	add_textures(name, asset.model, asset);
+	asset.texture = load_texture(name, asset.model);
 	return asset;
 }
 
@@ -68,27 +73,18 @@ void ModelBrowser::add_look(const formats::GraphicsEntry::Look& look)
 	texture_paths.emplace(to_lower_case(separator == std::string::npos ? look.model_path : look.model_path.substr(separator + 1)), look.texture_path);
 }
 
-void ModelBrowser::add_textures(const std::string& model_name, const formats::CemModel& model, render::ModelAsset& asset) const
+std::optional<formats::SstTexture> ModelBrowser::load_texture(const std::string& model_name, const formats::CemModel& model) const
 {
-	for (const formats::CemMaterial& material : model.materials)
+	std::vector<std::string> paths;
+	const auto texture_path = texture_paths.find(to_lower_case(model_name));
+	if (texture_path != texture_paths.end()) paths.push_back(texture_path->second);
+	// models that the table doesn't mention are often named like their texture
+	add_material_texture_paths(model, paths);
+	paths.push_back(std::format("textures/{}t", model_name));
+	for (const std::string& path : paths)
 	{
-		if (asset.texture_indices.contains(material.texture_name)) continue;
-		std::vector<std::string> paths;
-		// the table has only the first of several textures
-		const auto texture_path = texture_paths.find(to_lower_case(model_name));
-		if (material.texture_index == 0 && texture_path != texture_paths.end()) paths.push_back(texture_path->second);
-		// models that the table doesn't mention are often named like their texture
-		paths.push_back("textures/" + material.texture_name);
-		paths.push_back(std::format("textures/{}t", model_name));
-		for (const std::string& path : paths)
-		{
-			const formats::SsaArchive::Entry* const entry = archive.find(path + ".sst");
-			if (!entry) continue;
-			asset.texture_indices[material.texture_name] = asset.textures.size();
-			asset.textures.push_back(formats::read_sst(archive.read(*entry)));
-			break;
-		}
+		if (const formats::SsaArchive::Entry* const entry = archive.find(path + ".sst")) return formats::read_sst(archive.read(*entry));
 	}
-	for (const formats::CemModel& part : model.parts) add_textures(model_name, part, asset);
+	return std::nullopt;
 }
 } // namespace app

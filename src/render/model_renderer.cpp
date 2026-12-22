@@ -1,5 +1,6 @@
 #include "render/model_renderer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <span>
@@ -78,10 +79,13 @@ void ModelRenderer::destruct(vkte::MemoryManager& memory_manager)
 void ModelRenderer::set_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset)
 {
 	destroy_model(memory_manager);
-	for (const formats::SstTexture& texture : asset.textures) textures.push_back(add_texture(memory_manager, "model texture", texture.levels.at(0).at(0)));
+	if (asset.texture)
+	{
+		for (const formats::PixelImage& image : asset.texture->levels.at(0)) textures.push_back(add_texture(memory_manager, "model texture", image));
+	}
 	std::vector<formats::CemVertex> vertices;
 	std::vector<uint32_t> indices;
-	add_draws(asset, asset.model, vertices, indices);
+	add_draws(asset.model, vertices, indices);
 	if (draws.empty()) return;
 	vertex_buffer = add_buffer(memory_manager, "model vertices", vertices, vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
 	index_buffer = add_buffer(memory_manager, "model indices", indices, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
@@ -125,7 +129,7 @@ void ModelRenderer::destroy_model(vkte::MemoryManager& memory_manager)
 	draws.clear();
 }
 
-void ModelRenderer::add_draws(const ModelAsset& asset, const formats::CemModel& model, std::vector<formats::CemVertex>& vertices, std::vector<uint32_t>& indices)
+void ModelRenderer::add_draws(const formats::CemModel& model, std::vector<formats::CemVertex>& vertices, std::vector<uint32_t>& indices)
 {
 	if (!model.levels.empty() && !model.frames.empty())
 	{
@@ -137,7 +141,6 @@ void ModelRenderer::add_draws(const ModelAsset& asset, const formats::CemModel& 
 		{
 			const formats::CemMaterial::TriangleRange& range = material.ranges.at(0);
 			if (range.count == 0) continue;
-			const auto texture = asset.texture_indices.find(material.texture_name);
 			draws.push_back(Draw{
 				.first_index = first_index + range.first * 3,
 				.index_count = range.count * 3,
@@ -145,11 +148,11 @@ void ModelRenderer::add_draws(const ModelAsset& asset, const formats::CemModel& 
 				.first_vertex = first_vertex,
 				.vertex_count = uint32_t(model.frames[0].vertices.size()),
 				.frame_count = uint32_t(model.frames.size()),
-				.texture = texture == asset.texture_indices.end() ? fallback_texture : textures.at(texture->second),
+				.texture = textures.empty() ? fallback_texture : textures[std::min<std::size_t>(material.texture_index, textures.size() - 1)], // some refer to more than there are
 				.has_player_color = material.name == player_color_material
 			});
 		}
 	}
-	for (const formats::CemModel& part : model.parts) add_draws(asset, part, vertices, indices);
+	for (const formats::CemModel& part : model.parts) add_draws(part, vertices, indices);
 }
 } // namespace render

@@ -20,8 +20,8 @@ struct PixelImage
 // The game's textures (see docs/formats/sst.md).
 struct SstTexture
 {
-	// Per mip level, starting with the largest, one image per frame. Every level has as many frames as the first, and half
-	// its predecessor's size.
+	// Per mip level, starting with the largest, the images: either the frames of an animation or what CemMaterial::texture_index
+	// refers to. Every level has as many images as the first, and half its predecessor's size.
 	std::vector<std::vector<PixelImage>> levels;
 };
 

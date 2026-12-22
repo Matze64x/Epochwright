@@ -29,7 +29,9 @@ public:
 	std::optional<std::filesystem::path> take_saved_game();
 	// something that went wrong
 	void show_message(std::string new_message) { message = std::move(new_message); }
-	bool is_done() const override { return is_quitting; }
+	bool is_done() const override { return is_quitting || is_changing_game; }
+	// done because the player wants to choose another installation of the game
+	bool wants_other_game() const { return is_changing_game; }
 
 private:
 	enum class Screen
@@ -46,6 +48,7 @@ private:
 	SkirmishSettings settings;
 	bool is_loading_shown = false;
 	bool is_quitting = false;
+	bool is_changing_game = false;
 	std::filesystem::path save_directory;
 	// the newest one first
 	std::vector<std::filesystem::path> saved_games;
@@ -53,6 +56,7 @@ private:
 	std::string message;
 
 	void draw_title();
+	void draw_installation();
 	void draw_skirmish();
 	void find_saved_games();
 	void draw_load();

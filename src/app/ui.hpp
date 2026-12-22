@@ -21,15 +21,24 @@ struct UiImage
 	ImVec2 second{1.0f, 1.0f};
 };
 
+struct UiFonts
+{
+	ImFont* title;
+	ImFont* text;
+
+	// from the system; has to be called once, after the renderer is created
+	static UiFonts load();
+};
+
 // What the menus and the game's interface are drawn with: the original's pictures, and a font of the system.
 class Ui
 {
 public:
-	Ui(const GameData& data, render::Renderer& renderer);
+	Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts);
 
 	const GameData& get_data() const { return data; }
-	ImFont* get_title_font() const { return title_font; }
-	ImFont* get_text_font() const { return text_font; }
+	ImFont* get_title_font() const { return fonts.title; }
+	ImFont* get_text_font() const { return fonts.text; }
 	// everything is laid out for a height of 1080
 	static float get_scale();
 
@@ -47,8 +56,7 @@ public:
 private:
 	const GameData& data;
 	render::Renderer& renderer;
-	ImFont* title_font;
-	ImFont* text_font;
+	UiFonts fonts;
 	std::map<std::string, std::optional<UiImage>, std::less<>> images;
 };
 } // namespace app

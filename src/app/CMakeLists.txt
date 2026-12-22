@@ -3,10 +3,14 @@ add_executable(engine
 	game_data.hpp
 	battle_effects.cpp
 	battle_effects.hpp
+	console.cpp
+	console.hpp
 	fog_of_war.cpp
 	fog_of_war.hpp
 	game_setup.cpp
 	game_setup.hpp
+	installation.cpp
+	installation.hpp
 	main.cpp
 	game_sounds.cpp
 	game_sounds.hpp
@@ -36,6 +40,10 @@ add_executable(engine
 	replay_file.hpp
 	rts_camera.cpp
 	rts_camera.hpp
+	settings.cpp
+	settings.hpp
+	setup_screen.cpp
+	setup_screen.hpp
 	sound_player.cpp
 	sound_player.hpp
 	ui.cpp
@@ -43,6 +51,21 @@ add_executable(engine
 	viewer.hpp
 )
 target_link_libraries(engine PRIVATE render sim ai engine_options)
+set_target_properties(engine PROPERTIES OUTPUT_NAME "${ENGINE_ID}")
+configure_file(product.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/include/app/product.hpp" @ONLY)
+target_include_directories(engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")
+if (WIN32)
+	if (ENGINE_ICON)
+		set(ENGINE_ICON_RESOURCE "1 ICON \"${ENGINE_ICON}\"")
+	endif()
+	configure_file(product.rc.in "${CMAKE_CURRENT_BINARY_DIR}/product.rc" @ONLY)
+	target_sources(engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/product.rc")
+	# no console window, but still the usual main()
+	set_target_properties(engine PROPERTIES WIN32_EXECUTABLE ON)
+	if (MSVC)
+		target_link_options(engine PRIVATE /ENTRY:mainCRTStartup)
+	endif()
+endif()
 if (MSVC)
 	target_sources(engine PRIVATE "${PROJECT_SOURCE_DIR}/src/utf8.manifest")
 endif()

@@ -29,15 +29,17 @@ ImFont* add_font(float size)
 }
 } // namespace
 
-Ui::Ui(const GameData& data, render::Renderer& renderer) : data(data), renderer(renderer)
+UiFonts UiFonts::load()
 {
 	// the first one is for the debug window
 	ImGui::GetIO().Fonts->AddFontDefault();
-	title_font = add_font(34.0f);
-	text_font = add_font(18.0f);
 	// it would remember where the windows were
 	ImGui::GetIO().IniFilename = nullptr;
+	return {.title = add_font(34.0f), .text = add_font(18.0f)};
 }
+
+Ui::Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts) : data(data), renderer(renderer), fonts(fonts)
+{}
 
 float Ui::get_scale()
 {

@@ -9,7 +9,7 @@ namespace app
 const char* const usage =
 	"Usage: engine [options]\n"
 	"Without options, it shows the main menu.\n"
-	"  --game <directory>   where the game is installed; otherwise some usual places are tried\n"
+	"  --game <directory>   where the game is installed, instead of the one that the program found or was told\n"
 	"  --model <name>       browse the game's models instead, starting with this one\n"
 	"  --map <name>         start on the map of the scenario whose name contains <name>, or a skirmish as it is called in replays:\n"
 	"                       skirmish:<number>,<kind>,<size>,<players>,<resources>,<epoch>,<difficulty>,<1 for a demo>\n"
@@ -24,7 +24,7 @@ const char* const usage =
 	"  --reveal-map         no fog of war\n"
 	"  --mute               no sound\n"
 	"  --input <file>       plays mouse and keyboard input from a file, for automated checks (see input_script.hpp)\n"
-	"  --saves <directory>  where saved games are\n"
+	"  --user-data <directory>  where saved games, settings and the log are\n"
 	"  --validation         enable the Vulkan validation layer\n"
 	"  --frames <count>     quit after <count> frames\n"
 	"  --screenshot <file>  write the last frame as a PPM image; needs --frames\n"
@@ -53,7 +53,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else if (name == "--validation") options.validation = true;
 		else if (name == "--reveal-map") options.reveals_map = true;
 		else if (name == "--mute") options.is_muted = true;
-		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--saves" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--user-data" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
@@ -65,7 +65,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 			else if (name == "--check-replay") options.check_replay_path = value;
 			else if (name == "--gpu") options.gpu_name = value;
 			else if (name == "--input") options.input_path = value;
-			else if (name == "--saves") options.save_directory = value;
+			else if (name == "--user-data") options.user_directory = value;
 			else if (name == "--screenshot") options.screenshot_path = value;
 			else if (name == "--distance")
 			{

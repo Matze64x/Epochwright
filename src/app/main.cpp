@@ -1,29 +1,38 @@
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
+#include <spdlog/sinks/basic_file_sink.h>
+#include <spdlog/spdlog.h>
 
+#include "app/console.hpp"
 #include "app/game_data.hpp"
 #include "app/game_setup.hpp"
 #include "app/game_view.hpp"
 #include "app/input_script.hpp"
+#include "app/installation.hpp"
 #include "app/main_menu.hpp"
 #include "app/match.hpp"
 #include "app/model_viewer.hpp"
 #include "app/options.hpp"
+#include "app/product.hpp"
 #include "app/replay_file.hpp"
+#include "app/settings.hpp"
+#include "app/setup_screen.hpp"
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
 #include "render/renderer.hpp"
@@ -32,24 +41,60 @@
 
 namespace
 {
-std::filesystem::path find_game_directory(const app::Options& options)
+std::filesystem::path get_user_directory(const app::Options& options)
 {
-	if (options.game_directory) return *options.game_directory;
-	constexpr std::array<const char*, 5> places{".", "gamedata/Empire Earth", "C:/GOG Games/Empire Earth Gold/Empire Earth", "C:/Program Files (x86)/GOG Galaxy/Games/Empire Earth Gold/Empire Earth", "C:/Sierra/Empire Earth"};
-	for (const char* const place : places)
+	if (options.user_directory) return *options.user_directory;
+	char* const path = SDL_GetPrefPath(nullptr, app::product_id);
+	const std::filesystem::path directory = path ? path : ".";
+	SDL_free(path);
+	return directory;
+}
+
+std::filesystem::path get_log_path(const app::Options& options)
+{
+	return (get_user_directory(options) / "log.txt").make_preferred();
+}
+
+void start_log(const app::Options& options)
+{
+	try
 	{
-		if (std::filesystem::exists(std::filesystem::path(place) / "Data" / "data.ssa")) return place;
+		spdlog::default_logger()->sinks().push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(get_log_path(options).string(), true));
 	}
-	throw std::runtime_error("Empire Earth was not found. Tell where it is installed with --game <directory>.");
+	catch (const spdlog::spdlog_ex& e)
+	{
+		spdlog::warn("There is no log file: {}", e.what());
+	}
+	spdlog::flush_on(spdlog::level::info);
+	spdlog::info("{} {}", app::product_name, app::product_version);
+}
+
+// The game that the options or the settings name, or that is in one of the usual places; the error tells what is wrong with it, and
+// is empty if there simply is none.
+std::expected<std::filesystem::path, std::string> find_game(const app::Options& options)
+{
+	if (options.game_directory) return app::find_game_in(*options.game_directory);
+	if (const std::optional<std::filesystem::path> directory = app::load_settings(get_user_directory(options) / "settings.txt").game_directory)
+	{
+		std::expected<std::filesystem::path, std::string> game = app::find_game_in(*directory);
+		return game ? game : std::unexpected(directory->string() + ": " + game.error());
+	}
+	const std::vector<std::filesystem::path> installations = app::find_installations();
+	if (installations.empty()) return std::unexpected("");
+	return installations[0];
+}
+
+// for what runs without a player who could be asked
+std::filesystem::path get_game_directory(const app::Options& options)
+{
+	const std::expected<std::filesystem::path, std::string> game = find_game(options);
+	if (!game) throw std::runtime_error("Empire Earth was not found. " + (game.error().empty() ? "Tell where it is installed with --game <directory>." : game.error()));
+	return *game;
 }
 
 std::filesystem::path get_save_directory(const app::Options& options)
 {
-	if (options.save_directory) return *options.save_directory;
-	char* const path = SDL_GetPrefPath(nullptr, "engine");
-	const std::filesystem::path directory = path ? std::filesystem::path(reinterpret_cast<const char8_t*>(path)) / "saves" : std::filesystem::path("saves");
-	SDL_free(path);
-	return directory;
+	return get_user_directory(options) / "saves";
 }
 
 app::GameView::Start make_start(const app::Options& options)
@@ -61,25 +106,91 @@ app::GameView::Start make_start(const app::Options& options)
 	return start;
 }
 
-void run(const app::Options& options)
+std::unique_ptr<render::Renderer> make_renderer(const app::Options& options)
 {
-	const app::GameData data(find_game_directory(options));
-	const app::GameRules rules(data);
-	std::optional<app::InputScript> input_script;
-	if (options.input_path)
-	{
-		input_script.emplace(*options.input_path);
-		app::InputScript::prepare();
-	}
 	render::RendererSettings settings;
-	settings.window_title = "engine";
+	settings.window_title = app::product_name;
 	settings.gpu_name = options.gpu_name;
 	settings.validation = options.validation;
-	render::Renderer renderer(settings);
-	const std::string gpu_name = renderer.get_gpu_name();
+	// an installed program has them next to it
+	const char* const program_directory = SDL_GetBasePath();
+	const std::filesystem::path shader_directory = std::filesystem::path(program_directory ? program_directory : "") / "shaders";
+	if (std::filesystem::exists(shader_directory)) settings.shader_directory = shader_directory.generic_string();
+	try
+	{
+		return std::make_unique<render::Renderer>(settings);
+	}
+	catch (const std::exception& e)
+	{
+		spdlog::error("{}", e.what());
+		throw std::runtime_error("The graphics can't be started. This needs a graphics card with a driver for Vulkan 1.4; a newer driver often helps.\n\nDetails are in " + get_log_path(options).string());
+	}
+}
+
+// The window with what happens in every frame, whatever it shows.
+class Shell
+{
+public:
+	Shell(const app::Options& options, render::Renderer& renderer) : options(options), renderer(renderer), gpu_name(renderer.get_gpu_name())
+	{
+		if (options.input_path) input_script.emplace(*options.input_path);
+	}
+
+	// one frame, unless the viewer is done; returns false if the program should end
+	bool show(app::Viewer& viewer)
+	{
+		event_handler.begin_frame();
+		if (input_script) input_script->play(drawn_frames, [&](const std::string& path) { renderer.request_screenshot(path); });
+		SDL_Event event;
+		while (SDL_PollEvent(&event))
+		{
+			if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return false;
+			if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESTORED) renderer.request_resize();
+			event_handler.dispatch_event(event);
+		}
+		if (event_handler.was_key_pressed(vkte::Key::F1)) show_debug_ui = !show_debug_ui;
+		const std::chrono::steady_clock::time_point time = std::chrono::steady_clock::now();
+		viewer.handle_input(event_handler, std::chrono::duration<float>(time - last_time).count());
+		last_time = time;
+		if (viewer.is_done()) return true;
+
+		if (options.screenshot_path && drawn_frames + 1 == *options.frame_limit) renderer.request_screenshot(*options.screenshot_path);
+		const auto draw_ui = [&]
+		{
+			const vk::Extent2D resolution = renderer.get_resolution();
+			ImGui::SetWindowSize(ImVec2(0.0f, 0.0f)); // fits the contents
+			ImGui::Text("%s", gpu_name.c_str());
+			ImGui::Text("%u x %u, %.1f fps", resolution.width, resolution.height, double(ImGui::GetIO().Framerate));
+			viewer.draw_debug_ui();
+			ImGui::Text("F1 hides this window");
+			viewer.draw_overlay();
+		};
+		if (renderer.draw_frame(viewer.get_view(renderer.get_resolution()), draw_ui, show_debug_ui)) drawn_frames++;
+		// nothing paces the loop while there is nothing to draw into
+		else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		return !options.frame_limit || drawn_frames < *options.frame_limit;
+	}
+
+	// the time since the last frame doesn't count, such as after loading
+	void restart_time() { last_time = std::chrono::steady_clock::now(); }
+
+private:
+	const app::Options& options;
+	render::Renderer& renderer;
+	std::string gpu_name;
 	// needs the renderer's UI, which gets the events first
 	vkte::EventHandler event_handler;
-	app::Ui ui(data, renderer);
+	std::optional<app::InputScript> input_script;
+	bool show_debug_ui = false;
+	uint32_t drawn_frames = 0;
+	std::chrono::steady_clock::time_point last_time = std::chrono::steady_clock::now();
+};
+
+// the menu and the games that are started from it, or what the options tell; returns whether the player wants to choose another
+// installation of the game
+bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
+{
+	app::Ui ui(data, renderer, fonts);
 	app::SoundPlayer sound_player(data);
 	if (options.is_muted) sound_player.set_volume(0.0f);
 
@@ -97,78 +208,115 @@ void run(const app::Options& options)
 	if (!options.map_name.empty()) viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, app::make_match(data, options.map_name), make_start(options));
 	else if (!options.model_name.empty()) viewer = std::make_unique<app::ModelViewer>(renderer, data.game_directory.string(), options.model_name);
 	else show_menu();
+	shell.restart_time();
 
-	bool quit = false;
-	bool show_debug_ui = false;
-	uint32_t drawn_frames = 0;
-	std::chrono::steady_clock::time_point last_time = std::chrono::steady_clock::now();
-	while (!quit)
+	while (shell.show(*viewer))
 	{
-		event_handler.begin_frame();
-		if (input_script) input_script->play(drawn_frames, [&](const std::string& path) { renderer.request_screenshot(path); });
-		SDL_Event event;
-		while (SDL_PollEvent(&event))
-		{
-			if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) quit = true;
-			if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESTORED) renderer.request_resize();
-			event_handler.dispatch_event(event);
-		}
-		if (event_handler.was_key_pressed(vkte::Key::F1)) show_debug_ui = !show_debug_ui;
-		if (quit) break;
-		const std::chrono::steady_clock::time_point time = std::chrono::steady_clock::now();
-		viewer->handle_input(event_handler, std::chrono::duration<float>(time - last_time).count());
-		last_time = time;
 		if (viewer->is_done())
 		{
-			if (menu || !starts_with_menu) break;
+			if (menu && menu->wants_other_game()) return true;
+			if (menu || !starts_with_menu) return false;
 			show_menu();
+			continue;
 		}
-		if (menu)
+		if (!menu) continue;
+		const std::optional<app::SkirmishSettings> skirmish = menu->take_start();
+		const std::optional<std::filesystem::path> saved_game = menu->take_saved_game();
+		if (!skirmish && !saved_game) continue;
+		try
 		{
-			const std::optional<app::SkirmishSettings> skirmish = menu->take_start();
-			const std::optional<std::filesystem::path> saved_game = menu->take_saved_game();
-			if (skirmish || saved_game)
+			app::GameView::Start start{.save_directory = save_directory, .has_fog = !skirmish || skirmish->has_fog};
+			if (saved_game) start.saved_game = app::load_replay(*saved_game);
+			app::Match match = saved_game ? app::make_match(data, start.saved_game->map_name) : app::make_skirmish(*skirmish);
+			std::unique_ptr<app::Viewer> game = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, std::move(match), std::move(start));
+			menu = nullptr;
+			viewer = std::move(game);
+		}
+		catch (const std::exception& e)
+		{
+			if (!saved_game) throw;
+			menu->show_message(e.what());
+		}
+		shell.restart_time();
+	}
+	return false;
+}
+
+void run(const app::Options& options)
+{
+	start_log(options);
+	if (options.input_path) app::InputScript::prepare();
+	const std::unique_ptr<render::Renderer> renderer = make_renderer(options);
+	Shell shell(options, *renderer);
+	const app::UiFonts fonts = app::UiFonts::load();
+
+	// whoever gives these wants no questions
+	const bool can_ask = !options.game_directory && options.map_name.empty() && options.model_name.empty();
+	std::optional<std::filesystem::path> directory;
+	std::string message;
+	if (can_ask)
+	{
+		const std::expected<std::filesystem::path, std::string> game = find_game(options);
+		if (game) directory = *game;
+		else message = game.error();
+	}
+	else directory = get_game_directory(options);
+
+	bool asks = !directory;
+	while (true)
+	{
+		bool is_new = false;
+		if (asks)
+		{
+			app::SetupScreen setup(fonts, directory, message);
+			while (!setup.is_done())
 			{
-				try
-				{
-					app::GameView::Start start{.save_directory = save_directory, .has_fog = !skirmish || skirmish->has_fog};
-					if (saved_game) start.saved_game = app::load_replay(*saved_game);
-					app::Match match = saved_game ? app::make_match(data, start.saved_game->map_name) : app::make_skirmish(*skirmish);
-					std::unique_ptr<app::Viewer> game = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, std::move(match), std::move(start));
-					menu = nullptr;
-					viewer = std::move(game);
-				}
-				catch (const std::exception& e)
-				{
-					if (!saved_game) throw;
-					menu->show_message(e.what());
-				}
-				// loading doesn't count
-				last_time = std::chrono::steady_clock::now();
+				if (!shell.show(setup)) return;
+			}
+			is_new = setup.get_result().has_value();
+			if (is_new) directory = setup.get_result();
+			if (!directory) return;
+			message.clear();
+		}
+		std::optional<app::GameData> data;
+		std::optional<app::GameRules> rules;
+		try
+		{
+			data.emplace(*directory);
+			rules.emplace(*data);
+		}
+		catch (const std::exception& e)
+		{
+			if (!can_ask) throw;
+			spdlog::error("{}: {}", directory->string(), e.what());
+			message = std::string("This copy of Empire Earth can't be read: ") + e.what();
+			directory.reset();
+			asks = true;
+			continue;
+		}
+		spdlog::info("Empire Earth is in {}", directory->string());
+		if (is_new)
+		{
+			try
+			{
+				app::save_settings({.game_directory = directory}, get_user_directory(options) / "settings.txt");
+			}
+			catch (const std::exception& e)
+			{
+				// it will ask again next time
+				spdlog::warn("{}", e.what());
 			}
 		}
-
-		if (options.screenshot_path && drawn_frames + 1 == *options.frame_limit) renderer.request_screenshot(*options.screenshot_path);
-		const auto draw_ui = [&]
-		{
-			const vk::Extent2D resolution = renderer.get_resolution();
-			ImGui::SetWindowSize(ImVec2(0.0f, 0.0f)); // fits the contents
-			ImGui::Text("%s", gpu_name.c_str());
-			ImGui::Text("%u x %u, %.1f fps", resolution.width, resolution.height, double(ImGui::GetIO().Framerate));
-			viewer->draw_debug_ui();
-			ImGui::Text("F1 hides this window");
-			viewer->draw_overlay();
-		};
-		if (renderer.draw_frame(viewer->get_view(renderer.get_resolution()), draw_ui, show_debug_ui)) drawn_frames++;
-		// nothing paces the loop while there is nothing to draw into
-		else std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		if (options.frame_limit && drawn_frames >= *options.frame_limit) quit = true;
+		if (!play(options, *data, *rules, *renderer, fonts, shell)) return;
+		renderer->clear_models();
+		renderer->clear_ui_textures();
+		asks = true;
 	}
 }
 
 int check_replay(const app::Options& options)
 {
-	const app::GameData data(find_game_directory(options));
+	const app::GameData data(get_game_directory(options));
 	const app::GameRules rules(data);
 	const sim::Replay replay = app::load_replay(*options.check_replay_path);
 	const std::optional<sim::Replay::Checkpoint> difference = sim::find_difference(app::make_setup(app::make_match(data, replay.map_name), rules), replay);
@@ -206,7 +354,7 @@ void print_players(const app::GameRules& rules, const sim::World& world)
 
 void simulate(const app::Options& options)
 {
-	const app::GameData data(find_game_directory(options));
+	const app::GameData data(get_game_directory(options));
 	const app::GameRules rules(data);
 	app::Match match = app::make_match(data, options.map_name);
 	sim::Recorder game(app::make_setup(match, rules), match.name);
@@ -239,6 +387,7 @@ void simulate(const app::Options& options)
 
 int main(int argc, char** argv)
 {
+	app::attach_console();
 	const std::expected<app::Options, std::string> options = app::parse_options(std::span<const char* const>(argv, std::size_t(argc)).subspan(argc > 0 ? 1 : 0));
 	if (!options)
 	{
@@ -259,6 +408,8 @@ int main(int argc, char** argv)
 	catch (const std::exception& e)
 	{
 		std::fprintf(stderr, "%s\n", e.what());
+		const bool is_automated = options->frame_limit || options->input_path || options->simulated_seconds || options->check_replay_path;
+		if (!is_automated) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, app::product_name, e.what(), nullptr);
 		return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;

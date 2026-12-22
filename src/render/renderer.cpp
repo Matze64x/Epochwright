@@ -25,7 +25,8 @@ constexpr vkte::PresentSettings present_settings{.mode = vk::PresentModeKHR::eMa
 vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 {
 	vkte::EngineSettings engine_settings;
-	engine_settings.shader_root_dir = ENGINE_SHADER_DIR;
+	engine_settings.shader_root_dir = settings.shader_directory.empty() ? ENGINE_SHADER_DIR : settings.shader_directory;
+	if (!settings.shader_directory.empty()) engine_settings.bundled_shader_dir = settings.shader_directory + "/vkte";
 	engine_settings.window_title = settings.window_title;
 	engine_settings.window_width = settings.window_width;
 	engine_settings.window_height = settings.window_height;
@@ -59,7 +60,7 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 Renderer::~Renderer()
 {
 	engine.wait_idle();
-	for (const vkte::ImageHandle& texture : ui_textures) engine.get_memory_manager().destroy(texture);
+	clear_ui_textures();
 	engine.destruct_components();
 }
 
@@ -77,7 +78,17 @@ uint64_t Renderer::add_ui_texture(const formats::PixelImage& image)
 {
 	ui_textures.push_back(add_texture(engine.get_memory_manager(), "ui texture", image));
 	const vkte::Image& texture = engine.get_memory_manager().get_image(ui_textures.back());
-	return uint64_t(ImGui_ImplVulkan_AddTexture(texture.get_sampler(), texture.get_view(), VkImageLayout(texture.get_layout())));
+	ui_texture_ids.push_back(uint64_t(ImGui_ImplVulkan_AddTexture(texture.get_sampler(), texture.get_view(), VkImageLayout(texture.get_layout()))));
+	return ui_texture_ids.back();
+}
+
+void Renderer::clear_ui_textures()
+{
+	engine.wait_idle();
+	for (const uint64_t id : ui_texture_ids) ImGui_ImplVulkan_RemoveTexture(VkDescriptorSet(id));
+	for (const vkte::ImageHandle& texture : ui_textures) engine.get_memory_manager().destroy(texture);
+	ui_texture_ids.clear();
+	ui_textures.clear();
 }
 
 void Renderer::set_terrain(const TerrainAsset& asset)

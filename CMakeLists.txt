@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
-project(engine LANGUAGES C CXX)
+project(engine VERSION 0.1.0 DESCRIPTION "A modern engine for playing Empire Earth (2001) on current systems" LANGUAGES C CXX)
+
+# The name is a placeholder. These are the only places for the name, the version (above) and the icon of the program and its packages.
+set(ENGINE_NAME "engine")
+# of the executable, the packages and the directory with the user's data; changing it later loses track of existing saved games
+set(ENGINE_ID "engine")
+# an .ico file; empty as long as there is none
+set(ENGINE_ICON "")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

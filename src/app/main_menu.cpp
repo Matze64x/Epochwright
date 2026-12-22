@@ -9,6 +9,8 @@
 #include <system_error>
 #include <utility>
 
+#include "app/product.hpp"
+
 namespace app
 {
 namespace
@@ -140,6 +142,7 @@ void MainMenu::draw_title()
 	if (ui.draw_button(data.get_text(exit_text, "Exit Game").c_str(), button)) is_quitting = true;
 	ImGui::PopFont();
 	ImGui::End();
+	draw_installation();
 	if (message.empty()) return;
 	ImGui::PushFont(ui.get_text_font());
 	ImDrawList* const list = ImGui::GetForegroundDrawList();
@@ -147,6 +150,28 @@ void MainMenu::draw_title()
 	const ImVec2 position((screen_size.x - text_size.x) / 2.0f, screen_size.y - text_size.y * 2.0f);
 	list->AddRectFilled(ImVec2(position.x - 14.0f, position.y - 6.0f), ImVec2(position.x + text_size.x + 14.0f, position.y + text_size.y + 6.0f), IM_COL32(90, 20, 10, 230), 6.0f);
 	list->AddText(position, IM_COL32(255, 235, 220, 255), message.c_str());
+	ImGui::PopFont();
+}
+
+// in the corner: which installation of the game is used, and the version
+void MainMenu::draw_installation()
+{
+	const float scale = Ui::get_scale();
+	ImGui::PushFont(ui.get_text_font());
+	const std::string text = std::string(product_name) + " " + product_version + "   " + ui.get_data().game_directory.string();
+	const ImVec2 text_size = ImGui::CalcTextSize(text.c_str());
+	const ImVec2 button(120.0f * scale, text_size.y + 12.0f * scale);
+	const ImVec2 size(text_size.x + button.x + 44.0f * scale, button.y + 16.0f * scale);
+	const ImVec2 position(12.0f * scale, ImGui::GetIO().DisplaySize.y - size.y - 12.0f * scale);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(25, 18, 10, 205), 8.0f);
+	begin_window("installation", ImVec2(position.x + size.x / 2.0f, position.y + size.y / 2.0f), size);
+	ImGui::SetCursorPos(ImVec2(12.0f * scale, (size.y - text_size.y) / 2.0f));
+	ImGui::TextUnformatted(text.c_str());
+	ImGui::SetCursorPos(ImVec2(size.x - button.x - 10.0f * scale, (size.y - button.y) / 2.0f));
+	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
+	if (ImGui::Button("Change...", button)) is_changing_game = true;
+	ImGui::PopStyleColor();
+	ImGui::End();
 	ImGui::PopFont();
 }
 

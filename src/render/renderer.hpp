@@ -22,6 +22,8 @@ struct RendererSettings
 	// part of the name of the GPU to use; empty chooses one automatically
 	std::string gpu_name;
 	bool validation = false;
+	// where the shaders are, with vkte's in the directory "vkte"; empty uses the ones in the sources
+	std::string shader_directory;
 };
 
 struct View
@@ -44,8 +46,10 @@ public:
 	// returns what ModelInstance::model_index refers to
 	uint32_t add_model(const ModelAsset& asset);
 	void clear_models();
-	// for ImGui, which calls it an ImTextureID; exists as long as the renderer
+	// for ImGui, which calls it an ImTextureID; exists until they are cleared
 	uint64_t add_ui_texture(const formats::PixelImage& image);
+	// the textures from add_ui_texture()
+	void clear_ui_textures();
 	void set_terrain(const TerrainAsset& asset);
 	// the next frame first adapts to the window's new size
 	void request_resize() { resize_requested = true; }
@@ -69,6 +73,7 @@ private:
 	// per swapchain image, since presenting uses them until the image is acquired again
 	std::vector<vkte::SemaphoreHandle> render_finished;
 	std::vector<vkte::ImageHandle> ui_textures;
+	std::vector<uint64_t> ui_texture_ids;
 	bool resize_requested = false;
 	std::optional<std::filesystem::path> screenshot_path;
 

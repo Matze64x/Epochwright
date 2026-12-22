@@ -13,6 +13,8 @@ add_library(formats STATIC
 	damage_tables.hpp
 	dcl.cpp
 	dcl.hpp
+	effect_tables.cpp
+	effect_tables.hpp
 	error.hpp
 	fixed_records.cpp
 	fixed_records.hpp

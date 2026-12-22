@@ -61,6 +61,7 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 132 | attack range in map tiles, a 32 bit float; 0.5 for hand-to-hand fighters |
 | 136 | sight in map tiles, a float |
 | 140 | seconds between two attacks, a float |
+| 144 | how far around the target others are hit as well, a float |
 | 148 | speed, a float |
 | 156 | how fast it turns in radians per second, a float; the values are round numbers of degrees |
 | 188 | weapon type: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile; -1 for projectiles |
@@ -76,6 +77,7 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 408 | resource: 2 food, 3 wood, 4 stone, 5 gold, 6 iron; 0 for none |
 | 412 | how much of it there is, a float. Buildings that only accept a resource have 0, and those that accept all have resource 1 |
 | 428 | population |
+| 432 | how many units fit into it |
 | 472 | its name for the player, a string resource of `Language.dll` |
 | 516 | radius for collisions, a float |
 | 568 | index in dbupgrade; 0 for none |
@@ -166,6 +168,24 @@ What buildings and units do to those around them: records of 188 bytes.
 The count, then per sound a text with the path in the archive (its length, then the characters), the name in 100 bytes and eight
 numbers. The second is the one that other tables refer to, the sixth is 1 for sounds that repeat, and the seventh is the volume, up
 to about 50. All sounds have 8 bits, one channel and 22,050 Hz, except for three MP3 files.
+
+## dbevents and dbeffects
+
+What happens when a player reaches an epoch or finishes research. An entry of dbevents, which has no count, is a name in 100 bytes, a
+number, a count, and as many numbers of effects. Those of the epochs are named "Epoch Stone" and so on.
+
+dbeffects has no count either. Its 2,000 records are 17 numbers, of which 1 is the effect's number (0 if it isn't in use), 5 an object and
+8 what happens to that:
+
+| Kind | Meaning |
+|---|---|
+| 6 | looks like the entry of dbgraphics at position 9 |
+| 15, 20 | its two sounds for orders are the sound 12 |
+| 18, 21 | its two sounds for selecting it are the sound 12 |
+| 17 | its death sounds like the sound 12 |
+| 19 | is replaced by the object 6 |
+
+In kind 6, field 9 is the position in the table. The other kinds aren't known yet.
 
 ## dbmusic
 

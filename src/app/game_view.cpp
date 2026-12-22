@@ -478,15 +478,10 @@ void GameView::run_ticks(float seconds)
 	}
 }
 
-std::optional<uint32_t> GameView::get_epoch(uint32_t type, sim::PlayerId player) const
+std::optional<uint32_t> GameView::get_epoch(sim::PlayerId player) const
 {
 	// the maps of the campaigns don't have players with an epoch yet
-	if (match.players.empty() || player == 0 || type >= ui.get_data().objects.size()) return std::nullopt;
-	const sim::EntityType& entity_type = rules.rules.types[type];
-	const std::string& name = ui.get_data().objects[type].name;
-	// those have a type for each epoch
-	if (name.contains("Tower") || name.contains("Wall") || name.contains("Gate")) return std::nullopt;
-	if (!entity_type.is_building && !(entity_type.is_worker && entity_type.medium == sim::Medium::Land)) return std::nullopt;
+	if (match.players.empty() || player == 0) return std::nullopt;
 	return get_world().get_players()[player].epoch;
 }
 
@@ -582,7 +577,7 @@ void GameView::update_instances(float seconds)
 			// it has no connector
 			if (type.is_gate && look == 11) look = 9;
 		}
-		const std::optional<uint32_t> epoch = get_epoch(entity.type, entity.player);
+		const std::optional<uint32_t> epoch = get_epoch(entity.player);
 		const std::optional<uint32_t> model = models.find(entity.type, look, epoch);
 		const formats::GraphicsEntry* const graphics = models.find_graphics(entity.type, epoch);
 		if (!model || !graphics) continue;
@@ -647,7 +642,7 @@ void GameView::add_ghost_at(sim::Vec2 place)
 	const glm::vec2 position = to_vec2(place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
 	const glm::vec3 color = fits ? glm::vec3(0.2f, 1.0f, 0.2f) : glm::vec3(1.0f, 0.15f, 0.1f);
-	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(type, get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = color});
+	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = color});
 	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(float(rules.rules.types[type].size) * building_ring_size)), .player_color = color});
 }
 

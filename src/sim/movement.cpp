@@ -242,10 +242,11 @@ void World::move(Entity& entity)
 	else if (can_stand_at(entity, {entity.position.x, position.y})) entity.position.y = position.y;
 }
 
-// Pushes those apart that stand too close, if one of them moves.
+// Pushes those apart that stand too close.
 void World::separate_entities()
 {
 	sort_into_cells();
+	const auto is_working = [](const Entity& entity) { return entity.order == Order::Gather || entity.order == Order::Build; };
 	const int64_t reach = (max_radius * Fixed::from_int(2)).floor() + 1;
 	const int64_t last = int64_t(grid.get_size()) - 1;
 	for (const EntityId id : movable_entities)
@@ -263,7 +264,9 @@ void World::separate_entities()
 				{
 					const Entity& other = entities[other_id];
 					const EntityType& other_type = get_type(other);
-					if (other_id == id || other_type.medium != type.medium || (!entity.is_moving && !other.is_moving)) continue;
+					if (other_id == id || other_type.medium != type.medium) continue;
+					// those that work close together don't mind
+					if (!entity.is_moving && !other.is_moving && (is_working(entity) || is_working(other))) continue;
 					const Vec2 offset = entity.position - other.position;
 					const Fixed overlap = type.radius + other_type.radius - get_length(offset);
 					if (overlap <= Fixed()) continue;

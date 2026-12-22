@@ -34,6 +34,8 @@ struct ObjectEntry
 	uint32_t hit_points;
 	// distances are in map tiles
 	float attack_range;
+	// around the target, where others are hit as well
+	float splash_radius;
 	float sight_range;
 	float attack_interval_seconds;
 	float speed;
@@ -68,6 +70,8 @@ struct ObjectEntry
 	bool accepts_all_resources;
 	// how much of the population limit it takes up
 	uint32_t population;
+	// how many units fit into it
+	uint32_t capacity;
 	// its name for the player, in the game's Language.dll
 	uint32_t name_string_id;
 	float collision_radius;

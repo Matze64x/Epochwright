@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstddef>
 #include <format>
 #include <set>
@@ -65,16 +64,6 @@ std::optional<render::ModelAsset> load_look(const formats::SsaArchive& archive, 
 	if (const formats::SsaArchive::Entry* const texture = archive.find(look.texture_path + ".sst")) asset.texture = formats::read_sst(archive.read(*texture));
 	return asset;
 }
-
-// the number at the end, counted from 1
-std::optional<uint32_t> get_epoch(std::string_view model_path)
-{
-	if (model_path.size() < 3 || model_path[model_path.size() - 3] != '_') return std::nullopt;
-	uint32_t epoch = 0;
-	const char* const end = model_path.data() + model_path.size();
-	const auto [parsed_end, error] = std::from_chars(end - 2, end, epoch);
-	return error == std::errc() && parsed_end == end ? std::optional(epoch) : std::nullopt;
-}
 } // namespace
 
 render::TerrainAsset load_terrain(const GameData& data, formats::TerrainMap map)
@@ -107,7 +96,9 @@ glm::mat4 get_transform(const formats::MapObject& object, const formats::Terrain
 	if (!object.transform)
 	{
 		// the middle of a cell is between two opposite corners; which ones only matters where the ground is bent
-		const float height = (map.get_corner_height(object.cell_x, object.cell_y) + map.get_corner_height(object.cell_x + 1, object.cell_y + 1)) / 2.0f;
+		const float ground = (map.get_corner_height(object.cell_x, object.cell_y) + map.get_corner_height(object.cell_x + 1, object.cell_y + 1)) / 2.0f;
+		// fish swim near the surface
+		const float height = std::max(ground, 0.0f);
 		return glm::translate(glm::mat4(1.0f), glm::vec3(float(object.cell_x) + 0.5f, float(object.cell_y) + 0.5f, height));
 	}
 	const std::array<float, 12>& rows = *object.transform;
@@ -135,48 +126,19 @@ std::optional<uint32_t> ModelLibrary::find(uint32_t object, uint32_t look_index,
 	return model != models.end() ? model->second : models.emplace(key, load(*entry, look_index)).first->second;
 }
 
-const formats::GraphicsEntry* ModelLibrary::find_graphics(uint32_t object, std::optional<uint32_t> epoch)
+const formats::GraphicsEntry* ModelLibrary::find_graphics(uint32_t object, std::optional<uint32_t> epoch) const
 {
 	const std::optional<uint32_t> entry = get_entry(object, epoch);
 	return entry ? &data.graphics[*entry] : nullptr;
 }
 
-std::optional<uint32_t> ModelLibrary::get_entry(uint32_t object, std::optional<uint32_t> epoch)
+std::optional<uint32_t> ModelLibrary::get_entry(uint32_t object, std::optional<uint32_t> epoch) const
 {
 	if (object >= data.objects.size() || data.objects[object].name == camera_object_name) return std::nullopt;
 	const std::optional<uint32_t>& graphics_index = data.objects[object].graphics_index;
 	if (!graphics_index || *graphics_index >= data.graphics.size()) return std::nullopt;
-	if (!epoch) return graphics_index;
-	const std::pair<uint32_t, uint32_t> key(object, *epoch);
-	const auto known = entries_in_epochs.find(key);
-	return known != entries_in_epochs.end() ? known->second : entries_in_epochs.emplace(key, find_entry(object, *epoch)).first->second;
-}
-
-// The entries for the epochs have the same model name except for the epoch's number at the end.
-uint32_t ModelLibrary::find_entry(uint32_t object, uint32_t epoch) const
-{
-	const uint32_t own_entry = *data.objects[object].graphics_index;
-	const std::string& own_path = data.graphics[own_entry].look.model_path;
-	const std::optional<uint32_t> own_epoch = get_epoch(own_path);
-	if (!own_epoch) return own_entry;
-	uint32_t best = own_entry;
-	uint32_t best_epoch = *own_epoch;
-	for (uint32_t i = 0; i < data.graphics.size(); i++)
-	{
-		const std::string& path = data.graphics[i].look.model_path;
-		// variants for the campaigns
-		if (data.graphics[i].name.starts_with("x ") || path.size() != own_path.size() || !path.starts_with(std::string_view(own_path).substr(0, own_path.size() - 2))) continue;
-		const std::optional<uint32_t> entry_epoch = get_epoch(path);
-		if (!entry_epoch) continue;
-		// the newest one that isn't too new, otherwise the oldest one
-		const bool fits = *entry_epoch <= epoch + 1;
-		const bool best_fits = best_epoch <= epoch + 1;
-		const bool is_better = fits != best_fits ? fits : fits ? *entry_epoch > best_epoch : *entry_epoch < best_epoch;
-		if (!is_better) continue;
-		best = i;
-		best_epoch = *entry_epoch;
-	}
-	return best;
+	const GameData::EpochChanges* const changes = epoch ? data.find_changes(data.objects[object], *epoch) : nullptr;
+	return changes && changes->graphics_index && *changes->graphics_index < data.graphics.size() ? changes->graphics_index : graphics_index;
 }
 
 std::optional<uint32_t> ModelLibrary::load(uint32_t entry, uint32_t look_index)

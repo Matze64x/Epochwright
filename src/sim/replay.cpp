@@ -9,7 +9,7 @@ namespace sim
 namespace
 {
 constexpr uint64_t magic = 0x59414c5045523145; // "E1REPLAY"
-constexpr uint64_t version = 4;
+constexpr uint64_t version = 5;
 constexpr uint64_t checkpoint_interval = 10 * ticks_per_second;
 
 class Writer

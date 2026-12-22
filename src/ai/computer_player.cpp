@@ -28,6 +28,8 @@ constexpr uint32_t plentiful_amount = 1000;
 // it builds a storage when the way from a resource to the closest one is longer
 constexpr Fixed max_storage_distance = Fixed::from_int(11);
 constexpr uint32_t food_for_worker = 50;
+// from one resource to another in a turn
+constexpr int max_moved_workers = 3;
 constexpr uint32_t min_worker_count = 14;
 // more of them don't raise the morale any further
 constexpr uint32_t max_house_count = 5;
@@ -180,12 +182,25 @@ uint32_t ComputerPlayer::get_worker_goal(const World& world) const
 std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(const World& world) const
 {
 	std::array<uint32_t, sim::resource_count> weights = usual_gatherer_weights;
+	// what the next epoch costs comes on top
+	sim::Resources goals;
+	goals.fill(plentiful_amount);
+	const uint32_t epoch = world.get_players()[player].epoch;
+	for (const Tech& tech : world.get_rules().techs)
+	{
+		if (tech.type || tech.first_epoch != epoch) continue;
+		for (std::size_t i = 0; i < sim::resource_count; i++) goals[i] += tech.costs[i];
+		break;
+	}
 	for (std::size_t i = 0; i < sim::resource_count; i++)
 	{
 		const uint32_t amount = world.get_players()[player].resources[i];
 		// nothing needs much stone
 		if (amount < scarce_amount && Resource(i) != Resource::Stone) weights[i] *= 3;
-		else if (amount < plentiful_amount) weights[i] *= 2;
+		else if (amount < goals[i]) weights[i] *= 2;
+		// others can do more somewhere else
+		else if (amount > 4 * goals[i]) weights[i] = 0;
+		else if (amount > 2 * goals[i]) weights[i] /= 4;
 	}
 	return weights;
 }
@@ -420,21 +435,21 @@ void ComputerPlayer::rebalance(const World& world, Overview& overview)
 	}
 	// by how many workers a resource has too many
 	const auto get_surplus = [&](std::size_t i) { return int64_t(overview.gatherer_counts[i]) * total_weight - int64_t(total_count) * weights[i]; };
-	std::size_t most = 0;
-	int64_t lowest_surplus = get_surplus(0);
-	for (std::size_t i = 1; i < sim::resource_count; i++)
+	for (int moved = 0; moved < max_moved_workers; moved++)
 	{
-		if (get_surplus(i) > get_surplus(most)) most = i;
-		lowest_surplus = std::min(lowest_surplus, get_surplus(i));
-	}
-	if (get_surplus(most) < 2 * int64_t(total_weight) || lowest_surplus > -2 * int64_t(total_weight)) return;
-	for (const EntityId id : overview.gatherers[most])
-	{
+		std::size_t most = 0;
+		int64_t lowest_surplus = get_surplus(0);
+		for (std::size_t i = 1; i < sim::resource_count; i++)
+		{
+			if (get_surplus(i) > get_surplus(most)) most = i;
+			lowest_surplus = std::min(lowest_surplus, get_surplus(i));
+		}
+		if (get_surplus(most) < 2 * int64_t(total_weight) || lowest_surplus > -2 * int64_t(total_weight)) return;
 		// what they carry would be lost
-		if (world.get_entities()[id].carried_amount > 0) continue;
-		overview.idle_workers.push_back(id);
+		const auto worker = std::ranges::find_if(overview.gatherers[most], [&](EntityId id) { return world.get_entities()[id].carried_amount == 0 && !std::ranges::contains(overview.idle_workers, id); });
+		if (worker == overview.gatherers[most].end()) return;
+		overview.idle_workers.push_back(*worker);
 		overview.gatherer_counts[most]--;
-		return;
 	}
 }
 
@@ -702,7 +717,9 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 			weighted = distance - Fixed::from_int(1000);
 			has_wonder = true;
 		}
-		if (type.medium == sim::Medium::Land && (!goal || weighted < goal_distance))
+		// docks can be reached from the land
+		if (type.medium == sim::Medium::Water) weighted += Fixed::from_int(500);
+		if ((type.medium == sim::Medium::Land || (type.medium == sim::Medium::Water && type.is_building)) && (!goal || weighted < goal_distance))
 		{
 			goal = id;
 			goal_distance = weighted;

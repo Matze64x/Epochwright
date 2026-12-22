@@ -18,6 +18,7 @@ constexpr std::size_t hit_points_offset = 120;
 constexpr std::size_t attack_range_offset = 132;
 constexpr std::size_t sight_range_offset = 136;
 constexpr std::size_t attack_interval_offset = 140;
+constexpr std::size_t splash_radius_offset = 144;
 constexpr std::size_t speed_offset = 148;
 constexpr std::size_t turn_rate_offset = 156;
 constexpr std::size_t weapon_type_offset = 188;
@@ -36,6 +37,7 @@ constexpr std::size_t area_effect_offset = 752;
 constexpr std::size_t projectile_id_offset = 220;
 constexpr std::size_t scale_offset = 232;
 constexpr std::size_t population_offset = 428;
+constexpr std::size_t capacity_offset = 432;
 constexpr std::size_t name_string_id_offset = 472;
 constexpr std::size_t collision_radius_offset = 516;
 constexpr std::size_t tech_id_offset = 888;
@@ -77,6 +79,7 @@ std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
 		entry.family_index = read_at(family_index_offset).read_u32();
 		entry.hit_points = read_at(hit_points_offset).read_u32();
 		entry.attack_range = read_at(attack_range_offset).read_f32();
+		entry.splash_radius = read_at(splash_radius_offset).read_f32();
 		entry.sight_range = read_at(sight_range_offset).read_f32();
 		entry.attack_interval_seconds = read_at(attack_interval_offset).read_f32();
 		entry.speed = read_at(speed_offset).read_f32();
@@ -100,6 +103,7 @@ std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
 		entry.accepts_all_resources = read_at(resource_type_offset).read_u32() == all_resources;
 		entry.resource_amount = read_at(resource_amount_offset).read_f32();
 		entry.population = read_at(population_offset).read_u32();
+		entry.capacity = read_at(capacity_offset).read_u32();
 		entry.name_string_id = read_at(name_string_id_offset).read_u32();
 		entry.collision_radius = read_at(collision_radius_offset).read_f32();
 		// both have an unused first entry

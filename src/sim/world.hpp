@@ -54,6 +54,8 @@ struct Entity
 	// on the way to the target
 	uint64_t next_path_tick = 0;
 	uint32_t approach_attempts = 0;
+	// as long as it goes after an attacker, no matter how far away
+	uint32_t revenge_ticks = 0;
 
 	// for workers
 	std::optional<Resource> carried_resource;
@@ -164,6 +166,7 @@ public:
 	Fixed get_distance(const Entity& from, const Entity& to) const;
 	// whether there is a way on its kind of terrain, or through the air, to a place next to the target
 	bool can_reach(const Entity& entity, const Entity& target) const;
+	bool can_reach(const Entity& entity, Vec2 position, uint32_t size) const;
 	// of the whole state including the setup, to compare games
 	uint64_t get_hash() const;
 
@@ -227,9 +230,11 @@ private:
 	void update_boarding(EntityId id);
 	void update_unloading(EntityId id);
 	void update_building(EntityId id);
-	bool look_for_enemy(Entity& entity, Fixed range);
+	bool look_for_enemy(Entity& entity, Fixed range, bool only_units = false);
+	bool can_get_in_range(const Entity& entity, const Entity& target) const;
 	bool can_attack(const Entity& attacker, const Entity& target) const;
 	void strike(Entity& attacker, EntityId target);
+	void hurt(const Entity& attacker, EntityId target_id);
 	void heal_around(const Entity& healer);
 	void work_on_conversion(Entity& entity);
 	bool is_protected(const Entity& entity) const;

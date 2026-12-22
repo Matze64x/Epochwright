@@ -75,9 +75,12 @@ void World::execute(const InteractCommand& command)
 		}
 		else if (!type.is_worker) continue;
 		else if (target.player == command.player && target_type.is_building && (target.ticks_to_build > 0 || target.hit_points < target_type.hit_points)) set_order(entity, Order::Build, command.target);
-		else if (target_type.resource && (target.player == 0 || target.player == command.player)) set_order(entity, Order::Gather, command.target);
-		else if (target.player == command.player && entity.carried_resource && target_type.accepts[std::size_t(*entity.carried_resource)] && entity.order == Order::Gather)
+		else if (target_type.resource && (target_type.medium == Medium::Water) == (type.medium == Medium::Water) && (target.player == 0 || target.player == command.player)) set_order(entity, Order::Gather, command.target);
+		else if (target.player == command.player && entity.carried_resource && entity.carried_amount > 0 && target_type.accepts[std::size_t(*entity.carried_resource)])
 		{
+			// afterwards it goes on with what it did
+			if (entity.order != Order::Gather) set_order(entity, Order::Gather, command.target);
+			entity.approach_attempts = 0;
 			entity.is_returning = true;
 			stop(entity);
 		}
@@ -106,7 +109,7 @@ void World::execute(const BuildCommand& command)
 	const Vec2 position = align_building(rules.types[*tech.type], clamp_to_map(grid, command.position));
 	if (!grid.find_cell(position) || !can_build_at(rules.types[*tech.type], position)) return;
 	std::vector<EntityId> workers = select_entities(command.player, command.entities);
-	std::erase_if(workers, [&](EntityId id) { return !get_type(entities[id]).is_worker || !is_available(command.player, tech, entities[id].type); });
+	std::erase_if(workers, [&](EntityId id) { return !get_type(entities[id]).is_worker || !is_available(command.player, tech, entities[id].type) || !can_reach(entities[id], position, rules.types[*tech.type].size); });
 	if (workers.empty()) return;
 	pay(command.player, tech.costs);
 	const EntityId id = add_entity(*tech.type, command.player, position, {Fixed::from_int(1), Fixed()});
@@ -131,6 +134,15 @@ void World::execute(const TrainCommand& command)
 
 void World::execute(const CancelCommand& command)
 {
+	if (command.building >= entities.size()) return;
+	if (const Entity& foundation = entities[command.building]; foundation.is_alive && foundation.player == command.player && foundation.ticks_to_build > 0)
+	{
+		// what isn't built yet is paid back
+		const auto origin = std::ranges::find(rules.techs, std::optional(foundation.type), &Tech::type);
+		for (std::size_t i = 0; origin != rules.techs.end() && i < resource_count; i++) players[command.player].resources[i] += uint32_t(uint64_t(origin->costs[i]) * foundation.ticks_to_build / foundation.total_ticks_to_build);
+		remove_entity(command.building);
+		return;
+	}
 	Entity* const building = find_building(command.player, command.building);
 	if (!building || building->queue.empty()) return;
 	const Tech& tech = rules.techs[building->queue.back()];

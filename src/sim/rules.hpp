@@ -93,6 +93,8 @@ struct EntityType
 	// 0 for what can't attack
 	uint32_t damage = 0;
 	Fixed attack_range;
+	// around the target; 0 if nothing else is hit
+	Fixed splash_radius;
 	uint32_t ticks_between_attacks = 0;
 	uint32_t weapon = 0;
 	// against each weapon

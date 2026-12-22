@@ -33,9 +33,6 @@ sim::Medium get_medium(std::string_view script_name)
 	return sim::Medium::Land;
 }
 
-// the tables don't tell how many units fit into one
-constexpr uint32_t transport_capacity = 12;
-
 bool is_walkable(const formats::ObjectEntry& object)
 {
 	return object.name.starts_with("Amb ") || object.name == "x Camera Object" || object.ai_script_name == "farm" || object.ai_script_name == "Gate";
@@ -47,7 +44,7 @@ bool is_usable(const formats::TechEntry& tech)
 	constexpr std::array<std::string_view, 5> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding"};
 	if (tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
 	// The capitol is only there at the start. Women do the same as men.
-	return !tech.name.contains("Capitol") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
+	return !tech.name.contains("xSP") && !tech.name.contains("Capitol") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
 }
 
 uint32_t to_ticks(double seconds)
@@ -61,7 +58,7 @@ std::vector<sim::Aura> make_auras(const formats::ObjectEntry& object, sim::Mediu
 	constexpr uint32_t medic_healing = 4;
 	const sim::Fixed medic_range = sim::Fixed::from_int(4);
 	std::vector<sim::Aura> auras;
-	if (object.ai_script_name == "Land Healer Patrolling") auras.push_back({.kind = sim::Aura::Kind::Healing, .range = medic_range, .amount = medic_healing});
+	if (object.ai_script_name == "Land Healer Patrolling" || object.ai_script_name == "Military Healer Prophet") auras.push_back({.kind = sim::Aura::Kind::Healing, .range = medic_range, .amount = medic_healing});
 	if (!object.area_effect) return auras;
 	const auto effect = std::ranges::find_if(data.area_effects, [&](const formats::AreaEffectEntry& entry) { return !entry.name.empty() && entry.number == *object.area_effect; });
 	if (effect == data.area_effects.end() || !effect->kind) return auras;
@@ -121,6 +118,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.hit_points = object.hit_points,
 		.damage = object.weapon_type ? object.attack_damage : 0,
 		.attack_range = to_fixed(object.attack_range),
+		.splash_radius = to_fixed(object.splash_radius),
 		.ticks_between_attacks = to_ticks(object.attack_interval_seconds),
 		.weapon = object.weapon_type ? uint32_t(*object.weapon_type) : 0,
 		.armor = object.armor,
@@ -137,7 +135,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.converts = object.ai_script_name == "Land Priest",
 		.is_house = object.name == "b  House",
 		.is_gate = object.ai_script_name == "Gate",
-		.capacity = object.ai_script_name == "Sea Transport" || object.ai_script_name == "helicopter transport" ? transport_capacity : 0,
+		.capacity = object.ai_script_name == "Sea Transport" || object.ai_script_name == "helicopter transport" ? object.capacity : 0,
 		.is_wonder = object.name.starts_with("w ")
 	};
 	if (object.accepts_all_resources) type.accepts.fill(true);
@@ -244,24 +242,45 @@ GameRules::GameRules(const GameData& data)
 			if (rules.types[i].is_building && std::ranges::all_of(rules.types[i].accepts, std::identity()) && !std::ranges::contains(producers, i)) producers.push_back(i);
 		}
 	}
-	replace_old_versions();
+	replace_old_versions(data);
 	add_gates(data);
 	remove_useless_buildings();
 }
 
 // The original upgrades those that exist. Here, only the newest ones can be built.
-void GameRules::replace_old_versions()
+void GameRules::replace_old_versions(const GameData& data)
 {
-	constexpr std::array<std::string_view, 4> lines{"b Tower -", "b Wall -", "Fishing Boat", "Transport -"};
+	const auto replace = [&](std::size_t old_tech, std::size_t new_tech)
+	{
+		sim::Tech& tech = rules.techs[old_tech];
+		const uint32_t first_epoch = rules.techs[new_tech].first_epoch;
+		if (first_epoch > tech.first_epoch) tech.last_epoch = std::min(tech.last_epoch, first_epoch - 1);
+	};
+	const auto find_tech = [&](uint32_t object_id) -> std::optional<std::size_t>
+	{
+		const auto type = types_by_object_id.find(object_id);
+		if (type == types_by_object_id.end()) return std::nullopt;
+		const auto tech = std::ranges::find(rules.techs, std::optional(type->second), &sim::Tech::type);
+		return tech == rules.techs.end() ? std::nullopt : std::optional(std::size_t(tech - rules.techs.begin()));
+	};
+	for (const formats::EffectEntry& effect : data.effects)
+	{
+		if (effect.kind != formats::EffectKind::Replacement) continue;
+		const std::optional<std::size_t> old_tech = find_tech(effect.object_id);
+		const std::optional<std::size_t> new_tech = find_tech(effect.value);
+		if (old_tech && new_tech) replace(*old_tech, *new_tech);
+	}
+	// the names tell for those that the effects leave out
+	constexpr std::array<std::string_view, 5> lines{"b Tower -", "b Wall -", "Fishing Boat", "Fishing boat", "Transport -"};
 	for (const std::string_view line : lines)
 	{
-		sim::Tech* previous = nullptr;
+		std::optional<std::size_t> previous;
 		// they are sorted by their first epoch
 		for (std::size_t i = 0; i < techs.size(); i++)
 		{
 			if (!techs[i]->name.contains(line)) continue;
-			if (previous && previous->first_epoch < rules.techs[i].first_epoch) previous->last_epoch = std::min(previous->last_epoch, rules.techs[i].first_epoch - 1);
-			previous = &rules.techs[i];
+			if (previous) replace(*previous, i);
+			previous = i;
 		}
 	}
 }

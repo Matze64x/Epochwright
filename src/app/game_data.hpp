@@ -1,8 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,6 +13,7 @@
 #include "formats/button_table.hpp"
 #include "formats/color_table.hpp"
 #include "formats/damage_tables.hpp"
+#include "formats/effect_tables.hpp"
 #include "formats/graphics_table.hpp"
 #include "formats/music.hpp"
 #include "formats/object_table.hpp"
@@ -42,6 +45,18 @@ struct GameData
 	std::vector<formats::UpgradeEntry> upgrades;
 	std::vector<formats::MusicEntry> music;
 	std::vector<formats::AreaEffectEntry> area_effects;
+	std::vector<formats::EffectEntry> effects;
+	// What is different about an object from an epoch on, if anything. The rest is as in the object table.
+	struct EpochChanges
+	{
+		// as ObjectEntry has them
+		std::optional<uint32_t> graphics_index;
+		std::array<std::optional<uint32_t>, 2> order_sounds;
+		std::array<std::optional<uint32_t>, 2> selection_sounds;
+		std::optional<uint32_t> death_sound;
+	};
+	// by epoch and ObjectEntry::id
+	std::vector<std::map<uint32_t, EpochChanges>> epoch_changes;
 	std::map<uint32_t, std::string> strings;
 
 	std::vector<std::byte> read_file(std::string_view name) const;
@@ -49,5 +64,10 @@ struct GameData
 	std::string get_text(uint32_t string_id, std::string_view fallback) const;
 	std::string get_name(const formats::ObjectEntry& object) const { return get_text(object.name_string_id, object.name); }
 	std::string get_epoch_name(uint32_t epoch) const;
+	// null if it is as in the object table
+	const EpochChanges* find_changes(const formats::ObjectEntry& object, uint32_t epoch) const;
+
+private:
+	void read_epoch_changes();
 };
 } // namespace app

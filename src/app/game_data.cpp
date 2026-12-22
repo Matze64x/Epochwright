@@ -1,5 +1,6 @@
 #include "app/game_data.hpp"
 
+#include <algorithm>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -37,6 +38,8 @@ GameData::GameData(const std::filesystem::path& game_directory) : game_directory
 	upgrades = formats::read_upgrade_table(read_file("db/dbupgrade.dat"));
 	music = formats::read_music_table(read_file("db/dbmusic.dat"));
 	area_effects = formats::read_area_effect_table(read_file("db/dbareaeffect.dat"));
+	effects = formats::read_effect_table(read_file("db/dbeffects.dat"));
+	read_epoch_changes();
 	strings = load_strings(game_directory / "Language.dll");
 }
 
@@ -45,6 +48,45 @@ std::vector<std::byte> GameData::read_file(std::string_view name) const
 	const formats::SsaArchive::Entry* const entry = archive.find(name);
 	if (!entry) throw std::runtime_error(std::format("The game's archive has no {}", name));
 	return archive.read(*entry);
+}
+
+void GameData::read_epoch_changes()
+{
+	constexpr std::array<std::string_view, 14> event_names{"Epoch Paleo", "Epoch Stone", "Epoch Copper", "Epoch Bronze", "Epoch Dark", "Epoch Middle Ages", "Epoch Renaissance", "Epoch Imperial", "Epoch Industrial", "Epoch Atomic - WW1", "Epoch Atomic - WW2", "Epoch Atomic - Modern", "Epoch Digital", "Epoch Nano"};
+	const std::vector<formats::EventEntry> events = formats::read_event_table(read_file("db/dbevents.dat"));
+	std::map<uint32_t, EpochChanges> changes;
+	for (const std::string_view name : event_names)
+	{
+		const auto event = std::ranges::find(events, name, &formats::EventEntry::name);
+		if (event != events.end())
+		{
+			for (const uint32_t number : event->effects)
+			{
+				const auto effect = std::ranges::find(effects, number, &formats::EffectEntry::number);
+				if (effect == effects.end() || effect->kind == formats::EffectKind::Replacement) continue;
+				EpochChanges& object = changes[effect->object_id];
+				switch (effect->kind)
+				{
+				case formats::EffectKind::Look: object.graphics_index = effect->value; break;
+				case formats::EffectKind::FirstOrderSound: object.order_sounds[0] = effect->value; break;
+				case formats::EffectKind::SecondOrderSound: object.order_sounds[1] = effect->value; break;
+				case formats::EffectKind::FirstSelectionSound: object.selection_sounds[0] = effect->value; break;
+				case formats::EffectKind::SecondSelectionSound: object.selection_sounds[1] = effect->value; break;
+				case formats::EffectKind::DeathSound: object.death_sound = effect->value; break;
+				case formats::EffectKind::Replacement: break;
+				}
+			}
+		}
+		epoch_changes.push_back(changes);
+	}
+}
+
+const GameData::EpochChanges* GameData::find_changes(const formats::ObjectEntry& object, uint32_t epoch) const
+{
+	if (epoch_changes.empty()) return nullptr;
+	const std::map<uint32_t, EpochChanges>& changes = epoch_changes[std::min<std::size_t>(epoch, epoch_changes.size() - 1)];
+	const auto change = changes.find(object.id);
+	return change == changes.end() ? nullptr : &change->second;
 }
 
 std::string GameData::get_text(uint32_t string_id, std::string_view fallback) const

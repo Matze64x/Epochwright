@@ -29,7 +29,7 @@ uint64_t hash_setup(const Setup& setup)
 	for (const EntityType& type : setup.rules.types)
 	{
 		hash.add(uint64_t(type.medium));
-		for (const Fixed value : {type.speed, type.turn_rate, type.radius, type.attack_range, type.sight_range}) hash.add(value);
+		for (const Fixed value : {type.speed, type.turn_rate, type.radius, type.attack_range, type.splash_radius, type.sight_range}) hash.add(value);
 		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population, type.capacity}) hash.add(value);
 		for (const bool value : {type.is_obstacle, type.is_building, type.is_worker, type.is_unique}) hash.add(value);
 		for (const uint32_t value : type.armor) hash.add(value);
@@ -292,13 +292,18 @@ Fixed World::get_distance(const Entity& from, const Entity& to) const
 
 bool World::can_reach(const Entity& entity, const Entity& target) const
 {
+	return can_reach(entity, target.position, get_type(target).size);
+}
+
+bool World::can_reach(const Entity& entity, Vec2 position, uint32_t target_size) const
+{
 	const EntityType& type = get_type(entity);
 	if (type.medium == Medium::Air) return true;
 	const std::optional<CellIndex> start = grid.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
 	if (!start) return false;
 	const uint32_t area = grid.get_area(*start);
-	const uint32_t size = std::max(get_type(target).size, 1u);
-	const Vec2 first = get_first_cell(target.position, size);
+	const uint32_t size = std::max(target_size, 1u);
+	const Vec2 first = get_first_cell(position, size);
 	for (int64_t y = first.y.floor() - 1; y <= first.y.floor() + size; y++)
 	{
 		for (int64_t x = first.x.floor() - 1; x <= first.x.floor() + size; x++)
@@ -345,6 +350,7 @@ uint64_t World::get_hash() const
 		hash.add(entity.ticks_until_attack);
 		hash.add(entity.next_path_tick);
 		hash.add(entity.approach_attempts);
+		hash.add(entity.revenge_ticks);
 		hash.add(entity.carried_resource ? uint64_t(*entity.carried_resource) + 1 : 0);
 		hash.add(entity.carried_amount);
 		hash.add(entity.is_returning);

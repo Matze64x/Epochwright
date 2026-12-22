@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <deque>
 #include <optional>
 #include <span>
 #include <vector>
@@ -100,6 +102,7 @@ public:
 		choose_terrain();
 		for (uint32_t i = 0; i < towns.size(); i++) add_town(i);
 		add_wilderness();
+		if (settings.kind != MapKind::Islands) clear_ways();
 		return formats::Scenario{.terrain = std::move(map), .objects = std::move(objects)};
 	}
 
@@ -303,10 +306,11 @@ private:
 		return std::nullopt;
 	}
 
-	void add_group(Vec2 around, uint32_t min_distance, uint32_t max_distance, uint32_t object_id, uint32_t count)
+	// returns whether there was room
+	bool add_group(Vec2 around, uint32_t min_distance, uint32_t max_distance, uint32_t object_id, uint32_t count)
 	{
 		const auto spot = find_spot(around, min_distance, max_distance);
-		if (!spot) return;
+		if (!spot) return false;
 		constexpr std::array<std::array<int, 2>, 6> offsets{{{0, 0}, {2, 0}, {0, 2}, {2, 2}, {-2, 0}, {0, -2}}};
 		for (uint32_t i = 0; i < std::min(count, uint32_t(offsets.size())); i++)
 		{
@@ -316,6 +320,55 @@ private:
 			if (object_id == goat || object_id == deer) add_placed(object_id, 0, {Fixed::from_int(x) + half, Fixed::from_int(y) + half});
 			else add_natural(object_id, x, y);
 		}
+		return true;
+	}
+
+	// further away if there is no room
+	void add_town_group(Vec2 town, uint32_t min_distance, uint32_t max_distance, uint32_t object_id, uint32_t count)
+	{
+		for (uint32_t further = 0; further <= 12 && !add_group(town, min_distance, max_distance + further, object_id, count); further += 3) {}
+	}
+
+	// Cuts down the trees between towns that a forest separates.
+	void clear_ways()
+	{
+		std::vector<bool> is_blocked(is_taken.size());
+		for (const formats::MapObject& object : objects)
+		{
+			if (!object.transform) is_blocked[std::size_t(object.cell_y) * map.size + object.cell_x] = true;
+		}
+		const auto get_index = [&](Vec2 position) { return std::size_t(position.y.floor()) * map.size + std::size_t(position.x.floor()); };
+		for (std::size_t i = 1; i < towns.size(); i++)
+		{
+			// the way with the fewest things on it: cells without anything first
+			constexpr std::size_t unknown = SIZE_MAX;
+			std::vector<std::size_t> previous(is_taken.size(), unknown);
+			std::deque<std::size_t> cells{get_index(towns[0])};
+			std::vector<uint32_t> costs(is_taken.size(), UINT32_MAX);
+			costs[cells.front()] = 0;
+			while (!cells.empty())
+			{
+				const std::size_t cell = cells.front();
+				cells.pop_front();
+				const int64_t x = int64_t(cell % map.size);
+				const int64_t y = int64_t(cell / map.size);
+				for (const auto& [dx, dy] : {std::array{1, 0}, std::array{-1, 0}, std::array{0, 1}, std::array{0, -1}})
+				{
+					if (!is_land(x + dx, y + dy)) continue;
+					const std::size_t next = std::size_t(y + dy) * map.size + std::size_t(x + dx);
+					const uint32_t cost = costs[cell] + (is_blocked[next] ? 1 : 0);
+					if (cost >= costs[next]) continue;
+					costs[next] = cost;
+					previous[next] = cell;
+					if (is_blocked[next]) cells.push_back(next);
+					else cells.push_front(next);
+				}
+			}
+			const std::size_t goal = get_index(towns[i]);
+			if (costs[goal] == 0 || costs[goal] == UINT32_MAX) continue;
+			for (std::size_t cell = goal; previous[cell] != unknown; cell = previous[cell]) is_blocked[cell] = false;
+		}
+		std::erase_if(objects, [&](const formats::MapObject& object) { return !object.transform && object.object_id != fish && !is_blocked[std::size_t(object.cell_y) * map.size + object.cell_x]; });
 	}
 
 	void add_forest(Vec2 around, uint32_t min_distance, uint32_t max_distance, uint32_t radius)
@@ -351,11 +404,11 @@ private:
 			add_placed(i % 2 == 0 ? citizen : female_citizen, player, town + offset + Vec2{half, half});
 		}
 		// everything that a town needs, at the same distances for everybody
-		add_group(town, 6, 9, forage_bush, 3);
-		add_group(town, 7, 11, gold_mine, 2);
-		add_group(town, 8, 12, stone_mine, 2);
-		add_group(town, 9, 13, iron_mine, 2);
-		add_group(town, 6, 11, goat, 5);
+		add_town_group(town, 6, 9, forage_bush, 3);
+		add_town_group(town, 7, 11, gold_mine, 2);
+		add_town_group(town, 8, 12, stone_mine, 2);
+		add_town_group(town, 9, 13, iron_mine, 2);
+		add_town_group(town, 6, 11, goat, 5);
 		for (int i = 0; i < 3; i++) add_forest(town, 13, 18, 4);
 	}
 

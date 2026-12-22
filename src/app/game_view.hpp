@@ -130,8 +130,8 @@ private:
 	void update_instances(float seconds);
 	void add_ghost();
 	void add_ghost_at(sim::Vec2 place);
-	// none if the type looks the same in all of them
-	std::optional<uint32_t> get_epoch(uint32_t type, sim::PlayerId player) const;
+	// none if it isn't known
+	std::optional<uint32_t> get_epoch(sim::PlayerId player) const;
 	struct Activity
 	{
 		Animator::Action action;

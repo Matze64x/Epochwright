@@ -190,7 +190,7 @@ void ModelRenderer::add_draws(const formats::CemModel& part, Model& model, Geome
 				.first_vertex = first_vertex,
 				.vertex_count = uint32_t(part.frames[0].vertices.size()),
 				.frame_count = uint32_t(part.frames.size()),
-				.texture = model.textures.empty() ? fallback_texture : model.textures[std::min<std::size_t>(material.texture_index, model.textures.size() - 1)], // some refer to more than there are
+				.texture = model.textures.empty() ? fallback_texture : model.textures[material.texture_index % model.textures.size()], // some refer to more than there are
 				.has_player_color = material.name == player_color_material
 			});
 		}

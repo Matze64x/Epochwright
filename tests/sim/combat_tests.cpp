@@ -155,3 +155,79 @@ TEST_CASE("a gate lets only friends pass, until it is destroyed")
 	run(other_world, {sim::MoveCommand{.player = 2, .entities = {enemy}, .target = at(15, 10), .attacks = true}}, 1500);
 	CHECK(!other_world.get_entities()[gate_id].is_alive);
 }
+
+TEST_CASE("units that stand at the same place move apart")
+{
+	sim::Setup setup = make_battle();
+	std::vector<EntityId> ids;
+	for (int i = 0; i < 4; i++) ids.push_back(add_entity(setup, soldier, at(10, 10), 1));
+	World world(setup);
+	run(world, {}, 100);
+	for (const EntityId a : ids)
+	{
+		for (const EntityId b : ids)
+		{
+			if (a != b) CHECK(sim::get_length(world.get_entities()[a].position - world.get_entities()[b].position) > world.get_type(world.get_entities()[a]).radius);
+		}
+	}
+}
+
+TEST_CASE("whoever attacks a building turns to those who defend it")
+{
+	sim::Setup setup = make_battle();
+	const EntityId attacker = add_entity(setup, soldier, at(10, 10), 1);
+	const EntityId building = add_entity(setup, barracks, {Fixed::from_int(14), Fixed::from_int(10)}, 2);
+	const EntityId defender = add_entity(setup, soldier, at(30, 10), 2);
+	World world(setup);
+	run(world, {sim::MoveCommand{.player = 1, .entities = {attacker}, .target = at(20, 10), .attacks = true}}, 60);
+	REQUIRE(world.get_entities()[attacker].target == building);
+	run(world, {sim::InteractCommand{.player = 2, .entities = {defender}, .target = attacker}}, 600);
+	const bool has_fought = world.get_entities()[attacker].target == defender || !world.get_entities()[defender].is_alive || world.get_entities()[defender].hit_points < 100;
+	CHECK(has_fought);
+}
+
+TEST_CASE("idle units go after somebody who shoots them from far away")
+{
+	sim::Setup setup = make_battle();
+	setup.rules.types[soldier].sight_range = Fixed::from_int(2);
+	setup.rules.types[archer].attack_range = Fixed::from_int(9);
+	const EntityId shooter = add_entity(setup, archer, at(10, 10), 1);
+	const EntityId victim = add_entity(setup, soldier, at(18, 10), 2);
+	setup.rules.types[soldier].hit_points = 1000;
+	World world(setup);
+	run(world, {sim::InteractCommand{.player = 1, .entities = {shooter}, .target = victim}}, 400);
+	CHECK(world.get_entities()[shooter].hit_points < 50);
+}
+
+TEST_CASE("an attack move ignores what can't be reached")
+{
+	sim::Setup setup = make_battle();
+	// a river along the way
+	for (uint32_t x = 0; x < 40; x++)
+	{
+		for (uint32_t y = 12; y < 14; y++) setup.terrain[y * 40 + x] = sim::Terrain::Water;
+	}
+	const EntityId attacker = add_entity(setup, soldier, at(5, 10), 1);
+	add_entity(setup, barracks, {Fixed::from_int(15), Fixed::from_int(17)}, 2);
+	World world(setup);
+	run(world, {sim::MoveCommand{.player = 1, .entities = {attacker}, .target = at(30, 10), .attacks = true}}, 1000);
+	CHECK(sim::get_length(world.get_entities()[attacker].position - at(30, 10)) < Fixed::from_int(2));
+}
+
+TEST_CASE("an attack with splash hits the enemies around its target")
+{
+	sim::Setup setup = make_battle();
+	setup.rules.types[archer].splash_radius = Fixed::from_ratio(3, 2);
+	setup.rules.types[soldier].damage = 0;
+	const EntityId attacker = add_entity(setup, archer, at(10, 10), 1);
+	const EntityId target = add_entity(setup, soldier, at(13, 10), 2);
+	const EntityId neighbor = add_entity(setup, soldier, at(14, 10), 2);
+	const EntityId friendly = add_entity(setup, soldier, at(13, 11), 1);
+	const EntityId far_away = add_entity(setup, soldier, at(17, 10), 2);
+	World world(setup);
+	run(world, {sim::InteractCommand{.player = 1, .entities = {attacker}, .target = target}}, 1);
+	CHECK(world.get_entities()[target].hit_points == 80);
+	CHECK(world.get_entities()[neighbor].hit_points == 80);
+	CHECK(world.get_entities()[friendly].hit_points == 100);
+	CHECK(world.get_entities()[far_away].hit_points == 100);
+}

@@ -236,3 +236,49 @@ TEST_CASE("whoever stands where something is built gets out of it")
 	run(world, {sim::MoveCommand{.player = 1, .entities = {bystander}, .target = at(12, 10)}}, 60);
 	CHECK(world.get_grid().is_free(*world.get_grid().find_cell(world.get_entities()[bystander].position)));
 }
+
+TEST_CASE("a worker brings what it carries to a building even if it has done something else meanwhile")
+{
+	sim::Setup setup = make_town();
+	const EntityId worker_id = add_entity(setup, worker, at(14, 10));
+	const EntityId target = add_entity(setup, tree, at(16, 10), 0);
+	World world(setup);
+	run(world, {sim::InteractCommand{.player = 1, .entities = {worker_id}, .target = target}}, 1);
+	while (world.get_entities()[worker_id].carried_amount < 3) run(world, {}, 1);
+	run(world, {sim::MoveCommand{.player = 1, .entities = {worker_id}, .target = at(15, 20)}}, 40);
+	run(world, {sim::InteractCommand{.player = 1, .entities = {worker_id}, .target = 0}}, 400);
+	CHECK(get_amount(world, Resource::Wood) == 63);
+	CHECK(world.get_entities()[worker_id].order == sim::Order::Idle);
+}
+
+TEST_CASE("a foundation can be cancelled, but isn't placed where nobody gets to")
+{
+	sim::Setup setup = make_empty_setup(30);
+	for (uint32_t i = 0; i < 900; i++)
+	{
+		if (i % 30 >= 20 && i % 30 < 23) setup.terrain[i] = sim::Terrain::Water;
+	}
+	setup = make_town(setup);
+	const EntityId worker_id = add_entity(setup, worker, at(14, 10));
+	World world(setup);
+	run(world, {sim::BuildCommand{.player = 1, .entities = {worker_id}, .tech = build_farm, .position = at(26, 10)}}, 1);
+	CHECK(world.get_entities().size() == 2);
+	run(world, {sim::BuildCommand{.player = 1, .entities = {worker_id}, .tech = build_farm, .position = at(16, 20)}}, 1);
+	REQUIRE(world.get_entities().size() == 3);
+	CHECK(get_amount(world, Resource::Wood) == 50);
+	run(world, {sim::CancelCommand{.player = 1, .building = 2}}, 2);
+	CHECK(!world.get_entities()[2].is_alive);
+	CHECK(get_amount(world, Resource::Wood) == 60);
+	CHECK(world.get_entities()[worker_id].order == sim::Order::Idle);
+}
+
+TEST_CASE("the next epoch doesn't wait for room for a unit")
+{
+	sim::Setup setup = make_town();
+	setup.rules.max_population = 1;
+	add_entity(setup, worker, at(14, 10));
+	World world(setup);
+	run(world, {sim::TrainCommand{.player = 1, .building = 0, .tech = train_worker}, sim::TrainCommand{.player = 1, .building = 0, .tech = advance}}, 200);
+	CHECK(world.get_players()[1].epoch == 1);
+	CHECK(world.get_entities().size() == 2);
+}

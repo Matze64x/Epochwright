@@ -20,6 +20,7 @@ struct TestModel
 	uint32_t part_count = 0;
 	uint32_t last_index = 3;
 	uint32_t material_triangle_count = 2;
+	uint32_t material_vertex_count = 4;
 	float radius = 1.5f;
 };
 
@@ -39,7 +40,7 @@ std::vector<std::byte> make_model(const TestModel& settings)
 
 	append_string(data, "player color");
 	append_u32(data, 7);
-	for (const uint32_t value : {0u, settings.material_triangle_count, 0u, 1u, 0u, 4u}) append_u32(data, value);
+	for (const uint32_t value : {0u, settings.material_triangle_count, 0u, 1u, 0u, settings.material_vertex_count}) append_u32(data, value);
 	append_string(data, "texture");
 	append_string(data, "attack");
 	for (const float offset : {0.0f, 10.0f})
@@ -91,6 +92,8 @@ TEST_CASE("a model that refers to something missing is rejected")
 {
 	CHECK_THROWS_AS(formats::read_cem(make_model({.last_index = 4})), formats::FormatError);
 	CHECK_THROWS_AS(formats::read_cem(make_model({.material_triangle_count = 3})), formats::FormatError);
+	CHECK_THROWS_AS(formats::read_cem(make_model({.material_vertex_count = 5})), formats::FormatError);
+	CHECK_THROWS_AS(formats::read_cem(make_model({.material_vertex_count = 3})), formats::FormatError);
 	CHECK_THROWS_AS(formats::read_cem(make_model({.part_count = 1})), formats::FormatError);
 	CHECK_THROWS_AS(formats::read_cem(make_model({.radius = std::numeric_limits<float>::infinity()})), formats::FormatError);
 }

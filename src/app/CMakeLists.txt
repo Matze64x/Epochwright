@@ -1,11 +1,19 @@
 add_executable(engine
 	main.cpp
+	model_browser.cpp
+	model_browser.hpp
 	options.cpp
 	options.hpp
+	orbit_camera.cpp
+	orbit_camera.hpp
 )
 target_link_libraries(engine PRIVATE render engine_options)
 if (ENGINE_SANITIZE AND NOT MSVC)
-	target_sources(engine PRIVATE leak_suppressions.cpp)
+	target_sources(engine PRIVATE sanitizer_support.cpp)
+	target_compile_definitions(engine PRIVATE ENGINE_SLANG_OPTIMIZER_PATH="$<TARGET_FILE:slang-glslang>")
+	target_link_libraries(engine PRIVATE ${CMAKE_DL_LIBS})
+	# a loaded library is only found by name if it carries one, which CMake leaves out for this kind
+	target_link_options(slang-glslang PRIVATE LINKER:-soname,$<TARGET_FILE_NAME:slang-glslang>)
 endif()
 
 # vkte is static, but its dependencies may come as DLLs

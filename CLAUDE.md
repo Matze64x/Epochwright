@@ -25,7 +25,7 @@ submodule (below).
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
-- `src/app`: the executable; options and main loop.
+- `src/app`: the executable; options, main loop and, for now, a model viewer (`--game <directory> --model <name>`).
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
 Add a library (own directory, own CMake target) when its first code exists, not before. The simulation will be
@@ -48,7 +48,8 @@ ctest --preset debug
 The first build compiles Slang and takes several minutes; later ones are fast. To check rendering without watching:
 
 ```sh
-./build/debug/src/app/engine --validation --frames 60 --screenshot .claude/scratchpad/frame.ppm
+./build/debug/src/app/engine --validation --frames 60 --screenshot .claude/scratchpad/frame.ppm \
+	--game <directory with Data/> --model bld_barracks_08
 ```
 
 Validation messages appear on the console as `Vulkan: ...`; there must be none. Test on both GPUs of the laptop with

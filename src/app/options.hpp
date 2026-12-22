@@ -13,6 +13,9 @@ struct Options
 	bool show_help = false;
 	bool validation = false;
 	std::string gpu_name;
+	// where the game is installed, and the model in it to start with
+	std::optional<std::string> game_directory;
+	std::string model_name;
 	// quits after this many drawn frames, for automated checks
 	std::optional<uint32_t> frame_limit;
 	// written from the last frame before quitting, so it needs a frame limit

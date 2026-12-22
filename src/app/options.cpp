@@ -7,6 +7,8 @@ namespace app
 {
 const char* const usage =
 	"Usage: engine [options]\n"
+	"  --game <directory>   browse the models of the game installed there\n"
+	"  --model <name>       start with this model; needs --game\n"
 	"  --gpu <name>         use the GPU whose name contains <name>\n"
 	"  --validation         enable the Vulkan validation layer\n"
 	"  --frames <count>     quit after <count> frames\n"
@@ -21,11 +23,13 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		const std::string_view name = arguments[i];
 		if (name == "--help") options.show_help = true;
 		else if (name == "--validation") options.validation = true;
-		else if (name == "--gpu" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--model" || name == "--gpu" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
-			if (name == "--gpu") options.gpu_name = value;
+			if (name == "--game") options.game_directory = value;
+			else if (name == "--model") options.model_name = value;
+			else if (name == "--gpu") options.gpu_name = value;
 			else if (name == "--screenshot") options.screenshot_path = value;
 			else
 			{
@@ -38,6 +42,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else return std::unexpected("Unknown option \"" + std::string(name) + "\"");
 	}
 	if (options.screenshot_path && !options.frame_limit) return std::unexpected("--screenshot needs --frames");
+	if (!options.model_name.empty() && !options.game_directory) return std::unexpected("--model needs --game");
 	return options;
 }
 } // namespace app

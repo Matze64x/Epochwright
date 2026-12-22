@@ -24,6 +24,14 @@ endif()
 set(ENABLE_VKTE_LOGGING ON CACHE BOOL "Enable vkte logging")
 add_subdirectory(dependencies/vkTurboEngine)
 
+include(FetchContent)
+FetchContent_Declare(glm
+	GIT_REPOSITORY https://github.com/g-truc/glm.git
+	GIT_TAG 8d1fd52e5ab5590e2c81768ace50c72bae28f2ed # 1.0.3
+	SYSTEM
+)
+FetchContent_MakeAvailable(glm)
+
 # warnings and sanitizers for the engine's own targets, not for the dependencies
 add_library(engine_options INTERFACE)
 if (MSVC)

@@ -19,6 +19,7 @@ constexpr vkte::PresentSettings present_settings{.mode = vk::PresentModeKHR::eMa
 vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 {
 	vkte::EngineSettings engine_settings;
+	engine_settings.shader_root_dir = ENGINE_SHADER_DIR;
 	engine_settings.window_title = settings.window_title;
 	engine_settings.window_width = settings.window_width;
 	engine_settings.window_height = settings.window_height;
@@ -40,14 +41,26 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 		frame.command_buffer = engine.get_command().add_command_buffer(QueueFamilyFlags::Graphics);
 	}
 	ensure_render_finished_semaphores();
+
+	engine.register_component(model_renderer);
+	vkte::FrameSettings frame_settings;
+	frame_settings.color_format = engine.get_swapchain().get_color_format();
+	frame_settings.depth_format = engine.get_swapchain().get_depth_format();
+	engine.construct_components(frame_settings);
 }
 
 Renderer::~Renderer()
 {
 	engine.wait_idle();
+	engine.destruct_components();
 }
 
-bool Renderer::draw_frame(const std::function<void()>& draw_debug_ui)
+void Renderer::set_model(const ModelAsset& asset)
+{
+	model_renderer.set_model(engine.get_memory_manager(), asset);
+}
+
+bool Renderer::draw_frame(const ModelView& view, const std::function<void()>& draw_debug_ui)
 {
 	if (resize_requested && !resize()) return false;
 
@@ -65,7 +78,7 @@ bool Renderer::draw_frame(const std::function<void()>& draw_debug_ui)
 
 	vkte::Command& command = engine.get_command();
 	const vk::CommandBuffer cb = command.begin(frame.command_buffer);
-	record(cb, *image_idx, draw_debug_ui, screenshot_buffer);
+	record(cb, *image_idx, view, draw_debug_ui, screenshot_buffer);
 	cb.end();
 
 	const vk::SemaphoreSubmitInfo wait_info(engine.get(frame.image_available), 0, vk::PipelineStageFlagBits2::eColorAttachmentOutput);
@@ -129,7 +142,7 @@ std::optional<uint32_t> Renderer::acquire_image(const FrameResources& frame)
 	}
 }
 
-void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const std::function<void()>& draw_debug_ui, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
+void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const ModelView& view, const std::function<void()>& draw_debug_ui, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
 {
 	const vkte::Swapchain& swapchain = engine.get_swapchain();
 	const vk::Image color_image = swapchain.get_image(image_idx);
@@ -163,6 +176,11 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const std::funct
 	rendering_info.pDepthAttachment = &depth_attachment;
 	rendering_info.pStencilAttachment = vkte::has_stencil(swapchain.get_depth_format()) ? &depth_attachment : nullptr;
 	cb.beginRendering(rendering_info);
+	const vk::Extent2D resolution = swapchain.get_extent();
+	// flipped, so that the second clip space coordinate points up
+	cb.setViewportWithCount(vk::Viewport(0.0f, float(resolution.height), float(resolution.width), -float(resolution.height), 0.0f, 1.0f));
+	cb.setScissorWithCount(vk::Rect2D(vk::Offset2D(0, 0), resolution));
+	model_renderer.draw(engine, engine.get_memory_manager(), cb, view);
 	if (draw_debug_ui)
 	{
 		engine.get_ui().new_frame("Debug");

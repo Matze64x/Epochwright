@@ -62,6 +62,11 @@ CemMaterial read_material(ByteReader& reader, const std::vector<std::vector<uint
 	material.first_vertex = reader.read_u32();
 	material.vertex_count = reader.read_u32();
 	if (material.first_vertex > vertex_count || material.vertex_count > vertex_count - material.first_vertex) throw FormatError("The model has a material with vertices that don't exist");
+	for (std::size_t i = 0; i < levels.size(); i++)
+	{
+		const std::span<const uint32_t> indices = std::span(levels[i]).subspan(std::size_t(material.ranges[i].first) * 3, std::size_t(material.ranges[i].count) * 3);
+		if (std::ranges::any_of(indices, [&](uint32_t index) { return index >= material.vertex_count; })) throw FormatError("The model has a triangle with a vertex outside its material");
+	}
 	material.texture_name = reader.read_string();
 	return material;
 }

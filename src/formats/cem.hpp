@@ -56,7 +56,8 @@ struct CemModel
 {
 	std::string name;
 	CemVector center;
-	// per level of detail, starting with the finest, three vertex indices per triangle
+	// Per level of detail, starting with the finest, three vertex indices per triangle. They count from the first vertex of
+	// the material that the triangle belongs to.
 	std::vector<std::vector<uint32_t>> levels;
 	std::vector<CemMaterial> materials;
 	std::vector<std::string> attachment_point_names;

@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
-project(engine VERSION 0.1.1 DESCRIPTION "A modern engine for playing Empire Earth (2001) on current systems" LANGUAGES C CXX)
+# The last part of the version is given by .github/workflows/release.yml, which counts the releases; 0 is a build of one's own.
+set(ENGINE_PATCH_VERSION 0 CACHE STRING "The last part of the version")
+project(engine VERSION 0.1.${ENGINE_PATCH_VERSION} DESCRIPTION "A modern engine for playing Empire Earth (2001) on current systems" LANGUAGES C CXX)
 
 # The name, the version (above) and the icon of the program and its packages, which nothing else spells out. Within the code, it is
 # just the engine.
@@ -14,6 +16,8 @@ set(ENGINE_ICON "${PROJECT_SOURCE_DIR}/assets/icon/epochwright.ico")
 set(ENGINE_UPDATE_URL "https://github.com/Matze64x/Epochwright/releases/latest/download/latest.txt")
 file(READ cmake/update_public_key.txt ENGINE_UPDATE_PUBLIC_KEY)
 string(STRIP "${ENGINE_UPDATE_PUBLIC_KEY}" ENGINE_UPDATE_PUBLIC_KEY)
+
+file(WRITE "${PROJECT_BINARY_DIR}/version.txt" "${PROJECT_VERSION}\n")
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

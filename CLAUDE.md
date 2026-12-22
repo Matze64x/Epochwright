@@ -88,8 +88,10 @@ for as long as the window isn't visible, which freezes the whole process.
 
 ## Releases
 
-Raise the version in `CMakeLists.txt`, commit, make the packages, then `pwsh scripts/make_release.ps1` signs them (`latest.txt`), and with
-`-Publish` also makes the release on GitHub, which only the user does. Installed programs find it at `ENGINE_UPDATE_URL`. The private
-key is in `~/.epochwright` and never goes into git. `sim::replay_version` has to be raised whenever the rules or the computer player
+Every push to `master` that changes more than documentation becomes a release: `.github/workflows/release.yml` tests, packages, signs and
+publishes it on GitHub, from where installed programs update themselves (`ENGINE_UPDATE_URL`). So only push what may reach players.
+The repository is public. The first two parts of the version are in `CMakeLists.txt`, the last one is the number of the
+workflow's run. The private key for signing is a secret of the repository and in `~/.epochwright`; it never goes into git.
+`sim::replay_version` has to be raised whenever the rules or the computer player
 change: an update that loses saved games asks first. To try an update out, serve `latest.txt` and the installer with a local web
 server and start an installed, older version with `--update-url http://127.0.0.1:<port>/latest.txt`.

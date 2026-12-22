@@ -122,6 +122,8 @@ struct EntityType
 	bool is_house = false;
 	// lets only friends pass; is no obstacle, as ways lead through it
 	bool is_gate = false;
+	// how many units on land it can carry
+	uint32_t capacity = 0;
 	// whoever keeps one long enough wins
 	bool is_wonder = false;
 };

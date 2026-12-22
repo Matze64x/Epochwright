@@ -23,7 +23,10 @@ enum class Order : uint8_t
 	AttackMove,
 	Attack,
 	Gather,
-	Build
+	Build,
+	// on the way to a transport
+	Board,
+	Unload
 };
 
 struct Entity
@@ -42,7 +45,7 @@ struct Entity
 	uint32_t hit_points = 0;
 
 	Order order = Order::Idle;
-	// of Attack, Gather and Build
+	// of Attack, Gather, Build and Board
 	EntityId target = 0;
 	// Attacks because an enemy came close, and goes on with what it did before.
 	bool is_target_automatic = false;
@@ -68,6 +71,12 @@ struct Entity
 	uint32_t queue_ticks = 0;
 	std::optional<Vec2> rally_point;
 
+	// The transport that it is in. Meanwhile, it isn't on the map and its position means nothing.
+	std::optional<EntityId> carrier;
+	std::vector<EntityId> passengers;
+	// where the passengers want to go
+	Vec2 unload_target;
+
 	bool is_moving = false;
 	// where it is going in the end, and which point on the way it is heading for
 	Vec2 destination;
@@ -79,6 +88,8 @@ struct Entity
 	Fixed closest_distance;
 	uint32_t ticks_since_closest = 0;
 	uint32_t failed_attempts = 0;
+
+	bool is_on_map() const { return is_alive && !carrier; }
 };
 
 struct Player
@@ -151,6 +162,8 @@ public:
 	static Vec2 align_building(const EntityType& type, Vec2 position);
 	// from the outside of what never moves
 	Fixed get_distance(const Entity& from, const Entity& to) const;
+	// whether there is a way on its kind of terrain, or through the air, to a place next to the target
+	bool can_reach(const Entity& entity, const Entity& target) const;
 	// of the whole state including the setup, to compare games
 	uint64_t get_hash() const;
 
@@ -198,6 +211,7 @@ private:
 	void execute(const CancelCommand& command);
 	void execute(const RallyCommand& command);
 	void execute(const ImproveCommand& command);
+	void execute(const UnloadCommand& command);
 	// the movable ones among them that the player owns, each once
 	std::vector<EntityId> select_entities(PlayerId player, std::span<const EntityId> ids) const;
 	// null if the player doesn't own such a building or it isn't complete
@@ -210,6 +224,8 @@ private:
 	void update_attack(Entity& entity);
 	void update_gathering(Entity& entity);
 	void update_construction(EntityId id);
+	void update_boarding(EntityId id);
+	void update_unloading(EntityId id);
 	void update_building(EntityId id);
 	bool look_for_enemy(Entity& entity, Fixed range);
 	bool can_attack(const Entity& attacker, const Entity& target) const;

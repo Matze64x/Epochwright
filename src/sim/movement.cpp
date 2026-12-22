@@ -294,7 +294,13 @@ bool World::can_stand_at(const Entity& entity, Vec2 position) const
 	const std::optional<CellIndex> cell = grid.find_cell(position);
 	if (!cell) return false;
 	if (type.medium == Medium::Air) return true;
-	if (!grid.is_free(position.x.floor(), position.y.floor(), get_terrain(type.medium))) return false;
+	const Terrain kind = get_terrain(type.medium);
+	if (!grid.is_free(position.x.floor(), position.y.floor(), kind))
+	{
+		// something was built around it, so it can get out
+		const std::optional<CellIndex> old_cell = grid.find_cell(entity.position);
+		return old_cell && grid.get_terrain(*old_cell) == kind && !grid.is_free(*old_cell) && grid.get_terrain(*cell) == kind;
+	}
 	return std::ranges::none_of(gates, [&](EntityId id)
 	{
 		const Entity& gate = entities[id];

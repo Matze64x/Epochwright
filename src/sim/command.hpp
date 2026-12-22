@@ -33,7 +33,7 @@ struct StopCommand
 	bool operator==(const StopCommand&) const = default;
 };
 
-// Whatever makes sense with the target: attack an enemy, gather a resource, or build or repair an own building.
+// Whatever makes sense with the target: attack an enemy, board an own transport, gather a resource, or build or repair an own building.
 struct InteractCommand
 {
 	PlayerId player = 0;
@@ -95,6 +95,16 @@ struct ImproveCommand
 	bool operator==(const ImproveCommand&) const = default;
 };
 
+// takes the passengers of transports as close to the target as possible, from where they go on to it
+struct UnloadCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	Vec2 target;
+
+	bool operator==(const UnloadCommand&) const = default;
+};
+
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand>;
 } // namespace sim

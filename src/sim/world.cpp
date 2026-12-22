@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <functional>
 #include <stdexcept>
+#include <utility>
 #include <variant>
 
 #include "sim/hash.hpp"
@@ -29,7 +30,7 @@ uint64_t hash_setup(const Setup& setup)
 	{
 		hash.add(uint64_t(type.medium));
 		for (const Fixed value : {type.speed, type.turn_rate, type.radius, type.attack_range, type.sight_range}) hash.add(value);
-		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population}) hash.add(value);
+		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population, type.capacity}) hash.add(value);
 		for (const bool value : {type.is_obstacle, type.is_building, type.is_worker, type.is_unique}) hash.add(value);
 		for (const uint32_t value : type.armor) hash.add(value);
 		for (const bool value : type.accepts) hash.add(value);
@@ -122,7 +123,7 @@ void World::tick(std::span<const Command> commands)
 	const std::size_t building_count = buildings.size();
 	for (std::size_t i = 0; i < movable_count; i++)
 	{
-		if (entities[movable_entities[i]].is_alive) update_unit(movable_entities[i]);
+		if (entities[movable_entities[i]].is_on_map()) update_unit(movable_entities[i]);
 	}
 	for (std::size_t i = 0; i < building_count; i++)
 	{
@@ -131,7 +132,7 @@ void World::tick(std::span<const Command> commands)
 	for (std::size_t i = 0; i < movable_count; i++)
 	{
 		Entity& entity = entities[movable_entities[i]];
-		if (entity.is_alive && entity.is_moving) move(entity);
+		if (entity.is_on_map() && entity.is_moving) move(entity);
 	}
 	remove_dead();
 	separate_entities();
@@ -195,7 +196,7 @@ uint32_t World::get_morale(const Entity& entity) const
 	const auto visit = [&](EntityId id)
 	{
 		const Entity& source = entities[id];
-		if (!source.is_alive || source.ticks_to_build > 0 || players[source.player].team != players[entity.player].team) return;
+		if (!source.is_on_map() || source.ticks_to_build > 0 || players[source.player].team != players[entity.player].team) return;
 		for (const Aura& aura : rules.types[source.type].auras)
 		{
 			const bool is_town = aura.kind == Aura::Kind::TownMorale;
@@ -290,6 +291,25 @@ Fixed World::get_distance(const Entity& from, const Entity& to) const
 	return get_length(offset);
 }
 
+bool World::can_reach(const Entity& entity, const Entity& target) const
+{
+	const EntityType& type = get_type(entity);
+	if (type.medium == Medium::Air) return true;
+	const std::optional<CellIndex> start = grid.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+	if (!start) return false;
+	const uint32_t area = grid.get_area(*start);
+	const uint32_t size = std::max(get_type(target).size, 1u);
+	const Vec2 first = get_first_cell(target.position, size);
+	for (int64_t y = first.y.floor() - 1; y <= first.y.floor() + size; y++)
+	{
+		for (int64_t x = first.x.floor() - 1; x <= first.x.floor() + size; x++)
+		{
+			if (grid.is_inside(x, y) && grid.get_area(grid.get_index(uint32_t(x), uint32_t(y))) == area) return true;
+		}
+	}
+	return false;
+}
+
 uint64_t World::get_hash() const
 {
 	Hash hash;
@@ -336,6 +356,10 @@ uint64_t World::get_hash() const
 		for (const uint32_t tech : entity.queue) hash.add(tech);
 		hash.add(entity.queue_ticks);
 		add_optional(entity.rally_point);
+		hash.add(entity.carrier ? uint64_t(*entity.carrier) + 1 : 0);
+		hash.add(entity.passengers.size());
+		for (const EntityId passenger : entity.passengers) hash.add(passenger);
+		hash.add(entity.unload_target);
 		hash.add(entity.is_moving);
 		if (!entity.is_moving) continue;
 		hash.add(entity.destination);
@@ -389,12 +413,14 @@ void World::remove_entity(EntityId id)
 	entity.queue.clear();
 	players[entity.player].population -= get_type(entity).population;
 	update_obstacle(entity, false);
+	// they go down with it
+	for (const EntityId passenger : std::exchange(entity.passengers, {})) remove_entity(passenger);
 }
 
 void World::remove_dead()
 {
 	const auto is_dead = [&](EntityId id) { return !entities[id].is_alive; };
-	std::erase_if(movable_entities, is_dead);
+	std::erase_if(movable_entities, [&](EntityId id) { return !entities[id].is_on_map(); });
 	std::erase_if(buildings, is_dead);
 	std::erase_if(gates, is_dead);
 }
@@ -435,10 +461,15 @@ void World::update_defeats()
 	{
 		if (is_producer[entities[id].type] || rules.types[entities[id].type].is_wonder) has_anything[entities[id].player] = true;
 	}
-	for (const EntityId id : movable_entities)
+	const auto count_unit = [&](EntityId id)
 	{
 		const EntityType& type = get_type(entities[id]);
 		if (type.is_worker || type.damage > 0) has_anything[entities[id].player] = true;
+	};
+	for (const EntityId id : movable_entities)
+	{
+		count_unit(id);
+		std::ranges::for_each(entities[id].passengers, count_unit);
 	}
 	for (std::size_t i = 1; i < players.size(); i++) players[i].is_defeated = !has_anything[i];
 }

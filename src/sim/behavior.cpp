@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "sim/world.hpp"
 
@@ -20,6 +22,11 @@ constexpr uint32_t max_approach_attempts = 8;
 constexpr Fixed chase_tolerance = Fixed::from_int(1);
 // armor never takes away more than this part of the damage
 constexpr uint32_t min_damage_divisor = 5;
+// between a transport and who boards it, and how far away from it its passengers can land
+constexpr Fixed boarding_range = Fixed::from_int(2);
+constexpr Fixed landing_range = Fixed::from_int(4);
+// a unit on the way to a transport looks that often where it is
+constexpr uint64_t ticks_between_boarding_paths = 2 * ticks_per_second;
 constexpr uint32_t ticks_to_convert = 6 * ticks_per_second;
 constexpr uint32_t ticks_between_conversions = 30 * ticks_per_second;
 } // namespace
@@ -66,6 +73,12 @@ void World::update_unit(EntityId id)
 	case Order::Build:
 		update_construction(id);
 		break;
+	case Order::Board:
+		update_boarding(id);
+		break;
+	case Order::Unload:
+		update_unloading(id);
+		break;
 	}
 }
 
@@ -75,7 +88,7 @@ void World::update_attack(Entity& entity)
 	const Entity& target = entities[entity.target];
 	// it may have been converted meanwhile
 	const bool is_lost = !are_enemies(entity.player, target.player) || (entity.is_target_automatic && get_distance(entity, target) > type.sight_range + Fixed::from_int(3));
-	if (!target.is_alive || is_lost)
+	if (!target.is_on_map() || is_lost)
 	{
 		const std::optional<Vec2> destination = entity.attack_move_destination;
 		if (look_for_enemy(entity, type.sight_range)) return;
@@ -207,6 +220,62 @@ void World::update_construction(EntityId id)
 	}
 }
 
+void World::update_boarding(EntityId id)
+{
+	Entity& entity = entities[id];
+	Entity& transport = entities[entity.target];
+	const bool has_left = transport.order == Order::Unload;
+	if (!transport.is_on_map() || has_left || transport.player != entity.player || transport.passengers.size() >= get_type(transport).capacity)
+	{
+		set_order(entity, Order::Idle);
+		return;
+	}
+	// it waits at the coast as long as the ship is on its way
+	if (transport.is_moving) entity.approach_attempts = 0;
+	const Fixed reach = boarding_range + get_type(entity).radius + get_type(transport).radius;
+	if (get_distance(entity, transport) > reach && entity.is_moving && (tick_count + id) % ticks_between_boarding_paths != 0) return;
+	if (!approach(entity, transport, boarding_range)) return;
+	set_order(entity, Order::Idle);
+	entity.carrier = entity.target;
+	transport.passengers.push_back(id);
+}
+
+void World::update_unloading(EntityId id)
+{
+	Entity& transport = entities[id];
+	if (transport.is_moving) return;
+	const std::optional<CellIndex> landing = grid.find_closest_of_kind(transport.position, Terrain::Land);
+	if (!landing || get_length(grid.get_center(*landing) - transport.position) > landing_range + get_type(transport).radius)
+	{
+		set_order(transport, Order::Idle);
+		return;
+	}
+	// what was built or destroyed in this tick changes the areas
+	const uint32_t area = grid.get_area(*landing);
+	if (area == NavGrid::no_area) return;
+	const std::vector<EntityId> passengers = std::exchange(transport.passengers, {});
+	for (const EntityId passenger : passengers)
+	{
+		Entity& entity = entities[passenger];
+		entity.carrier.reset();
+		entity.position = grid.get_center(*landing);
+		entity.previous_position = entity.position;
+		entity.facing = transport.facing;
+		entity.previous_facing = entity.facing;
+		set_order(entity, get_type(entity).damage > 0 && !get_type(entity).is_worker ? Order::AttackMove : Order::Move);
+		// it is still there if it boarded in this tick
+		if (!std::ranges::contains(movable_entities, passenger)) movable_entities.push_back(passenger);
+	}
+	const Vec2 target = transport.unload_target;
+	set_order(transport, Order::Idle);
+	if (passengers.empty()) return;
+	move_group(passengers, area, target);
+	for (const EntityId passenger : passengers)
+	{
+		if (entities[passenger].order == Order::AttackMove) entities[passenger].attack_move_destination = entities[passenger].destination;
+	}
+}
+
 void World::update_building(EntityId id)
 {
 	// towers
@@ -300,8 +369,8 @@ bool World::can_attack(const Entity& attacker, const Entity& target) const
 {
 	const EntityType& type = get_type(attacker);
 	const EntityType& target_type = get_type(target);
-	if (!are_enemies(attacker.player, target.player)) return false;
-	if (type.converts) return target_type.speed > Fixed() && !target_type.is_unique && !target_type.converts && !is_protected(target);
+	if (!target.is_on_map() || !are_enemies(attacker.player, target.player)) return false;
+	if (type.converts) return target_type.speed > Fixed() && target.passengers.empty() && !target_type.is_unique && !target_type.converts && !is_protected(target);
 	if (type.damage == 0 || target_type.hit_points == 0) return false;
 	if (target_type.family >= rules.family_percentages.size()) return true;
 	const std::vector<uint32_t>& percentages = rules.family_percentages[target_type.family];
@@ -349,7 +418,7 @@ void World::heal_around(const Entity& healer)
 		{
 			Entity& entity = entities[id];
 			const EntityType& type = get_type(entity);
-			if (!entity.is_alive || entity.hit_points >= type.hit_points || type.medium != aura.medium || entity.player == 0 || players[entity.player].team != players[healer.player].team) continue;
+			if (!entity.is_on_map() || entity.hit_points >= type.hit_points || type.medium != aura.medium || entity.player == 0 || players[entity.player].team != players[healer.player].team) continue;
 			if (get_distance(entity, healer) <= aura.range) entity.hit_points = std::min(entity.hit_points + aura.amount, type.hit_points);
 		}
 	}
@@ -414,7 +483,7 @@ std::optional<EntityId> World::find_closest_resource(const Entity& entity, Resou
 		// workers on land don't fish, and the other way around
 		if ((type.medium == Medium::Water) != (get_type(entity).medium == Medium::Water)) continue;
 		const Fixed distance = get_length(other.position - around);
-		if (distance >= closest) continue;
+		if (distance >= closest || !can_reach(entity, other)) continue;
 		best = id;
 		closest = distance;
 	}

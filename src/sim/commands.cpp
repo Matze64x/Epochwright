@@ -56,14 +56,23 @@ void World::execute(const StopCommand& command)
 
 void World::execute(const InteractCommand& command)
 {
-	if (command.target >= entities.size() || !entities[command.target].is_alive) return;
-	const Entity& target = entities[command.target];
+	if (command.target >= entities.size() || !entities[command.target].is_on_map()) return;
+	Entity& target = entities[command.target];
 	const EntityType& target_type = get_type(target);
 	for (const EntityId id : select_entities(command.player, command.entities))
 	{
 		Entity& entity = entities[id];
 		const EntityType& type = get_type(entity);
 		if (can_attack(entity, target)) set_order(entity, Order::Attack, command.target);
+		else if (target_type.capacity > 0 && target.player == command.player && type.medium == Medium::Land)
+		{
+			if (target.passengers.size() >= target_type.capacity) continue;
+			set_order(entity, Order::Board, command.target);
+			// ships come to the coast
+			if (target.order != Order::Idle) continue;
+			set_order(target, Order::Move);
+			move_to(target, entity.position);
+		}
 		else if (!type.is_worker) continue;
 		else if (target.player == command.player && target_type.is_building && (target.ticks_to_build > 0 || target.hit_points < target_type.hit_points)) set_order(entity, Order::Build, command.target);
 		else if (target_type.resource && (target.player == 0 || target.player == command.player)) set_order(entity, Order::Gather, command.target);
@@ -72,6 +81,20 @@ void World::execute(const InteractCommand& command)
 			entity.is_returning = true;
 			stop(entity);
 		}
+	}
+}
+
+void World::execute(const UnloadCommand& command)
+{
+	const Vec2 target = clamp_to_map(grid, command.target);
+	for (const EntityId id : select_entities(command.player, command.entities))
+	{
+		Entity& entity = entities[id];
+		if (entity.passengers.empty()) continue;
+		set_order(entity, Order::Unload);
+		entity.unload_target = target;
+		const std::optional<CellIndex> landing = grid.find_closest_of_kind(target, Terrain::Land);
+		if (landing) move_to(entity, grid.get_center(*landing));
 	}
 }
 
@@ -126,7 +149,7 @@ std::vector<EntityId> World::select_entities(PlayerId player, std::span<const En
 	std::vector<EntityId> selected;
 	for (const EntityId id : ids)
 	{
-		if (id < entities.size() && entities[id].is_alive && entities[id].player == player && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
+		if (id < entities.size() && entities[id].is_on_map() && entities[id].player == player && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
 	}
 	std::ranges::sort(selected);
 	const auto duplicates = std::ranges::unique(selected);

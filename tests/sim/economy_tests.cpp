@@ -193,3 +193,19 @@ TEST_CASE("something unique can't be trained again while it is queued or alive")
 	run(world, {train}, 1);
 	CHECK(world.get_entities()[0].queue.empty());
 }
+
+TEST_CASE("whoever stands where something is built gets out of it")
+{
+	sim::Setup setup = make_town();
+	setup.players[1].epoch = 1;
+	const EntityId builder = add_entity(setup, worker, at(14, 10));
+	const EntityId bystander = add_entity(setup, worker, at(18, 10));
+	World world(setup);
+	run(world, {sim::BuildCommand{.player = 1, .entities = {builder}, .tech = build_house, .position = at(18, 10)}}, 10);
+	REQUIRE(!world.get_grid().is_free(18, 10, sim::Terrain::Land));
+	run(world, {sim::MoveCommand{.player = 1, .entities = {bystander}, .target = at(24, 10)}}, 200);
+	CHECK(world.get_entities()[bystander].position == at(24, 10));
+	// but not in again
+	run(world, {sim::MoveCommand{.player = 1, .entities = {bystander}, .target = at(12, 10)}}, 60);
+	CHECK(world.get_grid().is_free(*world.get_grid().find_cell(world.get_entities()[bystander].position)));
+}

@@ -9,7 +9,7 @@ namespace sim
 namespace
 {
 constexpr uint64_t magic = 0x59414c5045523145; // "E1REPLAY"
-constexpr uint64_t version = 3;
+constexpr uint64_t version = 4;
 constexpr uint64_t checkpoint_interval = 10 * ticks_per_second;
 
 class Writer
@@ -166,6 +166,13 @@ void visit_fields(Archive& archive, ImproveCommand& command)
 {
 	archive.visit(command.type);
 	archive.visit(command.stat);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, UnloadCommand& command)
+{
+	archive.visit(command.entities);
+	archive.visit(command.target);
 }
 
 template<class Archive>

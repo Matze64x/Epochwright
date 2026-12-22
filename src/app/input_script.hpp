@@ -28,6 +28,7 @@ public:
 
 	// The window shouldn't get the focus while it runs, as the real mouse would interfere. Has to be called before it is created.
 	static void prepare();
+	static bool is_prepared();
 	// puts the events of the frame into SDL's queue
 	void play(uint32_t frame, const std::function<void(const std::string&)>& request_screenshot);
 

@@ -106,3 +106,24 @@ TEST_CASE("a damaged texture is read or rejected, but nothing else happens")
 	};
 	for (int i = 0; i < 20000; i++) CHECK_NOTHROW(read_damaged());
 }
+
+TEST_CASE("mouse pointers are transparent where they are blue")
+{
+	std::vector<std::byte> data;
+	append_image(data, 32, 32, 3, 0);
+	// it begins with the zero byte that images in textures have
+	data.erase(data.begin());
+	// the first pixel is the lower left one
+	const std::size_t first_pixel = data.size() - 32 * 32 * 3;
+	data[first_pixel] = std::byte(0xff);
+	data[first_pixel + 1] = std::byte(0);
+	data[first_pixel + 2] = std::byte(0);
+	const formats::PixelImage image = formats::read_pointer(data);
+	CHECK(image.width == 32);
+	const std::size_t lower_left = 31 * 32 * 4;
+	CHECK(image.pixels[lower_left + 2] == std::byte(0));
+	CHECK(image.pixels[lower_left + 3] == std::byte(0));
+	CHECK(image.pixels[lower_left + 4 + 3] == std::byte(0xff));
+	data.pop_back();
+	CHECK_THROWS_AS(formats::read_pointer(data), formats::FormatError);
+}

@@ -18,6 +18,9 @@
 namespace app
 {
 // The interface on top of the map: resources, the map as a whole, what is selected, and the buttons for what it can do.
+// what the player lacks, to tell them
+std::string describe_missing(const sim::Resources& available, const sim::Resources& costs);
+
 class Hud
 {
 public:
@@ -43,6 +46,8 @@ public:
 		std::optional<glm::vec2> order_target;
 		std::optional<sim::EntityId> selected_entity;
 		bool wants_idle_worker = false;
+		// why a click did nothing
+		std::optional<std::string> message;
 	};
 
 	Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, render::Renderer& renderer);

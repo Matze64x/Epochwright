@@ -26,4 +26,6 @@ struct SstTexture
 };
 
 SstTexture read_sst(std::span<const std::byte> data);
+// one of the mouse pointers, which are images on their own; blue is transparent there
+PixelImage read_pointer(std::span<const std::byte> data);
 } // namespace formats

@@ -10,6 +10,8 @@
 #include <tuple>
 #include <exception>
 #include <numbers>
+#include <map>
+#include <set>
 #include <utility>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -28,6 +30,8 @@ constexpr float flight_height = 2.0f;
 // their lowest parts are flat and would flicker on the ground
 constexpr float building_elevation = 0.04f;
 constexpr float double_click_seconds = 0.35f;
+constexpr float confirmation_seconds = 0.45f;
+constexpr float message_seconds = 2.5f;
 // in window coordinates
 constexpr float edge_width = 3.0f;
 // those of trees and other plants
@@ -101,6 +105,21 @@ glm::mat4 get_window_view_projection(const RtsCamera& camera)
 {
 	const glm::vec2 size = get_window_size();
 	return camera.get_view_projection(size.x / size.y);
+}
+
+glm::vec3 get_order_color(Pointer order)
+{
+	switch (order)
+	{
+	case Pointer::Attack:
+	case Pointer::AttackMove: return {1.0f, 0.2f, 0.12f};
+	case Pointer::Convert: return {0.8f, 0.45f, 1.0f};
+	case Pointer::Gather: return {1.0f, 0.8f, 0.2f};
+	case Pointer::Build: return {1.0f, 0.55f, 0.15f};
+	case Pointer::Board:
+	case Pointer::Unload: return {0.3f, 0.75f, 1.0f};
+	default: return {0.3f, 1.0f, 0.3f};
+	}
 }
 
 glm::vec2 to_window(const glm::mat4& view_projection, glm::vec3 position)
@@ -186,6 +205,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		give_commands(event_handler);
 	}
 	run_ticks(seconds);
+	hovered_order = !is_menu_open && !building_tech && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, event_handler.is_key_down(vkte::Key::Shift)) : FoundOrder();
 	fog.animate(seconds);
 	sound_player.update();
 	music_box.set_mood(sounds.get_mood());
@@ -317,58 +337,99 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 	if (event_handler.was_key_pressed(vkte::Key::X)) pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
 }
 
+std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId target_id) const
+{
+	const sim::World& world = get_world();
+	const sim::PlayerId player = get_player();
+	const std::span<const sim::Entity> entities = world.get_entities();
+	const sim::Entity& target = entities[target_id];
+	const sim::EntityType& type = world.get_type(target);
+	if (world.are_enemies(player, target.player))
+	{
+		if (type.hit_points == 0) return std::nullopt;
+		std::optional<Pointer> pointer;
+		for (const sim::EntityId id : selection)
+		{
+			if (!world.can_attack(entities[id], target)) continue;
+			if (!world.get_type(entities[id]).converts) return FoundOrder{.pointer = Pointer::Attack, .target = target_id, .problem = {}};
+			pointer = Pointer::Convert;
+		}
+		if (pointer) return FoundOrder{.pointer = *pointer, .target = target_id, .problem = {}};
+		return FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = "They can't attack that"};
+	}
+	// the most useful one that any of them can do
+	std::optional<FoundOrder> best;
+	for (const sim::EntityId id : selection)
+	{
+		const sim::Entity& entity = entities[id];
+		const sim::EntityType& own_type = world.get_type(entity);
+		if (target.player == player && type.capacity > 0 && own_type.medium == sim::Medium::Land && id != target_id)
+		{
+			if (target.passengers.size() < type.capacity) return FoundOrder{.pointer = Pointer::Board, .target = target_id, .problem = {}};
+			best = FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = "It is full"};
+		}
+		if (!own_type.is_worker) continue;
+		const bool is_own_building = target.player == player && type.is_building;
+		if (is_own_building && (target.ticks_to_build > 0 || target.hit_points < type.hit_points)) return FoundOrder{.pointer = Pointer::Build, .target = target_id, .problem = {}};
+		const bool is_source = type.resource && (target.player == player || target.player == 0) && (type.medium == sim::Medium::Water) == (own_type.medium == sim::Medium::Water);
+		const bool is_storage = is_own_building && entity.carried_amount > 0 && entity.carried_resource && type.accepts[std::size_t(*entity.carried_resource)];
+		if (is_source || is_storage) return FoundOrder{.pointer = Pointer::Gather, .target = target_id, .problem = {}};
+	}
+	return best;
+}
+
+GameView::FoundOrder GameView::find_order(glm::vec2 window_position, bool attacks) const
+{
+	const sim::EntityType& type = get_world().get_type(get_world().get_entities()[selection[0]]);
+	if (type.is_building) return {};
+	// others may stand in front of it
+	if (const std::optional<sim::EntityId> target = find_entity_at(window_position, [&](sim::EntityId id) { return find_target_order(id).has_value(); })) return *find_target_order(*target);
+	const std::optional<glm::vec2> ground = find_ground(window_position);
+	if (ground && is_landing(*ground)) return {.pointer = Pointer::Unload, .target = {}, .problem = {}};
+	return {.pointer = attacks ? Pointer::AttackMove : Pointer::Normal, .target = {}, .problem = {}};
+}
+
 void GameView::give_order(glm::vec2 window_position, bool attacks)
 {
 	const std::optional<glm::vec2> ground = find_ground(window_position);
 	if (!ground) return;
-	const sim::World& world = get_world();
-	const sim::PlayerId player = get_player();
-	const std::span<const sim::Entity> entities = world.get_entities();
-	if (!world.get_type(entities[selection[0]]).is_building)
+	const FoundOrder order = find_order(window_position, attacks);
+	if (!order.target)
 	{
-		const auto is_useful = [&](sim::EntityId target_id)
-		{
-			const sim::Entity& target = entities[target_id];
-			const sim::EntityType& type = world.get_type(target);
-			if (world.are_enemies(player, target.player)) return type.hit_points > 0;
-			return std::ranges::any_of(selection, [&](sim::EntityId id)
-			{
-				const sim::Entity& entity = entities[id];
-				const sim::EntityType& own_type = world.get_type(entity);
-				if (target.player == player && type.capacity > 0 && own_type.medium == sim::Medium::Land) return true;
-				if (!own_type.is_worker) return false;
-				if (type.resource && (target.player == player || target.player == 0)) return (type.medium == sim::Medium::Water) == (own_type.medium == sim::Medium::Water);
-				if (target.player != player || !type.is_building) return false;
-				return target.ticks_to_build > 0 || target.hit_points < type.hit_points || (entity.carried_amount > 0 && entity.carried_resource && type.accepts[std::size_t(*entity.carried_resource)]);
-			});
-		};
-		// others may stand in front of it
-		if (const std::optional<sim::EntityId> target = find_entity_at(window_position, is_useful))
-		{
-			give_command(sim::InteractCommand{.player = player, .entities = selection, .target = *target});
-			return;
-		}
+		give_ground_order(*ground, attacks);
+		return;
 	}
-	give_ground_order(*ground, attacks);
+	if (order.pointer == Pointer::Invalid)
+	{
+		show_message(order.problem);
+		return;
+	}
+	give_command(sim::InteractCommand{.player = get_player(), .entities = selection, .target = *order.target});
+	confirm(to_vec2(get_world().get_entities()[*order.target].position), order.pointer);
+}
+
+// ships only go to the land to put their passengers there
+bool GameView::is_landing(glm::vec2 ground) const
+{
+	const sim::World& world = get_world();
+	const std::optional<sim::CellIndex> cell = world.get_grid().find_cell(to_sim(ground));
+	return cell && world.get_grid().get_terrain(*cell) == sim::Terrain::Land && world.get_type(world.get_entities()[selection[0]]).medium == sim::Medium::Water && std::ranges::any_of(selection, [&](sim::EntityId id) { return !world.get_entities()[id].passengers.empty(); });
 }
 
 void GameView::give_ground_order(glm::vec2 ground, bool attacks)
 {
 	const sim::World& world = get_world();
 	const std::span<const sim::Entity> entities = world.get_entities();
-	const sim::EntityType& type = world.get_type(entities[selection[0]]);
-	if (type.is_building)
+	if (world.get_type(entities[selection[0]]).is_building)
 	{
 		sounds.play_order(world, entities[selection[0]]);
 		for (const sim::EntityId id : selection) pending_commands.push_back(sim::RallyCommand{.player = get_player(), .building = id, .target = to_sim(ground)});
+		confirm(ground, Pointer::Normal);
 		return;
 	}
-	// ships only go to the land to put their passengers there
-	const sim::NavGrid& grid = world.get_grid();
-	const std::optional<sim::CellIndex> cell = grid.find_cell(to_sim(ground));
-	const bool is_landing = cell && grid.get_terrain(*cell) == sim::Terrain::Land && type.medium == sim::Medium::Water;
-	if (is_landing && unload(to_sim(ground))) return;
+	if (is_landing(ground) && unload(to_sim(ground))) return;
 	give_command(sim::MoveCommand{.player = get_player(), .entities = selection, .target = to_sim(ground), .attacks = attacks});
+	confirm(ground, attacks ? Pointer::AttackMove : Pointer::Normal);
 }
 
 bool GameView::unload(sim::Vec2 target)
@@ -376,6 +437,7 @@ bool GameView::unload(sim::Vec2 target)
 	const auto has_passengers = [&](sim::EntityId id) { return !get_world().get_entities()[id].passengers.empty(); };
 	if (std::ranges::none_of(selection, has_passengers)) return false;
 	give_command(sim::UnloadCommand{.player = get_player(), .entities = selection, .target = target});
+	confirm(to_vec2(target), Pointer::Unload);
 	return true;
 }
 
@@ -422,16 +484,18 @@ void GameView::place_wall()
 	}
 }
 
-// whether the click would build there after that many others
-bool GameView::can_place(sim::Vec2 place, uint32_t earlier_count) const
+std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t earlier_count) const
 {
 	const sim::World& world = get_world();
 	const sim::Tech& tech = rules.rules.techs[*building_tech];
 	const sim::EntityType& type = rules.rules.types[*tech.type];
 	sim::Resources costs = tech.costs;
 	for (uint32_t& cost : costs) cost *= earlier_count + 1;
-	if (!world.can_afford(get_player(), costs) || !world.can_build_at(type, place) || !fog.is_explored(uint32_t(place.x.floor()), uint32_t(place.y.floor()))) return false;
-	return std::ranges::any_of(selection, [&](sim::EntityId id) { return world.can_reach(world.get_entities()[id], place, type.size); });
+	if (!world.can_afford(get_player(), costs)) return describe_missing(world.get_players()[get_player()].resources, costs);
+	if (!fog.is_explored(uint32_t(place.x.floor()), uint32_t(place.y.floor()))) return "Nobody has been there yet";
+	if (!world.can_build_at(type, place)) return type.medium == sim::Medium::Water ? "It has to be in the water, next to the coast" : "There is no room for it";
+	if (std::ranges::none_of(selection, [&](sim::EntityId id) { return world.can_reach(world.get_entities()[id], place, type.size); })) return "Nobody can get there";
+	return std::nullopt;
 }
 
 void GameView::stop_placing()
@@ -476,7 +540,12 @@ void GameView::place_building(bool keeps_going)
 {
 	const std::optional<sim::Vec2> place = find_building_place();
 	if (!place || !can_command()) return;
-	if (!can_place(*place, 0)) return;
+	if (const std::optional<std::string> obstacle = find_obstacle(*place, 0))
+	{
+		show_message(*obstacle);
+		return;
+	}
+	confirm(to_vec2(*place), Pointer::Build);
 	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place});
 	if (!keeps_going) building_tech.reset();
 }
@@ -763,18 +832,123 @@ void GameView::update_instances(float seconds)
 	}
 	effects.draw(seconds, instances);
 	for (const BattleEffects::Impact& impact : effects.take_impacts()) sounds.play_at(impact.sound, impact.position, get_listener());
-	const auto add_ring = [&](glm::vec3 position, float radius)
+	for (const sim::EntityId id : selection) add_ring(id, glm::vec3(1.0f));
+	add_target_rings();
+	add_ghost();
+}
+
+void GameView::add_ring(glm::vec3 position, float radius, glm::vec3 color)
+{
+	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), position + glm::vec3(0.0f, 0.0f, 0.08f));
+	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(radius)), .player_color = color});
+}
+
+void GameView::add_ring(sim::EntityId id, glm::vec3 color)
+{
+	const sim::Entity& entity = get_world().get_entities()[id];
+	const sim::EntityType& type = get_world().get_type(entity);
+	add_ring(get_position(entity), type.size > 0 ? float(type.size) * building_ring_size : to_float(type.radius) * 0.8f + 0.08f, color);
+}
+
+void GameView::add_target_rings()
+{
+	const sim::World& world = get_world();
+	const std::span<const sim::Entity> entities = world.get_entities();
+	// what a click would do comes last, so that it isn't hidden
+	std::map<sim::EntityId, glm::vec3> targets;
+	std::set<std::pair<int, int>> places;
+	const auto add_place = [&](sim::Vec2 place, glm::vec3 color)
 	{
-		const glm::mat4 transform = glm::translate(glm::mat4(1.0f), position + glm::vec3(0.0f, 0.0f, 0.08f));
-		instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(radius)), .player_color = glm::vec3(1.0f)});
+		// not one for each of a group
+		const glm::vec2 position = to_vec2(place);
+		if (places.emplace(int(std::floor(position.x * 1.5f)), int(std::floor(position.y * 1.5f))).second) add_ring(glm::vec3(position, std::max(get_height(position), 0.0f)), 0.16f, color);
 	};
 	for (const sim::EntityId id : selection)
 	{
-		const sim::EntityType& type = world.get_type(entities[id]);
-		add_ring(get_position(entities[id]), type.size > 0 ? float(type.size) * building_ring_size : to_float(type.radius) * 0.8f + 0.08f);
-		if (entities[id].rally_point && entities[id].player == get_player()) add_ring(glm::vec3(to_vec2(*entities[id].rally_point), std::max(get_height(to_vec2(*entities[id].rally_point)), 0.0f)), 0.3f);
+		const sim::Entity& entity = entities[id];
+		if (entity.player != get_player()) continue;
+		if (entity.rally_point) add_ring(glm::vec3(to_vec2(*entity.rally_point), std::max(get_height(to_vec2(*entity.rally_point)), 0.0f)), 0.3f, get_order_color(Pointer::Normal));
+		switch (entity.order)
+		{
+		case sim::Order::Idle: break;
+		case sim::Order::Move: if (entity.is_moving) add_place(entity.destination, get_order_color(Pointer::Normal)); break;
+		case sim::Order::AttackMove: add_place(entity.attack_move_destination.value_or(entity.destination), get_order_color(Pointer::AttackMove)); break;
+		case sim::Order::Unload: add_place(entity.unload_target, get_order_color(Pointer::Unload)); break;
+		// buildings shoot at whatever comes close
+		case sim::Order::Attack: if (entity.is_target_automatic || world.get_type(entity).is_building) break; targets[entity.target] = get_order_color(Pointer::Attack); break;
+		case sim::Order::Gather: targets[entity.target] = get_order_color(Pointer::Gather); break;
+		case sim::Order::Build: targets[entity.target] = get_order_color(Pointer::Build); break;
+		case sim::Order::Board: targets[entity.target] = get_order_color(Pointer::Board); break;
+		}
 	}
-	add_ghost();
+	if (hovered_order.target && hovered_order.pointer != Pointer::Invalid) targets[*hovered_order.target] = get_order_color(hovered_order.pointer);
+	for (const auto& [id, color] : targets)
+	{
+		if (id < entities.size() && entities[id].is_on_map() && fog.is_visible(id)) add_ring(id, color);
+	}
+}
+
+Pointer GameView::find_pointer() const
+{
+	if (is_menu_open || ImGui::GetIO().WantCaptureMouse) return Pointer::Normal;
+	if (const std::optional<CheatWindow::Creation> creation = cheats.get_creation())
+	{
+		const std::optional<glm::vec2> ground = find_ground(mouse_position);
+		const sim::EntityType& type = rules.rules.types[creation->type];
+		return ground && (!type.is_building || get_world().can_build_at(type, sim::World::align_building(type, to_sim(*ground)))) ? Pointer::Build : Pointer::Invalid;
+	}
+	if (is_placing_wall()) return Pointer::Build;
+	if (building_tech)
+	{
+		const std::optional<sim::Vec2> place = find_building_place();
+		return place && can_place(*place, 0) ? Pointer::Build : Pointer::Invalid;
+	}
+	return hovered_order.pointer;
+}
+
+void GameView::confirm(glm::vec2 ground, Pointer order)
+{
+	confirmations.push_back({.position = glm::vec3(ground, std::max(get_height(ground), 0.0f)), .order = order, .start = elapsed_seconds});
+}
+
+void GameView::draw_confirmations()
+{
+	std::erase_if(confirmations, [&](const Confirmation& confirmation) { return elapsed_seconds - confirmation.start >= confirmation_seconds; });
+	const glm::mat4 view_projection = get_window_view_projection(camera);
+	for (const Confirmation& confirmation : confirmations)
+	{
+		// its pictures close in on the place
+		constexpr std::size_t picture_count = 3;
+		const float part = (elapsed_seconds - confirmation.start) / confirmation_seconds;
+		const std::optional<UiImage> image = ui.find_image("textures/clickcommandconfirmation", std::min(std::size_t(part * float(picture_count)), picture_count - 1));
+		if (!image) continue;
+		const glm::vec2 center = to_window(view_projection, confirmation.position);
+		const float radius = 34.0f * Ui::get_scale();
+		const glm::vec3 color = glm::mix(get_order_color(confirmation.order), glm::vec3(1.0f), 0.25f) * 255.0f;
+		ImGui::GetBackgroundDrawList()->AddImage(image->texture, ImVec2(center.x - radius, center.y - radius), ImVec2(center.x + radius, center.y + radius), image->first, image->second, IM_COL32(int(color.r), int(color.g), int(color.b), 255));
+	}
+}
+
+void GameView::show_message(std::string text)
+{
+	message = std::move(text);
+	message_end = elapsed_seconds + message_seconds;
+}
+
+void GameView::draw_message()
+{
+	if (elapsed_seconds >= message_end) return;
+	const float scale = Ui::get_scale();
+	const int alpha = int(255.0f * std::min((message_end - elapsed_seconds) / 0.4f, 1.0f));
+	ImGui::PushFont(ui.get_text_font());
+	const ImVec2 size = ImGui::CalcTextSize(message.c_str());
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	// above the panel
+	const ImVec2 position((screen.x - size.x) / 2.0f, screen.y - 285.0f * scale);
+	ImDrawList* const list = ImGui::GetBackgroundDrawList();
+	list->AddRectFilled(ImVec2(position.x - 18.0f * scale, position.y - 8.0f * scale), ImVec2(position.x + size.x + 18.0f * scale, position.y + size.y + 8.0f * scale), IM_COL32(70, 24, 14, alpha * 235 / 255), 6.0f * scale);
+	list->AddText(position, IM_COL32(255, 235, 215, alpha), message.c_str());
+	ImGui::PopFont();
 }
 
 // the building that is about to be placed, tinted by whether it fits
@@ -978,6 +1152,9 @@ void GameView::draw_debug_ui()
 void GameView::draw_overlay()
 {
 	draw_health_bars();
+	draw_confirmations();
+	draw_message();
+	ui.show_pointer(find_pointer());
 	if (selection_start)
 	{
 		const glm::vec2 lower = glm::min(*selection_start, mouse_position);
@@ -994,6 +1171,7 @@ void GameView::draw_overlay()
 	if (actions.camera_target) camera.look_at(*actions.camera_target);
 	if (actions.order_target && can_command()) give_ground_order(*actions.order_target, ImGui::GetIO().KeyShift);
 	if (actions.selected_entity) selection = {*actions.selected_entity};
+	if (actions.message) show_message(*actions.message);
 	if (actions.wants_idle_worker) select_idle_worker();
 	CheatWindow::Actions cheat_actions = cheats.draw(get_world(), get_player(), fog.is_enabled());
 	for (sim::Command& command : cheat_actions.commands) pending_commands.push_back(std::move(command));

@@ -84,6 +84,11 @@ void InputScript::prepare()
 	SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
 }
 
+bool InputScript::is_prepared()
+{
+	return !SDL_GetHintBoolean(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, true);
+}
+
 void InputScript::play(uint32_t frame, const std::function<void(const std::string&)>& request_screenshot)
 {
 	if (const auto screenshot = screenshots.find(frame); screenshot != screenshots.end()) request_screenshot(screenshot->second);

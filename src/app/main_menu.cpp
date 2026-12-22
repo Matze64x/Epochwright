@@ -93,6 +93,7 @@ std::optional<std::filesystem::path> MainMenu::take_saved_game()
 
 void MainMenu::draw_overlay()
 {
+	ui.show_pointer(Pointer::Normal);
 	switch (screen)
 	{
 	case Screen::Title:

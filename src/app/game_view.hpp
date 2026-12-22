@@ -61,6 +61,15 @@ public:
 	bool is_done() const override { return is_closing; }
 
 private:
+	// what a right click does with the selected ones
+	struct FoundOrder
+	{
+		Pointer pointer = Pointer::Normal;
+		std::optional<sim::EntityId> target;
+		// why it isn't possible
+		std::string problem;
+	};
+
 	render::Renderer& renderer;
 	Ui& ui;
 	const GameRules& rules;
@@ -90,6 +99,17 @@ private:
 	int speed;
 	bool is_paused = false;
 	bool is_menu_open = false;
+	// under the mouse
+	FoundOrder hovered_order;
+	struct Confirmation
+	{
+		glm::vec3 position;
+		Pointer order;
+		float start;
+	};
+	std::vector<Confirmation> confirmations;
+	std::string message;
+	float message_end = 0.0f;
 	bool is_result_hidden = false;
 	bool is_end_known = false;
 	glm::vec2 last_click{0.0f};
@@ -125,10 +145,26 @@ private:
 	void give_command(sim::Command command);
 	void move_camera(const vkte::EventHandler& event_handler, float seconds);
 	void give_commands(const vkte::EventHandler& event_handler);
+	// what a right click there would do
+	FoundOrder find_order(glm::vec2 window_position, bool attacks) const;
+	std::optional<FoundOrder> find_target_order(sim::EntityId target) const;
 	void give_order(glm::vec2 window_position, bool attacks);
+	bool is_landing(glm::vec2 ground) const;
+	Pointer find_pointer() const;
+	// the closing crosshair where an order was given
+	void confirm(glm::vec2 ground, Pointer order);
+	void draw_confirmations();
+	void show_message(std::string text);
+	void draw_message();
+	// where the selected ones go and what they work on
+	void add_target_rings();
+	void add_ring(glm::vec3 position, float radius, glm::vec3 color);
+	void add_ring(sim::EntityId id, glm::vec3 color);
 	void give_ground_order(glm::vec2 ground, bool attacks);
 	void stop_placing();
-	bool can_place(sim::Vec2 place, uint32_t earlier_count) const;
+	bool can_place(sim::Vec2 place, uint32_t earlier_count) const { return !find_obstacle(place, earlier_count); }
+	// why a building can't be placed there
+	std::optional<std::string> find_obstacle(sim::Vec2 place, uint32_t earlier_count) const;
 	void select_same_kind();
 	GameSounds::Listener get_listener() const { return {.position = camera.get_target(), .distance = camera.get_distance(), .player = get_player()}; }
 	// returns whether anybody is in the selected transports

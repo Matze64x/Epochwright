@@ -129,7 +129,7 @@ ImFont* UiFonts::get_text() const
 	return choose_font(texts, text_size);
 }
 
-Ui::Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts) : data(data), renderer(renderer), fonts(fonts)
+Ui::Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts) : data(data), renderer(renderer), fonts(fonts), pointer(data, renderer)
 {}
 
 float Ui::get_scale()
@@ -137,13 +137,14 @@ float Ui::get_scale()
 	return std::max(ImGui::GetIO().DisplaySize.y / reference_height, 0.5f);
 }
 
-std::optional<UiImage> Ui::find_image(const std::string& path)
+std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index)
 {
-	const auto found = images.find(path);
+	const std::pair<std::string, std::size_t> key(path, index);
+	const auto found = images.find(key);
 	if (found != images.end()) return found->second;
 	std::optional<UiImage> image;
-	if (const formats::SsaArchive::Entry* const entry = data.archive.find(path + ".sst")) image = UiImage{.texture = renderer.add_ui_texture(formats::read_sst(data.archive.read(*entry)).levels.at(0).at(0))};
-	images.emplace(path, image);
+	if (const formats::SsaArchive::Entry* const entry = data.archive.find(path + ".sst")) image = UiImage{.texture = renderer.add_ui_texture(formats::read_sst(data.archive.read(*entry)).levels.at(0).at(index))};
+	images.emplace(key, image);
 	return image;
 }
 

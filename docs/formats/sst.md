@@ -18,3 +18,8 @@ Several images are either the frames of an animation or the textures of a model 
 position. A few models refer to more images than there are.
 
 Most textures have a single level, so mip levels have to be generated.
+
+## Mouse pointers
+
+`textures/* pointer.tga` are such TGA files on their own, with 32 x 32 pixels. Those with 24 bits are transparent where they are purely
+blue. They point with the upper left corner, except for the crosses.

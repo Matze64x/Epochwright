@@ -86,6 +86,16 @@ formats::PixelImage make_map_image(const formats::TerrainMap& map)
 }
 } // namespace
 
+std::string describe_missing(const sim::Resources& available, const sim::Resources& costs)
+{
+	std::string text;
+	for (std::size_t i = 0; i < sim::resource_count; i++)
+	{
+		if (costs[i] > available[i]) text += std::format("{}{} more {}", text.empty() ? "" : ", ", costs[i] - available[i], resource_names[i]);
+	}
+	return "You need " + text;
+}
+
 Hud::Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, render::Renderer& renderer) : ui(ui), rules(rules), map_extent(map.width, map.height), map_size(map.size), map_image{.texture = renderer.add_ui_texture(make_map_image(map))}
 {}
 
@@ -372,7 +382,11 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 		}
 		text += std::format("\n{} seconds", tech.ticks / uint32_t(sim::ticks_per_second));
 		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % std::size_t(columns)) * step, position.y + float(i / std::size_t(columns)) * step));
-		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i], get_epoch(state, first)), text, icon_size, state.world.can_afford(state.player, tech.costs))) continue;
+		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i], get_epoch(state, first)), text, icon_size, state.world.can_afford(state.player, tech.costs)))
+		{
+			if (ImGui::IsItemClicked() && !state.world.can_afford(state.player, tech.costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, tech.costs);
+			continue;
+		}
 		if (!is_building) actions.building_tech = techs[i];
 		else
 		{
@@ -383,6 +397,8 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 				const sim::Entity& entity = state.world.get_entities()[id];
 				if (entity.type == first.type && entity.ticks_to_build == 0 && entity.queue.size() < state.world.get_entities()[best].queue.size()) best = id;
 			}
+			const uint32_t population = tech.type ? rules.rules.types[*tech.type].population : 0;
+			if (population > 0 && state.world.get_players()[state.player].population + population > rules.rules.max_population) actions.message = "The population limit is reached";
 			actions.commands.push_back(sim::TrainCommand{.player = state.player, .building = best, .tech = techs[i]});
 		}
 	}
@@ -420,6 +436,7 @@ void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, 
 		ImGui::SetCursorScreenPos(ImVec2(position.x + float(index % columns) * step, position.y + float(index / columns) * step));
 		index++;
 		if (draw_icon_button(std::format("stat{}", stat).c_str(), std::nullopt, text, icon_size, costs && state.world.can_afford(state.player, *costs))) actions.commands.push_back(sim::ImproveCommand{.player = state.player, .type = type, .stat = uint32_t(stat)});
+		else if (costs && ImGui::IsItemClicked() && !state.world.can_afford(state.player, *costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, *costs);
 	}
 }
 

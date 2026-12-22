@@ -4,12 +4,14 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
 #include <imgui.h>
 
 #include "app/game_data.hpp"
+#include "app/mouse_pointer.hpp"
 #include "render/renderer.hpp"
 
 namespace app
@@ -49,7 +51,10 @@ public:
 	static float get_scale();
 
 	// loads it when it is first used; none if the game doesn't have it
-	std::optional<UiImage> find_image(const std::string& path);
+	// and one of its images, as animations have several
+	std::optional<UiImage> find_image(const std::string& path, std::size_t index = 0);
+	// has to be called while something is drawn, in every frame
+	void show_pointer(Pointer new_pointer) { pointer.show(new_pointer, get_scale()); }
 	// one of the pictures that fill the screen, which are cut into 3 x 4 parts
 	void draw_background(const std::string& path);
 	// in the frame of the original's buttons
@@ -63,6 +68,7 @@ private:
 	const GameData& data;
 	render::Renderer& renderer;
 	UiFonts fonts;
-	std::map<std::string, std::optional<UiImage>, std::less<>> images;
+	MousePointer pointer;
+	std::map<std::pair<std::string, std::size_t>, std::optional<UiImage>> images;
 };
 } // namespace app

@@ -12,6 +12,7 @@ namespace
 {
 constexpr uint8_t uncompressed_true_color = 2;
 constexpr uint32_t max_size = 4096;
+constexpr uint32_t pointer_size = 32;
 
 // The images are TGA files, of which only the kind that the game uses is supported.
 PixelImage read_tga(ByteReader& reader, uint32_t width, uint32_t height)
@@ -77,5 +78,19 @@ SstTexture read_sst(std::span<const std::byte> data)
 	}
 	if (reader.get_remaining() != 0) throw FormatError(std::format("The texture is followed by {} unknown bytes", reader.get_remaining()));
 	return texture;
+}
+
+PixelImage read_pointer(std::span<const std::byte> data)
+{
+	ByteReader reader(data);
+	PixelImage image = read_tga(reader, pointer_size, pointer_size);
+	if (image.has_alpha) return image;
+	image.has_alpha = true;
+	for (std::size_t i = 0; i < image.pixels.size(); i += 4)
+	{
+		const std::span<std::byte> pixel = std::span(image.pixels).subspan(i, 4);
+		if (pixel[0] == std::byte(0) && pixel[1] == std::byte(0) && pixel[2] == std::byte(0xff)) std::ranges::fill(pixel, std::byte(0));
+	}
+	return image;
 }
 } // namespace formats

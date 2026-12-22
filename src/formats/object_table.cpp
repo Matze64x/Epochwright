@@ -33,6 +33,8 @@ constexpr std::size_t resource_amount_offset = 412;
 constexpr std::size_t sounds_offset = 336;
 constexpr std::size_t upgrade_index_offset = 568;
 constexpr std::size_t area_effect_offset = 752;
+constexpr std::size_t projectile_id_offset = 220;
+constexpr std::size_t scale_offset = 232;
 constexpr std::size_t population_offset = 428;
 constexpr std::size_t name_string_id_offset = 472;
 constexpr std::size_t collision_radius_offset = 516;
@@ -84,6 +86,8 @@ std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
 		ByteReader armor_reader = read_at(armor_offset);
 		for (uint32_t& armor : entry.armor) armor = armor_reader.read_u32();
 		entry.attack_class = to_reference(read_at(attack_class_offset).read_u32());
+		if (const uint32_t projectile = read_at(projectile_id_offset).read_u32(); projectile != 0) entry.projectile_id = to_reference(projectile);
+		entry.scale = read_at(scale_offset).read_f32();
 		entry.graphics_index = to_reference(read_at(graphics_index_offset).read_u32());
 		ByteReader sound_reader = read_at(sounds_offset);
 		entry.creation_sound = to_reference(sound_reader.read_u32());

@@ -45,7 +45,9 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 188 | weapon type: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile; -1 for projectiles |
 | 192 | damage of an attack |
 | 196 | armor against each weapon type, six numbers |
+| 220 | object number of what it shoots, such as an arrow; 0 for nothing |
 | 224 | attack class, the column in dbfamily; -1 for none |
+| 232 | scale of the model, a float; models are stored between -1 and 1, and the transforms in scenarios don't scale |
 | 236 | name of the unit AI script, 64 bytes with a terminating zero |
 | 300 | index in dbgraphics; -1 for none |
 | 336 | numbers in dbsounds: creation, two for orders, two for selecting it, and death; -1 for none |

@@ -43,9 +43,11 @@ std::vector<std::byte> make_record(std::string_view name, uint32_t id, const Ref
 	append_u32(record, references.weapon_type);
 	append_u32(record, 8);
 	for (uint32_t i = 0; i < 6; i++) append_u32(record, 10 + i);
-	append_padding(record, 224);
+	append_padding(record, 220);
+	append_u32(record, id == 7 ? 98 : 0);
 	append_u32(record, references.attack_class);
-	append_padding(record, 236);
+	append_padding(record, 232);
+	append_f32(record, {1.5f});
 	append_padded_text(record, "Land", 64);
 	append_u32(record, references.graphics_index);
 	append_padding(record, 336);
@@ -82,6 +84,9 @@ TEST_CASE("an object table has the confirmed columns")
 	CHECK(entries[0].name.empty());
 	CHECK(entries[1].name == "Somebody");
 	CHECK(entries[1].id == 7);
+	CHECK(entries[1].scale == 1.5f);
+	CHECK_FALSE(entries[0].projectile_id);
+	CHECK(entries[1].projectile_id == 98);
 	CHECK_FALSE(entries[0].upgrade_index);
 	CHECK_FALSE(entries[0].area_effect);
 	CHECK(entries[1].upgrade_index == 16);

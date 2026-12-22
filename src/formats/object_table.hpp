@@ -46,6 +46,10 @@ struct ObjectEntry
 	std::array<uint32_t, weapon_type_count> armor;
 	// which of FamilyEntry::damage_percentages applies when it attacks
 	std::optional<uint32_t> attack_class;
+	// the ObjectEntry::id of what it shoots; none if nothing can be seen
+	std::optional<uint32_t> projectile_id;
+	// how large its model is drawn, as all of them fit into a cube from -1 to 1
+	float scale;
 	// its entry in the graphics table; none if it is invisible
 	std::optional<uint32_t> graphics_index;
 	// SoundEntry::number of what is heard when it appears, gets an order, is selected and dies

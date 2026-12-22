@@ -22,6 +22,9 @@ void append_entry(std::vector<std::byte>& data, std::string_view name, uint32_t 
 	append_u32(data, id);
 	append_padding(data, start + 112);
 	append_u32(data, id + 21000);
+	append_padding(data, start + 124);
+	append_u32(data, 4);
+	append_u32(data, 2);
 	append_padding(data, start + 204);
 }
 } // namespace
@@ -40,6 +43,8 @@ TEST_CASE("a terrain table has the textures of every entry")
 	CHECK(entries[1].id == 4);
 	CHECK(entries[1].texture_path == "textures\\grass");
 	CHECK(entries[1].name_string_id == 21004);
+	CHECK(entries[1].texture_column_count == 4);
+	CHECK(entries[1].texture_row_count == 2);
 }
 
 TEST_CASE("a damaged terrain table is rejected")

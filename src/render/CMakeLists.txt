@@ -3,6 +3,10 @@ add_library(render STATIC
 	model_renderer.hpp
 	renderer.cpp
 	renderer.hpp
+	terrain_renderer.cpp
+	terrain_renderer.hpp
+	texture_upload.cpp
+	texture_upload.hpp
 )
 target_include_directories(render PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # as system headers, so that the engine's warnings don't apply to them

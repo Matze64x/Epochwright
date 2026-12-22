@@ -43,6 +43,7 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 	ensure_render_finished_semaphores();
 
 	engine.register_component(model_renderer);
+	engine.register_component(terrain_renderer);
 	vkte::FrameSettings frame_settings;
 	frame_settings.color_format = engine.get_swapchain().get_color_format();
 	frame_settings.depth_format = engine.get_swapchain().get_depth_format();
@@ -60,7 +61,12 @@ void Renderer::set_model(const ModelAsset& asset)
 	model_renderer.set_model(engine.get_memory_manager(), asset);
 }
 
-bool Renderer::draw_frame(const ModelView& view, const std::function<void()>& draw_debug_ui)
+void Renderer::set_terrain(const TerrainAsset& asset)
+{
+	terrain_renderer.set_terrain(engine.get_memory_manager(), asset);
+}
+
+bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_debug_ui)
 {
 	if (resize_requested && !resize()) return false;
 
@@ -142,7 +148,7 @@ std::optional<uint32_t> Renderer::acquire_image(const FrameResources& frame)
 	}
 }
 
-void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const ModelView& view, const std::function<void()>& draw_debug_ui, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
+void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_debug_ui, const std::optional<vkte::ResourceHandle>& screenshot_buffer)
 {
 	const vkte::Swapchain& swapchain = engine.get_swapchain();
 	const vk::Image color_image = swapchain.get_image(image_idx);
@@ -180,7 +186,8 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const ModelView&
 	// flipped, so that the second clip space coordinate points up
 	cb.setViewportWithCount(vk::Viewport(0.0f, float(resolution.height), float(resolution.width), -float(resolution.height), 0.0f, 1.0f));
 	cb.setScissorWithCount(vk::Rect2D(vk::Offset2D(0, 0), resolution));
-	model_renderer.draw(engine, engine.get_memory_manager(), cb, view);
+	model_renderer.draw(engine, engine.get_memory_manager(), cb, view.model);
+	terrain_renderer.draw(engine, engine.get_memory_manager(), cb, view.terrain);
 	if (draw_debug_ui)
 	{
 		engine.get_ui().new_frame("Debug");

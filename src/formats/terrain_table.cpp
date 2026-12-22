@@ -10,7 +10,8 @@ namespace formats
 namespace
 {
 constexpr std::size_t name_byte_size = 100;
-constexpr std::size_t unknown_fields_byte_size = 88;
+constexpr std::size_t first_unknown_fields_byte_size = 8;
+constexpr std::size_t last_unknown_fields_byte_size = 72;
 } // namespace
 
 std::vector<TerrainEntry> read_terrain_table(std::span<const std::byte> data)
@@ -27,7 +28,10 @@ std::vector<TerrainEntry> read_terrain_table(std::span<const std::byte> data)
 		reader.read_u32(); // the entry's index, if it is used
 		reader.read_u32(); // unknown
 		entry.name_string_id = reader.read_u32();
-		reader.read_bytes(unknown_fields_byte_size);
+		reader.read_bytes(first_unknown_fields_byte_size);
+		entry.texture_column_count = reader.read_u32();
+		entry.texture_row_count = reader.read_u32();
+		reader.read_bytes(last_unknown_fields_byte_size);
 		entries.push_back(std::move(entry));
 	}
 	if (reader.get_remaining() != 0) throw FormatError(std::format("The terrain table is followed by {} unknown bytes", reader.get_remaining()));

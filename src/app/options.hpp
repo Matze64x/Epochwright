@@ -16,6 +16,10 @@ struct Options
 	// where the game is installed, and the model in it to start with
 	std::optional<std::string> game_directory;
 	std::string model_name;
+	// part of the name of a scenario
+	std::string map_name;
+	// how far the map is away at first, in cells
+	std::optional<float> map_distance;
 	// quits after this many drawn frames, for automated checks
 	std::optional<uint32_t> frame_limit;
 	// written from the last frame before quitting, so it needs a frame limit

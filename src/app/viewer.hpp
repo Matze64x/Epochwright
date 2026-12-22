@@ -1,0 +1,17 @@
+#pragma once
+
+#include "render/renderer.hpp"
+#include "vkte_window/event_handler.hpp"
+
+namespace app
+{
+// Something to look at in the window.
+class Viewer
+{
+public:
+	virtual ~Viewer() = default;
+	virtual void handle_input(const vkte::EventHandler& event_handler, float seconds) = 0;
+	virtual render::View get_view(vk::Extent2D resolution) const = 0;
+	virtual void draw_debug_ui() = 0;
+};
+} // namespace app

@@ -15,8 +15,11 @@ struct TerrainEntry
 	// empty for unused entries
 	std::string name;
 	uint32_t id;
-	// as stored: with backslashes and without an extension
+	// as stored: with backslashes and without an extension, and without the number that the files of its textures end with
 	std::string texture_path;
+	// the textures cover a cell each, row by row from the bottom
+	uint32_t texture_column_count;
+	uint32_t texture_row_count;
 	// its name for the player, in the game's Language.dll
 	uint32_t name_string_id;
 };

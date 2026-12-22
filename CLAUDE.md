@@ -25,7 +25,8 @@ submodule (below).
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
-- `src/app`: the executable; options, main loop and, for now, a model viewer (`--game <directory> --model <name>`).
+- `src/app`: the executable; options, main loop and, for now, viewers for models (`--game <directory> --model <name>`) and maps
+  (`--game <directory> --map <part of a scenario's name>`).
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
 Add a library (own directory, own CMake target) when its first code exists, not before. The simulation will be

@@ -1,13 +1,25 @@
 add_executable(engine
 	main.cpp
+	map_loader.cpp
+	map_loader.hpp
+	map_viewer.cpp
+	map_viewer.hpp
 	model_browser.cpp
 	model_browser.hpp
+	model_viewer.cpp
+	model_viewer.hpp
 	options.cpp
 	options.hpp
 	orbit_camera.cpp
 	orbit_camera.hpp
+	rts_camera.cpp
+	rts_camera.hpp
+	viewer.hpp
 )
 target_link_libraries(engine PRIVATE render engine_options)
+if (MSVC)
+	target_sources(engine PRIVATE "${PROJECT_SOURCE_DIR}/src/utf8.manifest")
+endif()
 if (ENGINE_SANITIZE AND NOT MSVC)
 	target_sources(engine PRIVATE sanitizer_support.cpp)
 	target_compile_definitions(engine PRIVATE ENGINE_SLANG_OPTIMIZER_PATH="$<TARGET_FILE:slang-glslang>")

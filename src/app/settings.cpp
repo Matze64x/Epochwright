@@ -1,5 +1,7 @@
 #include "app/settings.hpp"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <fstream>
 #include <stdexcept>
@@ -15,6 +17,13 @@ constexpr std::string_view game_directory_prefix = "game_directory=";
 constexpr std::string_view sound_volume_prefix = "sound_volume=";
 constexpr std::string_view music_volume_prefix = "music_volume=";
 constexpr std::string_view updates_prefix = "updates=";
+constexpr std::string_view fullscreen_prefix = "fullscreen=";
+constexpr std::string_view window_size_prefix = "window_size=";
+constexpr std::string_view fullscreen_size_prefix = "fullscreen_size=";
+constexpr std::string_view shadows_prefix = "shadows=";
+constexpr std::string_view frame_limit_prefix = "frame_limit=";
+// by ShadowQuality
+constexpr std::array<std::string_view, 3> shadow_names{"off", "low", "high"};
 
 // stays the same if the text isn't a number
 void read_volume(std::string_view text, float& volume)
@@ -22,6 +31,20 @@ void read_volume(std::string_view text, float& volume)
 	float value = 0.0f;
 	const std::from_chars_result result = std::from_chars(text.data(), text.data() + text.size(), value);
 	if (result.ec == std::errc() && value >= 0.0f && value <= 1.0f) volume = value;
+}
+
+// such as "1920x1080"
+std::optional<ScreenSize> read_size(std::string_view text)
+{
+	constexpr int min_size = 320;
+	constexpr int max_size = 16384;
+	const char* const end = text.data() + text.size();
+	ScreenSize size;
+	const std::from_chars_result width = std::from_chars(text.data(), end, size.width);
+	if (width.ec != std::errc() || width.ptr == end || *width.ptr != 'x') return std::nullopt;
+	const std::from_chars_result height = std::from_chars(width.ptr + 1, end, size.height);
+	if (height.ec != std::errc() || std::min(size.width, size.height) < min_size || std::max(size.width, size.height) > max_size) return std::nullopt;
+	return size;
 }
 } // namespace
 
@@ -36,6 +59,15 @@ Settings load_settings(const std::filesystem::path& path)
 		else if (line.starts_with(sound_volume_prefix)) read_volume(std::string_view(line).substr(sound_volume_prefix.size()), settings.sound_volume);
 		else if (line.starts_with(music_volume_prefix)) read_volume(std::string_view(line).substr(music_volume_prefix.size()), settings.music_volume);
 		else if (line.starts_with(updates_prefix)) settings.updates_automatically = line.substr(updates_prefix.size()) != "off";
+		else if (line.starts_with(fullscreen_prefix)) settings.graphics.is_fullscreen = line.substr(fullscreen_prefix.size()) == "on";
+		else if (line.starts_with(window_size_prefix)) settings.graphics.window_size = read_size(std::string_view(line).substr(window_size_prefix.size())).value_or(settings.graphics.window_size);
+		else if (line.starts_with(fullscreen_size_prefix)) settings.graphics.fullscreen_size = read_size(std::string_view(line).substr(fullscreen_size_prefix.size()));
+		else if (line.starts_with(frame_limit_prefix)) settings.graphics.limits_frame_rate = line.substr(frame_limit_prefix.size()) != "off";
+		else if (line.starts_with(shadows_prefix))
+		{
+			const auto name = std::ranges::find(shadow_names, std::string_view(line).substr(shadows_prefix.size()));
+			if (name != shadow_names.end()) settings.graphics.shadows = ShadowQuality(name - shadow_names.begin());
+		}
 	}
 	return settings;
 }
@@ -47,6 +79,10 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	std::ofstream file(path);
 	if (settings.game_directory) file << game_directory_prefix << settings.game_directory->string() << '\n';
 	file << sound_volume_prefix << settings.sound_volume << '\n' << music_volume_prefix << settings.music_volume << '\n' << updates_prefix << (settings.updates_automatically ? "automatic" : "off") << '\n';
+	const GraphicsSettings& graphics = settings.graphics;
+	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';
+	if (graphics.fullscreen_size) file << fullscreen_size_prefix << graphics.fullscreen_size->width << 'x' << graphics.fullscreen_size->height << '\n';
+	file << shadows_prefix << shadow_names[std::size_t(graphics.shadows)] << '\n' << frame_limit_prefix << (graphics.limits_frame_rate ? "on" : "off") << '\n';
 	file.close();
 	if (!file) throw std::runtime_error("The settings can't be saved in " + path.string());
 }

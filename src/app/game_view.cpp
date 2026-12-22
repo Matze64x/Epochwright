@@ -145,7 +145,7 @@ glm::vec2 to_window(const glm::mat4& view_projection, glm::vec3 position)
 } // namespace
 
 // the map's first corner touches the side of the square that it is stored in
-GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start) :
+GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start) :
 	renderer(renderer),
 	ui(ui),
 	rules(rules),
@@ -163,6 +163,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 	music_box(music_box),
 	sounds(sound_player, ui.get_data(), game.get_world()),
 	speed(start.speed),
+	options(options),
 	saved_games(ui, start.save_directory),
 	selection_model_index(renderer.add_model(make_ring()))
 {
@@ -205,6 +206,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 {
 	const vkte::MouseVector mouse = event_handler.get_mouse_position();
 	mouse_position = {mouse.x, mouse.y};
+	if (mouse_position != glm::vec2(0.0f)) is_mouse_known = true;
 	elapsed_seconds += seconds;
 	remove_dead_from_selection();
 	if (event_handler.was_key_pressed(vkte::Key::Escape))
@@ -212,6 +214,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		if (building_tech) stop_placing();
 		else if (cheats.get_creation()) cheats.stop_creating();
 		else if (saved_games.is_open()) saved_games.close();
+		else if (options.is_open()) options.close();
 		else is_menu_open = !is_menu_open;
 		selection_start.reset();
 	}
@@ -261,7 +264,7 @@ void GameView::move_camera(const vkte::EventHandler& event_handler, float second
 		camera.move(glm::vec2(-motion.x, motion.y) * move_per_pixel);
 	}
 	// at the edges as well if the mouse can't be on its way to another window
-	if (SDL_Window* const window = SDL_GetMouseFocus(); window && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0)
+	if (SDL_Window* const window = SDL_GetMouseFocus(); window && is_mouse_known && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0)
 	{
 		const glm::vec2 size = get_window_size();
 		const glm::vec2 edge(float(mouse_position.x >= size.x - edge_width) - float(mouse_position.x < edge_width), float(mouse_position.y < edge_width) - float(mouse_position.y >= size.y - edge_width));
@@ -1276,6 +1279,7 @@ void GameView::draw_overlay()
 	for (sim::Command& command : cheat_actions.commands) pending_commands.push_back(std::move(command));
 	if (cheat_actions.reveals_map) fog.disable();
 	if (saved_games.is_open()) draw_saved_games();
+	else if (options.is_open()) options.draw();
 	else if (is_menu_open) draw_menu();
 	else draw_result();
 }
@@ -1308,7 +1312,7 @@ void GameView::draw_menu()
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 button(460.0f * scale, 84.0f * scale);
-	const ImVec2 size(button.x + 60.0f * scale, 4.0f * button.y + 220.0f * scale);
+	const ImVec2 size(button.x + 60.0f * scale, 5.0f * button.y + 90.0f * scale);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
@@ -1323,22 +1327,9 @@ void GameView::draw_menu()
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Load a game", button)) saved_games.open_for_loading();
 	ImGui::SetCursorPosX(30.0f * scale);
+	if (ui.draw_button("Options", button)) options.open();
+	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
-	ImGui::PopFont();
-	ImGui::PushFont(ui.get_text_font());
-	ImGui::SetCursorPos(ImVec2(30.0f * scale, size.y - 104.0f * scale));
-	const auto draw_volume = [&](const char* name, auto& player)
-	{
-		ImGui::SetCursorPosX(30.0f * scale);
-		ImGui::AlignTextToFramePadding();
-		ImGui::TextUnformatted(name);
-		ImGui::SameLine(110.0f * scale);
-		ImGui::SetNextItemWidth(button.x - 80.0f * scale);
-		float volume = player.get_volume() * 100.0f;
-		if (ImGui::SliderFloat((std::string("##") + name).c_str(), &volume, 0.0f, 100.0f, "%.0f %%")) player.set_volume(volume / 100.0f);
-	};
-	draw_volume("Sound", sound_player);
-	draw_volume("Music", music_box);
 	ImGui::PopFont();
 	ImGui::End();
 	ImGui::PopStyleColor();

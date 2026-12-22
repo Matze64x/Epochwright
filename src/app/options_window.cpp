@@ -1,0 +1,172 @@
+#include "app/options_window.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <string>
+#include <vector>
+
+namespace app
+{
+namespace
+{
+constexpr double trial_seconds = 12.0;
+constexpr float margin = 40.0f;
+
+std::string to_string(ScreenSize size)
+{
+	return std::format("{} x {}", size.width, size.height);
+}
+
+void draw_label(const char* text, float field_x, float field_width)
+{
+	ImGui::SetCursorPosX(margin * Ui::get_scale());
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted(text);
+	ImGui::SameLine(field_x);
+	ImGui::SetNextItemWidth(field_width);
+}
+
+// returns whether another one was chosen
+bool draw_choice(const char* label, std::size_t& value, const std::vector<std::string>& names, float field_x, float field_width)
+{
+	draw_label(label, field_x, field_width);
+	if (!ImGui::BeginCombo((std::string("##") + label).c_str(), names[value].c_str())) return false;
+	bool has_changed = false;
+	for (std::size_t i = 0; i < names.size(); i++)
+	{
+		if (!ImGui::Selectable(names[i].c_str(), i == value) || i == value) continue;
+		value = i;
+		has_changed = true;
+	}
+	ImGui::EndCombo();
+	return has_changed;
+}
+} // namespace
+
+void OptionsWindow::close()
+{
+	if (trial) display.apply(trial->old_settings);
+	trial.reset();
+	is_shown = false;
+}
+
+void OptionsWindow::draw()
+{
+	const float scale = Ui::get_scale();
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const ImVec2 size(860.0f * scale, 720.0f * scale);
+	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y / 2.0f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(size);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(25, 18, 10, 240));
+	ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(70, 52, 30, 230));
+	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
+	ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(120, 85, 40, 255));
+	ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(40, 30, 18, 250));
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f * scale, 11.0f * scale));
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f * scale, 16.0f * scale));
+	ImGui::Begin("options", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(margin * scale, 26.0f * scale));
+	ImGui::TextUnformatted("Options");
+	ImGui::PopFont();
+
+	const float field_x = 330.0f * scale;
+	const float field_width = size.x - field_x - margin * scale;
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPosY(100.0f * scale);
+	ImGui::BeginDisabled(trial.has_value());
+	draw_graphics(field_x, field_width);
+	draw_sound(field_x, field_width);
+	ImGui::EndDisabled();
+	ImGui::PopFont();
+	if (trial) draw_trial(size);
+	else
+	{
+		const ImVec2 button(360.0f * scale, 84.0f * scale);
+		ImGui::PushFont(ui.get_title_font());
+		ImGui::SetCursorPos(ImVec2((size.x - button.x) / 2.0f, size.y - button.y - 30.0f * scale));
+		if (ui.draw_button("Done", button)) close();
+		ImGui::PopFont();
+	}
+	ImGui::End();
+	ImGui::PopStyleVar(2);
+	ImGui::PopStyleColor(5);
+}
+
+void OptionsWindow::draw_graphics(float field_x, float field_width)
+{
+	const GraphicsSettings settings = display.get_settings();
+	GraphicsSettings new_settings = settings;
+	bool has_changed = false;
+
+	std::size_t mode = settings.is_fullscreen ? 1 : 0;
+	has_changed |= draw_choice("Display", mode, {"Window", "Full screen"}, field_x, field_width);
+	new_settings.is_fullscreen = mode == 1;
+
+	const std::vector<ScreenSize> sizes = display.find_sizes(settings.is_fullscreen);
+	std::vector<std::string> names;
+	if (settings.is_fullscreen) names.push_back("Same as the display");
+	const std::size_t first_size = names.size();
+	for (const ScreenSize size : sizes) names.push_back(to_string(size));
+	const std::optional<ScreenSize> current = settings.is_fullscreen ? settings.fullscreen_size : settings.window_size;
+	const auto found = current ? std::ranges::find(sizes, *current) : sizes.end();
+	std::size_t resolution = found == sizes.end() ? 0 : first_size + std::size_t(found - sizes.begin());
+	if (!names.empty() && draw_choice("Resolution", resolution, names, field_x, field_width))
+	{
+		has_changed = true;
+		if (!settings.is_fullscreen) new_settings.window_size = sizes[resolution];
+		else
+		{
+			new_settings.fullscreen_size = resolution < first_size ? std::nullopt : std::optional(sizes[resolution - first_size]);
+			// not every display shows everything that it claims to
+			if (new_settings.fullscreen_size) trial = Trial{.old_settings = settings, .end = ImGui::GetTime() + trial_seconds};
+		}
+	}
+
+	std::size_t shadows = std::size_t(settings.shadows);
+	has_changed |= draw_choice("Shadows", shadows, {"Off", "Low", "High"}, field_x, field_width);
+	new_settings.shadows = ShadowQuality(shadows);
+
+	std::size_t frame_rate = settings.limits_frame_rate ? 0 : 1;
+	has_changed |= draw_choice("Frame rate", frame_rate, {"Same as the display", "Unlimited"}, field_x, field_width);
+	new_settings.limits_frame_rate = frame_rate == 0;
+	if (has_changed) display.apply(new_settings);
+}
+
+void OptionsWindow::draw_sound(float field_x, float field_width)
+{
+	const auto draw_volume = [&](const char* label, auto& player)
+	{
+		draw_label(label, field_x, field_width);
+		float volume = player.get_volume() * 100.0f;
+		if (ImGui::SliderFloat((std::string("##") + label).c_str(), &volume, 0.0f, 100.0f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) player.set_volume(volume / 100.0f);
+	};
+	draw_volume("Sound", sound_player);
+	draw_volume("Music", music_box);
+}
+
+void OptionsWindow::draw_trial(ImVec2 size)
+{
+	const float scale = Ui::get_scale();
+	const double seconds = trial->end - ImGui::GetTime();
+	const std::string text = std::format("Keep this resolution? Otherwise, the old one comes back in {} seconds.", std::max(int(std::ceil(seconds)), 0));
+	const ImVec2 button(360.0f * scale, 84.0f * scale);
+	const float y = size.y - button.y - 30.0f * scale;
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPos(ImVec2(margin * scale, y - 44.0f * scale));
+	ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", text.c_str());
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(margin * scale, y));
+	const bool is_rejected = ui.draw_button("Go back", button) || seconds <= 0.0;
+	ImGui::SetCursorPos(ImVec2(size.x - button.x - margin * scale, y));
+	const bool is_accepted = ui.draw_button("Keep it", button);
+	ImGui::PopFont();
+	if (is_rejected) display.apply(trial->old_settings);
+	if (is_rejected || is_accepted) trial.reset();
+}
+} // namespace app

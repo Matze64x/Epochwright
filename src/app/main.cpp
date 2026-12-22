@@ -20,6 +20,7 @@
 #include <spdlog/spdlog.h>
 
 #include "app/console.hpp"
+#include "app/display.hpp"
 #include "app/game_data.hpp"
 #include "app/game_setup.hpp"
 #include "app/game_view.hpp"
@@ -30,6 +31,7 @@
 #include "app/model_viewer.hpp"
 #include "app/music_box.hpp"
 #include "app/options.hpp"
+#include "app/options_window.hpp"
 #include "app/product.hpp"
 #include "app/replay_file.hpp"
 #include "app/settings.hpp"
@@ -127,11 +129,24 @@ app::GameView::Start make_start(const app::Options& options)
 	return start;
 }
 
-std::unique_ptr<render::Renderer> make_renderer(const app::Options& options)
+// automated checks don't depend on the user's, only on those of their own directory
+bool uses_graphics_settings(const app::Options& options)
+{
+	return !options.window_size && (options.user_directory || (!options.input_path && !options.frame_limit));
+}
+
+app::GraphicsSettings load_graphics_settings(const app::Options& options)
+{
+	return uses_graphics_settings(options) ? app::load_settings(get_settings_path(options)).graphics : app::GraphicsSettings();
+}
+
+std::unique_ptr<render::Renderer> make_renderer(const app::Options& options, const app::GraphicsSettings& graphics)
 {
 	render::RendererSettings settings;
 	settings.window_title = app::product_name;
 	settings.gpu_name = options.gpu_name;
+	settings.window_width = uint32_t(graphics.window_size.width);
+	settings.window_height = uint32_t(graphics.window_size.height);
 	if (options.window_size)
 	{
 		settings.window_width = (*options.window_size)[0];
@@ -157,7 +172,7 @@ std::unique_ptr<render::Renderer> make_renderer(const app::Options& options)
 class Shell
 {
 public:
-	Shell(const app::Options& options, render::Renderer& renderer) : options(options), renderer(renderer), gpu_name(renderer.get_gpu_name())
+	Shell(const app::Options& options, render::Renderer& renderer, app::Display& display) : options(options), renderer(renderer), display(display), gpu_name(renderer.get_gpu_name())
 	{
 		if (options.input_path) input_script.emplace(*options.input_path);
 	}
@@ -174,11 +189,7 @@ public:
 			if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESTORED) renderer.request_resize();
 			if (event.type == SDL_EVENT_WINDOW_MINIMIZED) is_minimized = true;
 			if (event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_MAXIMIZED) is_minimized = false;
-			if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11 && !event.key.repeat)
-			{
-				SDL_Window* const window = SDL_GetWindowFromID(event.key.windowID);
-				if (window) SDL_SetWindowFullscreen(window, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
-			}
+			if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11 && !event.key.repeat) display.toggle_fullscreen();
 			event_handler.dispatch_event(event);
 		}
 		if (event_handler.was_key_pressed(vkte::Key::F1)) show_debug_ui = !show_debug_ui;
@@ -212,6 +223,7 @@ public:
 private:
 	const app::Options& options;
 	render::Renderer& renderer;
+	app::Display& display;
 	std::string gpu_name;
 	// needs the renderer's UI, which gets the events first
 	vkte::EventHandler event_handler;
@@ -224,13 +236,14 @@ private:
 
 // the menu and the games that are started from it, or what the options tell; returns whether the player wants to choose another
 // installation of the game
-bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell, app::Updates* updates)
+bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, const app::UiFonts& fonts, Shell& shell, app::Updates* updates)
 {
 	app::Ui ui(data, renderer, fonts);
 	const app::Settings settings = app::load_settings(get_settings_path(options));
 	app::SoundPlayer sound_player(data);
 	sound_player.set_volume(options.is_muted ? 0.0f : settings.sound_volume);
 	app::MusicBox music_box(data, options.is_muted ? 0.0f : settings.music_volume);
+	app::OptionsWindow options_window(ui, display, sound_player, music_box);
 
 	const std::filesystem::path save_directory = get_save_directory(options);
 	std::unique_ptr<app::Viewer> viewer;
@@ -241,7 +254,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	std::optional<app::SkirmishSettings> skirmish_settings;
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, save_directory, skirmish_settings, updates);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, save_directory, skirmish_settings, updates);
 		menu = new_menu.get();
 		game_view = nullptr;
 		viewer = std::move(new_menu);
@@ -252,7 +265,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		app::Match match = app::make_match(data, options.map_name);
 		app::GameView::Start start = make_start(options);
 		start.has_fog = start.has_fog && match.has_fog;
-		std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
+		std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, rules, std::move(match), std::move(start));
 		game_view = game.get();
 		viewer = std::move(game);
 	}
@@ -291,7 +304,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 			if (saved_game) start.saved_game = app::load_replay(*saved_game);
 			app::Match match = saved_game ? app::make_match(data, start.saved_game->map_name) : app::make_skirmish(*skirmish);
 			start.has_fog = match.has_fog;
-			std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
+			std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, rules, std::move(match), std::move(start));
 			menu = nullptr;
 			game_view = game.get();
 			viewer = std::move(game);
@@ -309,6 +322,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		new_settings.sound_volume = sound_player.get_volume();
 		new_settings.music_volume = music_box.get_volume();
 	}
+	if (uses_graphics_settings(options)) new_settings.graphics = display.get_settings();
 	if (updates) new_settings.updates_automatically = updates->is_automatic();
 	if (new_settings != settings) save_settings(new_settings, options);
 	return wants_other_game;
@@ -317,8 +331,10 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 void run(const app::Options& options, app::Updates* updates)
 {
 	if (options.input_path) app::InputScript::prepare();
-	const std::unique_ptr<render::Renderer> renderer = make_renderer(options);
-	Shell shell(options, *renderer);
+	const app::GraphicsSettings graphics = load_graphics_settings(options);
+	const std::unique_ptr<render::Renderer> renderer = make_renderer(options, graphics);
+	app::Display display(*renderer, graphics);
+	Shell shell(options, *renderer, display);
 	const app::UiFonts fonts = app::UiFonts::load();
 
 	// whoever gives these wants no questions
@@ -372,7 +388,7 @@ void run(const app::Options& options, app::Updates* updates)
 			settings.game_directory = directory;
 			save_settings(settings, options);
 		}
-		if (!play(options, *data, *rules, *renderer, fonts, shell, updates)) return;
+		if (!play(options, *data, *rules, *renderer, display, fonts, shell, updates)) return;
 		renderer->clear_models();
 		renderer->clear_ui_textures();
 		asks = true;

@@ -67,6 +67,10 @@ public:
 	void request_resize() { resize_requested = true; }
 	// writes the next drawn frame as a binary PPM image
 	void request_screenshot(const std::filesystem::path& path) { screenshot_path = path; }
+	// of the map that the shadows are drawn into; 0 for no shadows
+	void set_shadow_resolution(uint32_t resolution);
+	// whether there are at most as many frames as the display shows
+	void set_frame_limit(bool is_limited);
 	std::string get_gpu_name() const;
 	vk::Extent2D get_resolution();
 
@@ -89,6 +93,8 @@ private:
 	std::vector<vkte::ImageHandle> ui_textures;
 	std::vector<uint64_t> ui_texture_ids;
 	bool resize_requested = false;
+	bool has_shadows = true;
+	vkte::PresentSettings present_settings;
 	std::optional<std::filesystem::path> screenshot_path;
 
 	bool resize();

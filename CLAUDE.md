@@ -82,7 +82,7 @@ and saved games contain them.
 `--window <width>,<height>` opens a window of another size, to check that everything still reads well.
 
 `--input <file>` plays mouse and keyboard events and takes screenshots at given frames (see `input_script.hpp`), to check the
-interface; add `--mute`, and `--user-data <directory>` to stay out of the user's saved games and settings. Run only one window at a time then.
+interface; add `--mute`, and `--user-data <directory>` to stay out of the user's saved games and settings. The user's graphics settings are only used without `--input` and `--frames`, those of such a directory always. Run only one window at a time then.
 
 `cmake --workflow --preset package` tests and makes the installer and the zip in `build/release/package` (`cmake/packaging.cmake`). What
 the program needs at runtime has to be installed there, licenses of new libraries included. An installed program finds its shaders

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 
 #include <glm/glm.hpp>
 
@@ -24,6 +25,8 @@ public:
 	void declare_resources(vkte::ResourceDeclarations& declarations, vkte::MemoryManager& memory_manager, const vkte::FrameSettings& frame_settings) override;
 	void destruct(vkte::MemoryManager& memory_manager) override;
 
+	// in both directions; the old one lives on until no frame uses it
+	void set_resolution(vkte::MemoryManager& memory_manager, uint32_t new_resolution);
 	// Chooses what it covers and tells the shaders. Without shadows, begin() and end() must not be called.
 	void update(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const glm::mat4& view_projection, bool has_shadows);
 	// what is drawn between them casts a shadow
@@ -35,7 +38,10 @@ public:
 
 private:
 	vkte::ImageHandle image;
+	uint32_t resolution = 4096;
 	std::array<vkte::BufferHandle, vkte::frames_in_flight> buffers;
 	glm::mat4 light_view_projection{1.0f};
+
+	void add_image(vkte::MemoryManager& memory_manager);
 };
 } // namespace render

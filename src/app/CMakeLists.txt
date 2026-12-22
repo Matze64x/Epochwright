@@ -9,6 +9,8 @@ add_executable(engine
 	cheat_window.hpp
 	console.cpp
 	console.hpp
+	display.cpp
+	display.hpp
 	fog_of_war.cpp
 	fog_of_war.hpp
 	game_setup.cpp
@@ -40,6 +42,8 @@ add_executable(engine
 	music_box.hpp
 	options.cpp
 	options.hpp
+	options_window.cpp
+	options_window.hpp
 	orbit_camera.cpp
 	orbit_camera.hpp
 	particle_effects.cpp

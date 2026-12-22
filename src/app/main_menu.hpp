@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "app/match.hpp"
+#include "app/options_window.hpp"
 #include "app/saved_games.hpp"
 #include "app/ui.hpp"
 #include "app/updates.hpp"
@@ -18,7 +19,7 @@ class MainMenu : public Viewer
 {
 public:
 	// where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
-	MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates);
+	MainMenu(Ui& ui, OptionsWindow& options, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -42,11 +43,13 @@ private:
 		Title,
 		Skirmish,
 		Load,
+		Options,
 		// one frame that tells that the map is being made
 		Loading
 	};
 
 	Ui& ui;
+	OptionsWindow& options;
 	Updates* updates;
 	Screen screen = Screen::Title;
 	SkirmishSettings settings;

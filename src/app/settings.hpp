@@ -1,10 +1,41 @@
 #pragma once
 
+#include <compare>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 
 namespace app
 {
+struct ScreenSize
+{
+	int width = 0;
+	int height = 0;
+
+	auto operator<=>(const ScreenSize&) const = default;
+};
+
+enum class ShadowQuality : uint8_t
+{
+	Off,
+	Low,
+	High
+};
+
+struct GraphicsSettings
+{
+	bool is_fullscreen = false;
+	// of the window while it isn't full screen
+	ScreenSize window_size{1600, 900};
+	// none is that of the display
+	std::optional<ScreenSize> fullscreen_size;
+	ShadowQuality shadows = ShadowQuality::High;
+	// to what the display can show
+	bool limits_frame_rate = true;
+
+	bool operator==(const GraphicsSettings&) const = default;
+};
+
 // What the program remembers for the user, in a text file with a "name=value" per line.
 struct Settings
 {
@@ -14,6 +45,7 @@ struct Settings
 	float music_volume = 0.6f;
 	// whether an installed program looks for newer versions and installs them
 	bool updates_automatically = true;
+	GraphicsSettings graphics;
 
 	bool operator==(const Settings&) const = default;
 };

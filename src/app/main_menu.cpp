@@ -48,7 +48,7 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates) : ui(ui), updates(updates), saved_games(ui, std::move(save_directory))
+MainMenu::MainMenu(Ui& ui, OptionsWindow& options, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates) : ui(ui), options(options), updates(updates), saved_games(ui, std::move(save_directory))
 {
 	const uint32_t seed = std::random_device()();
 	if (last_settings)
@@ -64,7 +64,8 @@ void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
 {
 	if (event_handler.was_key_pressed(vkte::Key::Escape))
 	{
-		if (screen == Screen::Skirmish || screen == Screen::Load) screen = Screen::Title;
+		if (screen == Screen::Options) options.close();
+		if (screen == Screen::Options || screen == Screen::Skirmish || screen == Screen::Load) screen = Screen::Title;
 		else if (screen == Screen::Title) is_quitting = true;
 	}
 }
@@ -103,6 +104,11 @@ void MainMenu::draw_overlay()
 	case Screen::Load:
 		draw_load();
 		break;
+	case Screen::Options:
+		ui.draw_background("textures/singleplayer");
+		options.draw();
+		if (!options.is_open()) screen = Screen::Title;
+		break;
 	case Screen::Loading:
 		ui.draw_background("textures/splash");
 		ImGui::PushFont(ui.get_title_font());
@@ -128,7 +134,7 @@ void MainMenu::draw_title()
 	const float scale = Ui::get_scale();
 	const ImVec2 button(440.0f * scale, 92.0f * scale);
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
-	begin_window("title", ImVec2(screen_size.x / 2.0f, screen_size.y * 0.65f), ImVec2(button.x + 40.0f, 5.0f * (button.y + 16.0f) + 20.0f));
+	begin_window("title", ImVec2(screen_size.x / 2.0f, screen_size.y * 0.65f), ImVec2(button.x + 40.0f, 6.0f * (button.y + 16.0f) + 20.0f));
 	ImGui::PushFont(ui.get_title_font());
 	if (ui.draw_button(data.get_text(single_player_text, "Single Player").c_str(), button)) screen = Screen::Skirmish;
 	if (ui.draw_button("Load Game", button))
@@ -143,6 +149,11 @@ void MainMenu::draw_title()
 		screen = Screen::Loading;
 	}
 	ui.draw_button(data.get_text(multiplayer_text, "Multiplayer").c_str(), button, false);
+	if (ui.draw_button("Options", button))
+	{
+		options.open();
+		screen = Screen::Options;
+	}
 	if (ui.draw_button(data.get_text(exit_text, "Exit Game").c_str(), button)) is_quitting = true;
 	ImGui::PopFont();
 	ImGui::End();

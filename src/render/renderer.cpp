@@ -20,7 +20,7 @@ namespace
 constexpr std::array<float, 4> background_color{0.0f, 0.0f, 0.0f, 1.0f};
 
 // FIFO would block for as long as the window isn't visible on Wayland, and the whole game with it
-constexpr vkte::PresentSettings present_settings{.mode = vk::PresentModeKHR::eMailbox, .limit_to_refresh_rate = true};
+constexpr vkte::PresentSettings usual_present_settings{.mode = vk::PresentModeKHR::eMailbox, .limit_to_refresh_rate = true};
 
 vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 {
@@ -30,7 +30,7 @@ vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 	engine_settings.window_title = settings.window_title;
 	engine_settings.window_width = settings.window_width;
 	engine_settings.window_height = settings.window_height;
-	engine_settings.present_settings = present_settings;
+	engine_settings.present_settings = usual_present_settings;
 	engine_settings.features.swapchain = true;
 	engine_settings.features.khronos_validation = settings.validation;
 	engine_settings.features.synchronization_validation = settings.validation;
@@ -40,7 +40,7 @@ vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 }
 } // namespace
 
-Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings(settings))
+Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings(settings)), present_settings(usual_present_settings)
 {
 	for (FrameResources& frame : frames)
 	{
@@ -154,6 +154,19 @@ bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui
 	return true;
 }
 
+void Renderer::set_shadow_resolution(uint32_t resolution)
+{
+	has_shadows = resolution > 0;
+	if (has_shadows) shadow_map.set_resolution(engine.get_memory_manager(), resolution);
+}
+
+void Renderer::set_frame_limit(bool is_limited)
+{
+	if (is_limited == present_settings.limit_to_refresh_rate) return;
+	present_settings.limit_to_refresh_rate = is_limited;
+	resize_requested = true;
+}
+
 std::string Renderer::get_gpu_name() const
 {
 	return engine.get_physical_device_properties().deviceName.data();
@@ -205,9 +218,9 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 
 	vkte::MemoryManager& memory_manager = engine.get_memory_manager();
 	model_renderer.update_instances(engine, memory_manager, view.model);
-	shadow_map.update(engine, memory_manager, view.model.view_projection, view.has_shadows);
+	shadow_map.update(engine, memory_manager, view.model.view_projection, view.has_shadows && has_shadows);
 	const vkte::BufferHandle shadow_buffer = shadow_map.get_buffer(engine);
-	if (view.has_shadows)
+	if (view.has_shadows && has_shadows)
 	{
 		shadow_map.begin(memory_manager, cb);
 		model_renderer.draw_shadows(engine, memory_manager, cb, shadow_map.get_view_projection(), shadow_buffer);

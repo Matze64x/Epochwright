@@ -21,6 +21,7 @@
 #include "app/map_assets.hpp"
 #include "app/match.hpp"
 #include "app/music_box.hpp"
+#include "app/options_window.hpp"
 #include "app/rts_camera.hpp"
 #include "app/saved_games.hpp"
 #include "app/sound_player.hpp"
@@ -53,7 +54,7 @@ public:
 		bool has_fog = true;
 	};
 
-	GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start);
+	GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start);
 	~GameView() override;
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
@@ -98,6 +99,8 @@ private:
 	// where the left button went down, in window coordinates
 	std::optional<glm::vec2> selection_start;
 	glm::vec2 mouse_position{0.0f};
+	// not before it moves for the first time
+	bool is_mouse_known = false;
 	// the building whose place is being chosen, in Rules::techs
 	std::optional<uint32_t> building_tech;
 	int speed;
@@ -124,6 +127,7 @@ private:
 	std::size_t last_group = 0;
 	float last_group_time = -1.0f;
 	bool is_closing = false;
+	OptionsWindow& options;
 	SavedGames saved_games;
 	std::optional<std::filesystem::path> chosen_game;
 	sim::EntityId last_idle_worker = 0;

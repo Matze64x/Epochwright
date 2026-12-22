@@ -13,7 +13,6 @@ namespace render
 {
 namespace
 {
-constexpr uint32_t resolution = 4096;
 constexpr vk::Format format = vk::Format::eD32Sfloat;
 // what can be seen is between these heights, in cells
 constexpr float min_height = -1.0f;
@@ -57,7 +56,15 @@ std::vector<glm::vec3> find_visible_corners(const glm::mat4& view_projection)
 }
 } // namespace
 
-void ShadowMap::declare_resources(vkte::ResourceDeclarations&, vkte::MemoryManager& memory_manager, const vkte::FrameSettings&)
+void ShadowMap::set_resolution(vkte::MemoryManager& memory_manager, uint32_t new_resolution)
+{
+	if (new_resolution == resolution) return;
+	resolution = new_resolution;
+	memory_manager.destroy(image);
+	add_image(memory_manager);
+}
+
+void ShadowMap::add_image(vkte::MemoryManager& memory_manager)
 {
 	vkte::Image::Settings image_settings;
 	image_settings.width = resolution;
@@ -68,6 +75,11 @@ void ShadowMap::declare_resources(vkte::ResourceDeclarations&, vkte::MemoryManag
 	image_settings.sampler = {.filter = vk::Filter::eNearest, .address_mode_u = vk::SamplerAddressMode::eClampToEdge, .address_mode_v = vk::SamplerAddressMode::eClampToEdge, .max_anisotropy = 1.0f};
 	image_settings.descriptor_layout = vk::ImageLayout::eShaderReadOnlyOptimal;
 	image = memory_manager.add_bindless_image("shadow map", image_settings);
+}
+
+void ShadowMap::declare_resources(vkte::ResourceDeclarations&, vkte::MemoryManager& memory_manager, const vkte::FrameSettings&)
+{
+	add_image(memory_manager);
 	for (vkte::BufferHandle& buffer : buffers)
 	{
 		vkte::Buffer::Settings settings;

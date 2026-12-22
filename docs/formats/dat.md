@@ -38,13 +38,14 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 136 | sight in map tiles, a float |
 | 140 | seconds between two attacks, a float |
 | 148 | speed, a float |
+| 156 | how fast it turns in radians per second, a float; the values are round numbers of degrees |
 | 188 | weapon type: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile; -1 for projectiles |
 | 192 | damage of an attack |
 | 196 | armor against each weapon type, six numbers |
 | 224 | attack class, the column in dbfamily; -1 for none |
 | 236 | name of the unit AI script, 64 bytes with a terminating zero |
 | 300 | index in dbgraphics; -1 for none |
-| 404 | size in map tiles |
+| 404 | size in map tiles, which are the cells of the [terrain](scn.md) |
 | 408 | resource: 2 food, 3 wood, 4 stone, 5 gold, 6 iron; 0 for none |
 | 412 | how much of it there is, a float. Buildings that only accept a resource have 0, and those that accept all have resource 1 |
 | 428 | population |

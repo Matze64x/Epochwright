@@ -37,6 +37,8 @@ struct ObjectEntry
 	float sight_range;
 	float attack_interval_seconds;
 	float speed;
+	// in radians per second
+	float turn_rate;
 	// none for things that aren't meant to fight, such as projectiles
 	std::optional<WeaponType> weapon_type;
 	uint32_t attack_damage;

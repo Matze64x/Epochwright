@@ -36,6 +36,8 @@ std::vector<std::byte> make_record(std::string_view name, uint32_t id, const Ref
 	append_f32(record, {0.5f, 4.0f, 2.0f});
 	append_padding(record, 148);
 	append_f32(record, {0.75f});
+	append_padding(record, 156);
+	append_f32(record, {3.5f});
 	append_padding(record, 188);
 	append_u32(record, references.weapon_type);
 	append_u32(record, 8);
@@ -79,6 +81,7 @@ TEST_CASE("an object table has the confirmed columns")
 	CHECK(entries[1].sight_range == 4.0f);
 	CHECK(entries[1].attack_interval_seconds == 2.0f);
 	CHECK(entries[1].speed == 0.75f);
+	CHECK(entries[1].turn_rate == 3.5f);
 	CHECK(entries[1].weapon_type == formats::WeaponType::Pierce);
 	CHECK(entries[1].attack_damage == 8);
 	CHECK(entries[1].armor == std::array<uint32_t, 6>{10, 11, 12, 13, 14, 15});

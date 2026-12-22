@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -87,6 +88,11 @@ private:
 	bool is_paused = false;
 	bool is_menu_open = false;
 	bool is_result_hidden = false;
+	bool is_end_known = false;
+	glm::vec2 last_click{0.0f};
+	float last_click_time = -1.0f;
+	std::size_t last_group = 0;
+	float last_group_time = -1.0f;
 	bool is_closing = false;
 	// about the last attempt to save the game
 	std::string save_message;
@@ -102,6 +108,8 @@ private:
 	std::optional<glm::vec2> wall_start;
 	// how each one was drawn last, if it was
 	std::vector<std::optional<DrawnEntity>> drawn_entities;
+	// the same for what doesn't move, from when it was seen last
+	std::vector<std::optional<DrawnEntity>> remembered_entities;
 
 	const sim::World& get_world() const { return game.get_world(); }
 	// whose commands the input gives
@@ -112,6 +120,11 @@ private:
 	void move_camera(const vkte::EventHandler& event_handler, float seconds);
 	void give_commands(const vkte::EventHandler& event_handler);
 	void give_order(glm::vec2 window_position, bool attacks);
+	void give_ground_order(glm::vec2 ground, bool attacks);
+	void stop_placing();
+	bool can_place(sim::Vec2 place, uint32_t earlier_count) const;
+	void select_same_kind();
+	GameSounds::Listener get_listener() const { return {.position = camera.get_target(), .distance = camera.get_distance(), .player = get_player()}; }
 	// returns whether anybody is in the selected transports
 	bool unload(sim::Vec2 target);
 	void place_building(bool keeps_going);
@@ -129,7 +142,7 @@ private:
 	void save_game();
 	void update_instances(float seconds);
 	void add_ghost();
-	void add_ghost_at(sim::Vec2 place);
+	void add_ghost_at(sim::Vec2 place, bool fits);
 	// none if it isn't known
 	std::optional<uint32_t> get_epoch(sim::PlayerId player) const;
 	struct Activity
@@ -142,7 +155,7 @@ private:
 	void animate(const sim::Entity& entity, std::size_t id, const formats::GraphicsEntry& graphics, Animator::Action action, float seconds, render::ModelInstance& instance);
 	void select(glm::vec2 first_corner, glm::vec2 second_corner, bool add);
 	void remove_dead_from_selection();
-	std::optional<sim::EntityId> find_entity_at(glm::vec2 window_position) const;
+	std::optional<sim::EntityId> find_entity_at(glm::vec2 window_position, const std::function<bool(sim::EntityId)>& filter = {}) const;
 	std::optional<sim::Vec2> find_building_place() const;
 	// between the last two ticks
 	glm::vec3 get_position(const sim::Entity& entity) const;

@@ -29,12 +29,14 @@ public:
 	};
 	// has to be called after every tick; what isn't visible can't be heard
 	void update(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities);
+	// something that isn't part of the simulation, such as a shell that hits
+	void play_at(uint32_t number, glm::vec2 position, const Listener& listener);
 	// without the sounds of what happened meanwhile
 	void skip_to(const sim::World& world);
 	// from how much the player's own units and buildings fight
 	music::Mood get_mood() const;
-	void play_selection(const sim::Entity& entity);
-	void play_order(const sim::Entity& entity);
+	void play_selection(const sim::World& world, const sim::Entity& entity);
+	void play_order(const sim::World& world, const sim::Entity& entity);
 
 private:
 	struct Known
@@ -48,12 +50,17 @@ private:
 	const GameData& data;
 	std::vector<Known> known;
 	uint32_t known_epoch = 0;
-	bool is_epoch_known = false;
+	// whose epoch that is; none if it isn't known
+	std::optional<sim::PlayerId> known_player;
 	uint64_t next_alarm_tick = 0;
 	uint32_t variant = 0;
 	// rises with every blow and falls over time
 	float fighting = 0.0f;
 
+	// the animations with their sounds, as it looks in the epoch of its player; null if it has none
+	const formats::GraphicsEntry* find_graphics(const sim::World& world, const sim::Entity& entity) const;
+	const GameData::EpochChanges* find_changes(const sim::World& world, const sim::Entity& entity) const;
+	void play_movement(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities);
 	void remember(const sim::World& world);
 	void play(std::optional<uint32_t> number, float gain = 1.0f);
 	const formats::ObjectEntry* find_object(const sim::Entity& entity) const;

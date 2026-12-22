@@ -46,9 +46,10 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 {
 	if (!name.starts_with(skirmish_prefix)) return std::nullopt;
 	name.remove_prefix(skirmish_prefix.size());
-	// the teams were added later
+	// the teams and the fog were added later
 	constexpr std::size_t min_value_count = 8;
-	std::array<uint32_t, 9> values{};
+	std::array<uint32_t, 10> values{};
+	values.back() = 1;
 	for (std::size_t i = 0; i < values.size(); i++)
 	{
 		const auto [end, error] = std::from_chars(name.data(), name.data() + name.size(), values[i]);
@@ -59,7 +60,7 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 		if (is_last != name.empty() || (!is_last && name[0] != ',')) throw std::runtime_error("The name of the skirmish is invalid");
 		if (!is_last) name.remove_prefix(1);
 	}
-	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams] = values;
+	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams, has_fog] = values;
 	if (kind >= map_kind_names.size() || side_length < 30 || side_length > 200 || player_count < 2 || player_count > 8 || resources >= starting_resources.size() || epoch > 13 || difficulty > 2 || teams >= teams_names.size()) throw std::runtime_error("The name of the skirmish is invalid");
 	return SkirmishSettings{
 		.map = {.seed = seed, .kind = MapKind(kind), .side_length = side_length, .player_count = player_count},
@@ -67,7 +68,8 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 		.epoch = epoch,
 		.difficulty = ai::Difficulty(difficulty),
 		.teams = Teams(teams),
-		.is_demo = is_demo != 0
+		.is_demo = is_demo != 0,
+		.has_fog = has_fog != 0
 	};
 }
 } // namespace
@@ -75,7 +77,8 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 Match make_skirmish(const SkirmishSettings& settings)
 {
 	Match match;
-	match.name = std::format("{}{},{},{},{},{},{},{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.difficulty), uint32_t(settings.is_demo), uint32_t(settings.teams));
+	match.name = std::format("{}{},{},{},{},{},{},{},{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.difficulty), uint32_t(settings.is_demo), uint32_t(settings.teams), uint32_t(settings.has_fog));
+	match.has_fog = settings.has_fog;
 	match.scenario = make_random_map(settings.map);
 	// nature
 	match.players.emplace_back();

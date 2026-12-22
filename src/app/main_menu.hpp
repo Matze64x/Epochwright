@@ -17,7 +17,8 @@ class MainMenu : public Viewer
 {
 public:
 	// where the saved games are
-	MainMenu(Ui& ui, std::filesystem::path save_directory);
+	// and what was chosen for the last skirmish, if there was one
+	MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings = std::nullopt);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;

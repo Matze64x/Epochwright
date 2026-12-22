@@ -40,7 +40,7 @@ public:
 		std::optional<uint32_t> building_tech;
 		// clicks on the small map, in cells
 		std::optional<glm::vec2> camera_target;
-		std::optional<glm::vec2> move_target;
+		std::optional<glm::vec2> order_target;
 		std::optional<sim::EntityId> selected_entity;
 		bool wants_idle_worker = false;
 	};
@@ -59,6 +59,8 @@ private:
 	void draw_resources(const State& state, Actions& actions);
 	void draw_wonders(const State& state);
 	void draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions);
+	float get_improvements_height(uint32_t type, ImVec2 size) const;
+	bool draw_text_button(const char* label, ImVec2 position, const char* description);
 	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	void draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions);

@@ -34,6 +34,8 @@ struct GraphicsEntry
 		float pause_seconds = 0.0f;
 		// when something happens, such as a blow that hits
 		uint32_t action_frame = 0;
+		// SoundEntry::number
+		std::optional<uint32_t> sound;
 	};
 	enum class Action : uint8_t
 	{
@@ -62,6 +64,8 @@ struct GraphicsEntry
 	std::string shadow_texture_path;
 	// SoundEntry::number of its attack
 	std::optional<uint32_t> attack_sound;
+	// some have only a sound for it, without an animation
+	std::optional<uint32_t> walking_sound;
 	// by Action
 	std::array<Animation, action_count> animations;
 };

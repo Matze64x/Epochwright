@@ -21,8 +21,13 @@ public:
 	// moves the brightness towards what is seen now
 	void animate(float seconds);
 
+	// for whoever only watches from now on
+	void disable();
+
 	bool is_enabled() const { return enabled; }
 	bool is_visible(sim::EntityId entity) const { return !enabled || visible_entities[entity]; }
+	// not only remembered
+	bool is_seen_now(const sim::Entity& entity) const { return !enabled || is_cell_visible(uint32_t(entity.position.x.floor()), uint32_t(entity.position.y.floor())); }
 	const std::vector<bool>& get_visible_entities() const { return visible_entities; }
 	bool is_explored(uint32_t x, uint32_t y) const { return !enabled || cells[y * map_size + x] != Cell::Unknown; }
 	bool is_cell_visible(uint32_t x, uint32_t y) const { return !enabled || cells[y * map_size + x] == Cell::Visible; }

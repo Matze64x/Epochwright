@@ -56,6 +56,13 @@ void FogOfWar::update(const sim::World& world)
 	}
 }
 
+void FogOfWar::disable()
+{
+	enabled = false;
+	brightness.clear();
+	visible_entities.assign(visible_entities.size(), true);
+}
+
 void FogOfWar::explore(sim::Vec2 center, int64_t radius)
 {
 	if (enabled) uncover(center, radius, Cell::Explored);

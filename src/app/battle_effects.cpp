@@ -84,7 +84,8 @@ void BattleEffects::add_projectile(const sim::Entity& attacker, const sim::Entit
 		.end = glm::vec3(target_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(world.get_type(target)) * 0.6f),
 		.arc = 0.0f,
 		.duration = 0.0f,
-		.scale = object->scale
+		.scale = object->scale,
+		.sound = object->death_sound
 	};
 	const float distance = glm::length(projectile.end - projectile.start);
 	if (distance < 0.3f) return;
@@ -98,7 +99,12 @@ void BattleEffects::add_projectile(const sim::Entity& attacker, const sim::Entit
 void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& instances)
 {
 	for (Projectile& projectile : projectiles) projectile.age += seconds;
-	std::erase_if(projectiles, [](const Projectile& projectile) { return projectile.age >= projectile.duration; });
+	std::erase_if(projectiles, [&](const Projectile& projectile)
+	{
+		if (projectile.age < projectile.duration) return false;
+		if (projectile.sound) impacts.push_back({.position = glm::vec2(projectile.end), .sound = *projectile.sound});
+		return true;
+	});
 	for (const Projectile& projectile : projectiles)
 	{
 		const float part = projectile.age / projectile.duration;

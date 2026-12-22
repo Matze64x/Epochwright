@@ -14,8 +14,22 @@ namespace
 {
 constexpr std::array<const char*, 3> font_paths{"C:/Windows/Fonts/georgiab.ttf", "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"};
 constexpr float reference_height = 1080.0f;
+constexpr float title_size = 34.0f;
+constexpr float text_size = 18.0f;
+constexpr std::array<float, 4> font_scales{0.67f, 1.0f, 1.34f, 2.0f};
 constexpr float background_ratio = 4.0f / 3.0f;
 constexpr ImU32 white = IM_COL32(255, 255, 255, 255);
+
+// The next larger one, as shrinking looks better.
+ImFont* choose_font(const std::vector<ImFont*>& fonts, float size)
+{
+	const float scale = Ui::get_scale();
+	std::size_t index = 0;
+	while (index + 1 < fonts.size() && font_scales[index] < scale - 0.01f) index++;
+	// texts below 12 pixels can't be read
+	fonts[index]->Scale = std::max(size * scale, 12.0f) / (size * font_scales[index]);
+	return fonts[index];
+}
 
 ImFont* add_font(float size)
 {
@@ -35,7 +49,23 @@ UiFonts UiFonts::load()
 	ImGui::GetIO().Fonts->AddFontDefault();
 	// it would remember where the windows were
 	ImGui::GetIO().IniFilename = nullptr;
-	return {.title = add_font(34.0f), .text = add_font(18.0f)};
+	UiFonts fonts;
+	for (const float scale : font_scales)
+	{
+		fonts.titles.push_back(add_font(title_size * scale));
+		fonts.texts.push_back(add_font(text_size * scale));
+	}
+	return fonts;
+}
+
+ImFont* UiFonts::get_title() const
+{
+	return choose_font(titles, title_size);
+}
+
+ImFont* UiFonts::get_text() const
+{
+	return choose_font(texts, text_size);
 }
 
 Ui::Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts) : data(data), renderer(renderer), fonts(fonts)
@@ -96,8 +126,8 @@ bool Ui::draw_button(const char* label, ImVec2 size)
 		const float first_y = ImGui::IsItemActive() ? 0.336f : 0.0f;
 		list->AddImage(frame->texture, position, end, ImVec2(0.0f, first_y), ImVec2(1.0f, first_y + 0.31f), is_hovered ? IM_COL32(255, 225, 150, 255) : white);
 	}
-	const ImVec2 text_size = ImGui::CalcTextSize(label, nullptr, true);
-	const ImVec2 text_position(position.x + (size.x - text_size.x) / 2.0f, position.y + (size.y - text_size.y) / 2.0f);
+	const ImVec2 label_size = ImGui::CalcTextSize(label, nullptr, true);
+	const ImVec2 text_position(position.x + (size.x - label_size.x) / 2.0f, position.y + (size.y - label_size.y) / 2.0f);
 	const char* text_end = std::string_view(label).find("##") == std::string_view::npos ? nullptr : label + std::string_view(label).find("##");
 	list->AddText(ImVec2(text_position.x + 2.0f, text_position.y + 2.0f), IM_COL32(0, 0, 0, 200), label, text_end);
 	list->AddText(text_position, is_hovered ? IM_COL32(255, 240, 190, 255) : IM_COL32(240, 225, 190, 255), label, text_end);

@@ -1,6 +1,7 @@
 #include "app/game_sounds.hpp"
 
 #include <algorithm>
+#include <map>
 
 namespace app
 {
@@ -19,6 +20,9 @@ constexpr uint64_t ticks_between_work_sounds = 24;
 constexpr uint64_t ticks_between_alarms = 30 * sim::ticks_per_second;
 // what is this many times as far away as the camera can't be heard
 constexpr float hearing_range = 1.3f;
+constexpr uint64_t ticks_between_movement_sounds = 40;
+// it would drown out the rest
+constexpr float movement_gain = 0.45f;
 // half of it is left after about ten seconds
 constexpr float fighting_kept_per_tick = 0.9965f;
 // in blows
@@ -77,20 +81,39 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 		if (gain <= 0.0f) continue;
 		if (known[i].is_alive && !entity.is_alive)
 		{
-			if (entity.player != 0) play(object->death_sound, gain);
+			if (entity.player == 0) continue;
+			const GameData::EpochChanges* const changes = find_changes(world, entity);
+			play(changes && changes->death_sound ? changes->death_sound : object->death_sound, gain);
 			continue;
 		}
 		if (!entity.is_on_map()) continue;
 		if (entity.ticks_until_attack > known[i].ticks_until_attack)
 		{
-			if (object->graphics_index && *object->graphics_index < data.graphics.size()) play(data.graphics[*object->graphics_index].attack_sound, gain);
+			if (const formats::GraphicsEntry* const graphics = find_graphics(world, entity)) play(graphics->attack_sound, gain);
 			continue;
 		}
 		const bool is_working = !entity.is_moving && (entity.order == sim::Order::Build || (entity.order == sim::Order::Gather && !entity.is_returning && entity.carried_resource));
 		if (!is_working || (world.get_tick_count() + i * 7) % ticks_between_work_sounds != 0) continue;
-		if (entity.order == sim::Order::Build) play(building_sound, gain);
-		else if (*entity.carried_resource == sim::Resource::Wood) play(chopping_sound, gain);
-		else play(*entity.carried_resource == sim::Resource::Food ? foraging_sound : mining_sound, gain);
+		using Action = formats::GraphicsEntry::Action;
+		Action action = Action::Mine;
+		uint32_t usual_sound = mining_sound;
+		if (entity.order == sim::Order::Build)
+		{
+			action = Action::Build;
+			usual_sound = building_sound;
+		}
+		else if (*entity.carried_resource == sim::Resource::Wood)
+		{
+			action = Action::Chop;
+			usual_sound = chopping_sound;
+		}
+		else if (*entity.carried_resource == sim::Resource::Food)
+		{
+			action = world.get_type(entities[entity.target]).is_building ? Action::Farm : Action::Forage;
+			usual_sound = foraging_sound;
+		}
+		const formats::GraphicsEntry* const graphics = find_graphics(world, entity);
+		play(graphics ? graphics->animations[std::size_t(action)].sound.value_or(usual_sound) : usual_sound, gain);
 	}
 	if (is_attacked && world.get_tick_count() >= next_alarm_tick)
 	{
@@ -98,13 +121,14 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 		next_alarm_tick = world.get_tick_count() + ticks_between_alarms;
 	}
 	const uint32_t epoch = world.get_players()[listener.player].epoch;
-	if (is_epoch_known && epoch > known_epoch)
+	if (known_player == listener.player && epoch > known_epoch)
 	{
 		const auto fanfare = std::ranges::find(data.sounds, fanfare_path, &formats::SoundEntry::path);
 		if (fanfare != data.sounds.end()) play(fanfare->number);
 	}
 	known_epoch = epoch;
-	is_epoch_known = true;
+	known_player = listener.player;
+	play_movement(world, listener, visible_entities);
 	remember(world);
 }
 
@@ -112,7 +136,7 @@ void GameSounds::skip_to(const sim::World& world)
 {
 	remember(world);
 	next_alarm_tick = world.get_tick_count();
-	is_epoch_known = false;
+	known_player.reset();
 }
 
 music::Mood GameSounds::get_mood() const
@@ -121,14 +145,63 @@ music::Mood GameSounds::get_mood() const
 	return fighting > tense_fighting ? music::Mood::Tense : music::Mood::Calm;
 }
 
-void GameSounds::play_selection(const sim::Entity& entity)
+void GameSounds::play_selection(const sim::World& world, const sim::Entity& entity)
 {
-	if (const formats::ObjectEntry* const object = find_object(entity)) play(object->selection_sounds[variant++ % object->selection_sounds.size()]);
+	const formats::ObjectEntry* const object = find_object(entity);
+	if (!object) return;
+	const std::size_t index = variant++ % object->selection_sounds.size();
+	const GameData::EpochChanges* const changes = find_changes(world, entity);
+	play(changes && changes->selection_sounds[index] ? changes->selection_sounds[index] : object->selection_sounds[index]);
 }
 
-void GameSounds::play_order(const sim::Entity& entity)
+void GameSounds::play_order(const sim::World& world, const sim::Entity& entity)
 {
-	if (const formats::ObjectEntry* const object = find_object(entity)) play(object->order_sounds[variant++ % object->order_sounds.size()]);
+	const formats::ObjectEntry* const object = find_object(entity);
+	if (!object) return;
+	const std::size_t index = variant++ % object->order_sounds.size();
+	const GameData::EpochChanges* const changes = find_changes(world, entity);
+	play(changes && changes->order_sounds[index] ? changes->order_sounds[index] : object->order_sounds[index]);
+}
+
+void GameSounds::play_at(uint32_t number, glm::vec2 position, const Listener& listener)
+{
+	const float gain = 1.0f - glm::length(position - listener.position) / (listener.distance * hearing_range);
+	if (gain > 0.0f) play(number, gain);
+}
+
+// Hooves, engines and oars: each kind only once at a time, from the closest one.
+void GameSounds::play_movement(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities)
+{
+	if (world.get_tick_count() % ticks_between_movement_sounds != 0) return;
+	std::map<uint32_t, float> gains;
+	const std::span<const sim::Entity> entities = world.get_entities();
+	for (std::size_t i = 0; i < entities.size(); i++)
+	{
+		const sim::Entity& entity = entities[i];
+		if (!entity.is_on_map() || !entity.is_moving || entity.player == 0 || !visible_entities[i]) continue;
+		const formats::GraphicsEntry* const graphics = find_graphics(world, entity);
+		if (!graphics || !graphics->walking_sound) continue;
+		const float gain = 1.0f - glm::length(glm::vec2(to_float(entity.position.x), to_float(entity.position.y)) - listener.position) / (listener.distance * hearing_range);
+		if (gain <= 0.0f) continue;
+		float& loudest = gains[*graphics->walking_sound];
+		loudest = std::max(loudest, gain);
+	}
+	for (const auto& [sound, gain] : gains) play(sound, gain * movement_gain);
+}
+
+const formats::GraphicsEntry* GameSounds::find_graphics(const sim::World& world, const sim::Entity& entity) const
+{
+	const formats::ObjectEntry* const object = find_object(entity);
+	if (!object) return nullptr;
+	const GameData::EpochChanges* const changes = find_changes(world, entity);
+	const std::optional<uint32_t> index = changes && changes->graphics_index ? changes->graphics_index : object->graphics_index;
+	return index && *index < data.graphics.size() ? &data.graphics[*index] : nullptr;
+}
+
+const GameData::EpochChanges* GameSounds::find_changes(const sim::World& world, const sim::Entity& entity) const
+{
+	const formats::ObjectEntry* const object = find_object(entity);
+	return object && entity.player != 0 ? data.find_changes(*object, world.get_players()[entity.player].epoch) : nullptr;
 }
 
 void GameSounds::play(std::optional<uint32_t> number, float gain)

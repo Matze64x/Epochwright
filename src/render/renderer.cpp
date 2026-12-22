@@ -152,7 +152,7 @@ bool Renderer::resize()
 	const vk::Extent2D window_size = engine.get_window().get_pixel_size();
 	if (window_size.width == 0 || window_size.height == 0) return false;
 	engine.wait_idle();
-	engine.resize(present_settings);
+	if (!engine.resize(present_settings)) return false;
 	ensure_render_finished_semaphores();
 	resize_requested = false;
 	return true;

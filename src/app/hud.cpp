@@ -19,6 +19,8 @@ constexpr std::string_view placeholder_icon = "smileyface";
 constexpr ImU32 text_color = IM_COL32(245, 235, 210, 255);
 constexpr ImU32 dim_text_color = IM_COL32(230, 220, 195, 255);
 
+constexpr float improvement_icon_size = 66.0f;
+
 ImU32 to_color(glm::vec3 color)
 {
 	return ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, 1.0f));
@@ -214,7 +216,7 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	const ImVec2 mouse = ImGui::GetIO().MousePos;
 	const glm::vec2 cell = from_map(glm::clamp(glm::vec2((mouse.x - position.x) / size.x, (end.y - mouse.y) / size.y), 0.0f, 1.0f));
 	if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) actions.camera_target = cell;
-	if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) actions.move_target = cell;
+	if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) actions.order_target = cell;
 }
 
 // Each row of cells as a few strips of the same darkness.
@@ -281,6 +283,8 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 		y += ImGui::GetTextLineHeight() + 5.0f * scale;
 	};
 	add_line(get_type_name(entity.type), text_color);
+	// how it is doing isn't known
+	if (!state.fog.is_seen_now(entity)) return;
 	if (type.hit_points > 0)
 	{
 		draw_bar(list, ImVec2(x, y), ImVec2(220.0f * scale, 14.0f * scale), float(entity.hit_points) / float(type.hit_points), IM_COL32(70, 200, 60, 255));
@@ -319,25 +323,32 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	if (state.selection.empty()) return;
 	const float scale = Ui::get_scale();
 	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
-	if (first.player != state.player || first.ticks_to_build > 0) return;
+	if (first.player != state.player) return;
+	if (first.ticks_to_build > 0)
+	{
+		if (draw_text_button("Cancel", position, "Stops the construction and pays back what isn't built yet")) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0]});
+		return;
+	}
 	const bool is_building = state.world.get_type(first).is_building;
 	std::vector<uint32_t> techs;
 	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
 	{
 		if (state.world.is_available(state.player, rules.rules.techs[i], first.type)) techs.push_back(i);
 	}
-	const float icon_size = 58.0f * scale;
+	// smaller if there are many, so that all of them fit
+	const auto get_columns = [&](float icon) { return std::max(int(size.x / (icon + 6.0f * scale)), 1); };
+	const auto get_height = [&](float icon)
+	{
+		const std::size_t columns = std::size_t(get_columns(icon));
+		return float((techs.size() + columns - 1) / columns) * (icon + 6.0f * scale) + get_improvements_height(first.type, size) + (first.passengers.empty() ? 0.0f : 54.0f * scale);
+	};
+	float icon_size = 58.0f * scale;
+	while (icon_size > 30.0f * scale && get_height(icon_size) > size.y) icon_size -= 2.0f * scale;
 	const float step = icon_size + 6.0f * scale;
-	const int columns = std::max(int(size.x / step), 1);
+	const int columns = get_columns(icon_size);
 	if (!first.passengers.empty())
 	{
-		ImGui::SetCursorScreenPos(position);
-		ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
-		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(145, 105, 52, 255));
-		const bool wants_unloading = ImGui::Button("Unload", ImVec2(150.0f * scale, 44.0f * scale));
-		ImGui::PopStyleColor(2);
-		if (wants_unloading) actions.commands.push_back(sim::UnloadCommand{.player = state.player, .entities = {state.selection[0]}, .target = first.position});
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Here, or right-click on land for a ship.\nU unloads where the mouse is.");
+		if (draw_text_button("Unload", position, "Here, or right-click on land for a ship.\nU unloads where the mouse is.")) actions.commands.push_back(sim::UnloadCommand{.player = state.player, .entities = {state.selection[0]}, .target = first.position});
 		position.y += 54.0f * scale;
 	}
 	for (std::size_t i = 0; i < techs.size(); i++)
@@ -374,7 +385,7 @@ void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, 
 	const std::optional<uint32_t>& improvement = rules.rules.types[type].improvement;
 	if (!improvement) return;
 	const float scale = Ui::get_scale();
-	const float icon_size = 74.0f * scale;
+	const float icon_size = improvement_icon_size * scale;
 	const float step = icon_size + 6.0f * scale;
 	const int columns = std::max(int(size.x / step), 1);
 	const std::map<uint32_t, std::array<uint8_t, sim::stat_count>>& all_levels = state.world.get_players()[state.player].improvement_levels;
@@ -399,6 +410,28 @@ void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, 
 		index++;
 		if (draw_icon_button(std::format("stat{}", stat).c_str(), std::nullopt, text, icon_size, costs && state.world.can_afford(state.player, *costs))) actions.commands.push_back(sim::ImproveCommand{.player = state.player, .type = type, .stat = uint32_t(stat)});
 	}
+}
+
+float Hud::get_improvements_height(uint32_t type, ImVec2 size) const
+{
+	const std::optional<uint32_t>& improvement = rules.rules.types[type].improvement;
+	if (!improvement) return 0.0f;
+	const float step = (improvement_icon_size + 6.0f) * Ui::get_scale();
+	const auto count = std::ranges::count_if(rules.rules.improvements[*improvement].gains, [](uint32_t gain) { return gain > 0; });
+	const int columns = std::max(int(size.x / step), 1);
+	return float((int(count) + columns - 1) / columns) * step;
+}
+
+bool Hud::draw_text_button(const char* label, ImVec2 position, const char* description)
+{
+	const float scale = Ui::get_scale();
+	ImGui::SetCursorScreenPos(position);
+	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
+	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(145, 105, 52, 255));
+	const bool is_pressed = ImGui::Button(label, ImVec2(150.0f * scale, 44.0f * scale));
+	ImGui::PopStyleColor(2);
+	if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", description);
+	return is_pressed;
 }
 
 std::optional<UiImage> Hud::find_icon(uint32_t tech)

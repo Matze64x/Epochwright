@@ -165,6 +165,13 @@ public:
 		{
 			if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return false;
 			if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESTORED) renderer.request_resize();
+			if (event.type == SDL_EVENT_WINDOW_MINIMIZED) is_minimized = true;
+			if (event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_MAXIMIZED) is_minimized = false;
+			if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11 && !event.key.repeat)
+			{
+				SDL_Window* const window = SDL_GetWindowFromID(event.key.windowID);
+				if (window) SDL_SetWindowFullscreen(window, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == 0);
+			}
 			event_handler.dispatch_event(event);
 		}
 		if (event_handler.was_key_pressed(vkte::Key::F1)) show_debug_ui = !show_debug_ui;
@@ -184,7 +191,9 @@ public:
 			ImGui::Text("F1 hides this window");
 			viewer.draw_overlay();
 		};
-		if (renderer.draw_frame(viewer.get_view(renderer.get_resolution()), draw_ui, show_debug_ui)) drawn_frames++;
+		// it has no size to draw into
+		if (is_minimized) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		else if (renderer.draw_frame(viewer.get_view(renderer.get_resolution()), draw_ui, show_debug_ui)) drawn_frames++;
 		// nothing paces the loop while there is nothing to draw into
 		else std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		return !options.frame_limit || drawn_frames < *options.frame_limit;
@@ -201,6 +210,7 @@ private:
 	vkte::EventHandler event_handler;
 	std::optional<app::InputScript> input_script;
 	bool show_debug_ui = false;
+	bool is_minimized = false;
 	uint32_t drawn_frames = 0;
 	std::chrono::steady_clock::time_point last_time = std::chrono::steady_clock::now();
 };
@@ -219,14 +229,22 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	std::unique_ptr<app::Viewer> viewer;
 	// what the viewer is as well while it is shown
 	app::MainMenu* menu = nullptr;
+	// those of the last game
+	std::optional<app::SkirmishSettings> skirmish_settings;
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, save_directory);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, save_directory, skirmish_settings);
 		menu = new_menu.get();
 		viewer = std::move(new_menu);
 	};
 	const bool starts_with_menu = options.map_name.empty() && options.model_name.empty();
-	if (!options.map_name.empty()) viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, app::make_match(data, options.map_name), make_start(options));
+	if (!options.map_name.empty())
+	{
+		app::Match match = app::make_match(data, options.map_name);
+		app::GameView::Start start = make_start(options);
+		start.has_fog = start.has_fog && match.has_fog;
+		viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
+	}
 	else if (!options.model_name.empty()) viewer = std::make_unique<app::ModelViewer>(renderer, data.game_directory.string(), options.model_name);
 	else show_menu();
 	shell.restart_time();
@@ -249,9 +267,11 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		if (!skirmish && !saved_game) continue;
 		try
 		{
-			app::GameView::Start start{.save_directory = save_directory, .has_fog = !skirmish || skirmish->has_fog};
+			if (skirmish) skirmish_settings = skirmish;
+			app::GameView::Start start{.save_directory = save_directory};
 			if (saved_game) start.saved_game = app::load_replay(*saved_game);
 			app::Match match = saved_game ? app::make_match(data, start.saved_game->map_name) : app::make_skirmish(*skirmish);
+			start.has_fog = match.has_fog;
 			std::unique_ptr<app::Viewer> game = std::make_unique<app::GameView>(renderer, ui, sound_player, music_box, rules, std::move(match), std::move(start));
 			menu = nullptr;
 			viewer = std::move(game);

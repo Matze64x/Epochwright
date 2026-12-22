@@ -15,8 +15,14 @@ constexpr std::size_t fields_byte_size = 612;
 // from the start of the fields; the last seven follow each other
 constexpr std::array<std::size_t, GraphicsEntry::action_count> animation_offsets{16, 56, 96, 136, 176, 264, 304, 344, 384, 424, 464, 504};
 constexpr std::size_t sound_offset = 48;
+constexpr std::size_t walking_sound_offset = 88;
 constexpr uint32_t max_animation_ms = 10000;
 constexpr uint32_t no_sound = 0xffffffff;
+
+std::optional<uint32_t> to_sound(uint32_t value)
+{
+	return value == no_sound || value == 0 ? std::nullopt : std::optional(value);
+}
 
 GraphicsEntry::Animation read_animation(std::span<const std::byte> data)
 {
@@ -33,6 +39,8 @@ GraphicsEntry::Animation read_animation(std::span<const std::byte> data)
 	if (animation.first_frame >= animation.last_frame || ms_per_frame == 0 || ms_per_frame > max_animation_ms) return {};
 	animation.seconds_per_frame = float(ms_per_frame) / 1000.0f;
 	animation.pause_seconds = float(pause_ms) / 1000.0f;
+	reader.read_u32();
+	animation.sound = to_sound(reader.read_u32());
 	return animation;
 }
 } // namespace
@@ -59,7 +67,8 @@ std::vector<GraphicsEntry> read_graphics_table(std::span<const std::byte> data)
 		reader.read_bytes(internal_name_byte_size); // the name once more
 		entry.id = reader.read_u32();
 		const std::span<const std::byte> fields = reader.read_bytes(fields_byte_size);
-		if (const uint32_t sound = ByteReader(fields.subspan(sound_offset)).read_u32(); sound != no_sound && sound != 0) entry.attack_sound = sound;
+		entry.attack_sound = to_sound(ByteReader(fields.subspan(sound_offset)).read_u32());
+		entry.walking_sound = to_sound(ByteReader(fields.subspan(walking_sound_offset)).read_u32());
 		for (std::size_t j = 0; j < animation_offsets.size(); j++) entry.animations[j] = read_animation(fields.subspan(animation_offsets[j]));
 		entries.push_back(std::move(entry));
 	}

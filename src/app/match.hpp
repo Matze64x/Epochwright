@@ -49,6 +49,7 @@ struct Match
 	// none controls all of them
 	std::optional<sim::PlayerId> human;
 	std::vector<ai::ComputerPlayer> computers;
+	bool has_fog = true;
 };
 
 // against the computer on a random map; the human is player 1

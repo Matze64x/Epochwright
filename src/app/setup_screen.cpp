@@ -83,10 +83,10 @@ void SetupScreen::draw_overlay()
 	ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(120, 85, 40, 255));
 	ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(90, 65, 32, 255));
 	ImGui::Begin("setup", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-	ImGui::PushFont(fonts.title);
+	ImGui::PushFont(fonts.get_title());
 	ImGui::TextUnformatted("Where is Empire Earth?");
 	ImGui::PopFont();
-	ImGui::PushFont(fonts.text);
+	ImGui::PushFont(fonts.get_text());
 	ImGui::PushTextWrapPos(0.0f);
 	ImGui::TextUnformatted("This program uses the files of your own copy of the game, and doesn't change them. Choose the folder in which the game is installed.");
 	ImGui::PopTextWrapPos();

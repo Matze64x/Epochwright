@@ -50,9 +50,16 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, std::filesystem::path save_directory) : ui(ui), save_directory(std::move(save_directory))
+MainMenu::MainMenu(Ui& ui, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings) : ui(ui), save_directory(std::move(save_directory))
 {
-	settings.map = {.seed = std::random_device()(), .kind = MapKind::Continental, .side_length = 70, .player_count = 2};
+	const uint32_t seed = std::random_device()();
+	if (last_settings)
+	{
+		settings = *last_settings;
+		settings.map.seed = seed;
+		return;
+	}
+	settings.map = {.seed = seed, .kind = MapKind::Continental, .side_length = 70, .player_count = 2};
 }
 
 void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)

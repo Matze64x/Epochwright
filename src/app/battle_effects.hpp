@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -37,6 +38,13 @@ public:
 	void skip_to(const sim::World& world);
 	// adds to what is drawn
 	void draw(float seconds, std::vector<render::ModelInstance>& instances);
+	struct Impact
+	{
+		glm::vec2 position;
+		uint32_t sound;
+	};
+	// what hit since the last time
+	std::vector<Impact> take_impacts() { return std::exchange(impacts, {}); }
 
 private:
 	struct Known
@@ -53,6 +61,8 @@ private:
 		float arc;
 		float duration;
 		float scale;
+		// when it hits
+		std::optional<uint32_t> sound;
 		float age = 0.0f;
 	};
 	struct Remains
@@ -77,6 +87,7 @@ private:
 	ModelLibrary& models;
 	std::vector<Known> known;
 	std::vector<Projectile> projectiles;
+	std::vector<Impact> impacts;
 	std::vector<Remains> remains;
 
 	void add_projectile(const sim::Entity& attacker, const sim::Entity& target, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform);

@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -23,8 +24,13 @@ struct UiImage
 
 struct UiFonts
 {
-	ImFont* title;
-	ImFont* text;
+	// the same font for different heights of the window, the smallest first
+	std::vector<ImFont*> titles;
+	std::vector<ImFont*> texts;
+
+	// fits the current height of the window
+	ImFont* get_title() const;
+	ImFont* get_text() const;
 
 	// from the system; has to be called once, after the renderer is created
 	static UiFonts load();
@@ -37,8 +43,8 @@ public:
 	Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts);
 
 	const GameData& get_data() const { return data; }
-	ImFont* get_title_font() const { return fonts.title; }
-	ImFont* get_text_font() const { return fonts.text; }
+	ImFont* get_title_font() const { return fonts.get_title(); }
+	ImFont* get_text_font() const { return fonts.get_text(); }
 	// everything is laid out for a height of 1080
 	static float get_scale();
 

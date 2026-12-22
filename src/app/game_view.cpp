@@ -123,6 +123,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 	models(ui.get_data(), renderer),
 	effects(ui.get_data(), models, game.get_world()),
 	hud(ui, rules, terrain, renderer),
+	cheats(ui, rules),
 	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog),
 	sound_player(sound_player),
 	music_box(music_box),
@@ -174,6 +175,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	if (event_handler.was_key_pressed(vkte::Key::Escape))
 	{
 		if (building_tech) stop_placing();
+		else if (cheats.get_creation()) cheats.stop_creating();
 		else is_menu_open = !is_menu_open;
 		selection_start.reset();
 		save_message.clear();
@@ -240,6 +242,8 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 	if (event_handler.was_key_pressed(vkte::Key::Minus)) speed = std::max(speed / 2, 1);
 
 	if (event_handler.was_key_pressed(vkte::Key::Tab)) select_idle_worker();
+	// a replay has its own commands
+	if (event_handler.was_key_pressed(vkte::Key::F2) && !start.replay) cheats.toggle();
 
 	const bool is_shift_down = event_handler.is_key_down(vkte::Key::Shift);
 	for (std::size_t i = 0; i < groups.size(); i++)
@@ -264,6 +268,16 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 		}
 	}
 
+	if (const std::optional<CheatWindow::Creation> creation = cheats.get_creation())
+	{
+		stop_placing();
+		if (event_handler.was_key_pressed(vkte::Key::MouseRight)) cheats.stop_creating();
+		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft))
+		{
+			if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) pending_commands.push_back(sim::CheatCommand{.player = get_player(), .cheat = sim::Cheat::Create, .target = creation->owner, .value = creation->type, .position = to_sim(*ground)});
+		}
+		return;
+	}
 	if (building_tech)
 	{
 		if (event_handler.was_key_pressed(vkte::Key::MouseRight))
@@ -766,7 +780,17 @@ void GameView::update_instances(float seconds)
 // the building that is about to be placed, tinted by whether it fits
 void GameView::add_ghost()
 {
+	if (const std::optional<CheatWindow::Creation> creation = cheats.get_creation())
+	{
+		const std::optional<glm::vec2> ground = find_ground(mouse_position);
+		if (!ground) return;
+		const sim::EntityType& type = rules.rules.types[creation->type];
+		const sim::Vec2 place = type.is_building ? sim::World::align_building(type, to_sim(*ground)) : to_sim(*ground);
+		add_ghost_at(creation->type, place, !type.is_building || get_world().can_build_at(type, place));
+		return;
+	}
 	if (!building_tech) return;
+	const uint32_t type = *rules.rules.techs[*building_tech].type;
 	if (is_placing_wall())
 	{
 		uint32_t count = 0;
@@ -774,20 +798,19 @@ void GameView::add_ghost()
 		{
 			const bool fits = can_place(place, count);
 			if (fits) count++;
-			add_ghost_at(place, fits);
+			add_ghost_at(type, place, fits);
 		}
 	}
-	else if (const std::optional<sim::Vec2> place = find_building_place()) add_ghost_at(*place, can_place(*place, 0));
+	else if (const std::optional<sim::Vec2> place = find_building_place()) add_ghost_at(type, *place, can_place(*place, 0));
 }
 
-void GameView::add_ghost_at(sim::Vec2 place, bool fits)
+void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits)
 {
-	const uint32_t type = *rules.rules.techs[*building_tech].type;
 	const glm::vec2 position = to_vec2(place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
 	const glm::vec3 color = fits ? glm::vec3(0.2f, 1.0f, 0.2f) : glm::vec3(1.0f, 0.15f, 0.1f);
 	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = color});
-	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(float(rules.rules.types[type].size) * building_ring_size)), .player_color = color});
+	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(rules.rules.types[type].size > 0 ? float(rules.rules.types[type].size) * building_ring_size : 0.5f)), .player_color = color});
 }
 
 void GameView::remove_dead_from_selection()
@@ -949,7 +972,7 @@ void GameView::draw_debug_ui()
 	ImGui::Text("Left click or drag selects, right click gives orders, with shift units attack on the way");
 	ImGui::Text("Tab selects an idle citizen, a double click everybody of a kind; F11 switches to the full screen");
 	ImGui::Text("X stops, Ctrl and a number keeps a group, shift adds to it, twice the number shows it; P pauses, + and - change the speed");
-	ImGui::Text("Arrows, WASD or the middle button move the camera, scroll to zoom, space shows the whole map");
+	ImGui::Text("Arrows, WASD or the middle button move the camera, scroll to zoom, space shows the whole map; F2 opens the cheats");
 }
 
 void GameView::draw_overlay()
@@ -972,6 +995,9 @@ void GameView::draw_overlay()
 	if (actions.order_target && can_command()) give_ground_order(*actions.order_target, ImGui::GetIO().KeyShift);
 	if (actions.selected_entity) selection = {*actions.selected_entity};
 	if (actions.wants_idle_worker) select_idle_worker();
+	CheatWindow::Actions cheat_actions = cheats.draw(get_world(), get_player(), fog.is_enabled());
+	for (sim::Command& command : cheat_actions.commands) pending_commands.push_back(std::move(command));
+	if (cheat_actions.reveals_map) fog.disable();
 	if (is_menu_open) draw_menu();
 	else draw_result();
 }

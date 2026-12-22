@@ -5,6 +5,8 @@ add_executable(engine
 	animator.hpp
 	battle_effects.cpp
 	battle_effects.hpp
+	cheat_window.cpp
+	cheat_window.hpp
 	console.cpp
 	console.hpp
 	fog_of_war.cpp

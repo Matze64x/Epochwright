@@ -105,6 +105,32 @@ struct UnloadCommand
 	bool operator==(const UnloadCommand&) const = default;
 };
 
+enum class Cheat : uint32_t
+{
+	// adds the value to every resource
+	Resources,
+	NextEpoch,
+	// builds and trains at once, unless the value is 0
+	FastWork,
+	// a unit or building of the type that the value tells
+	Create,
+	// takes everything from the player
+	Defeat
+};
+
+// Does what the rules don't allow. As a command, it is a part of replays and saved games.
+struct CheatCommand
+{
+	PlayerId player = 0;
+	Cheat cheat = Cheat::Resources;
+	// whom it is about
+	PlayerId target = 0;
+	uint32_t value = 0;
+	Vec2 position;
+
+	bool operator==(const CheatCommand&) const = default;
+};
+
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand>;
 } // namespace sim

@@ -8,6 +8,8 @@ namespace sim
 {
 namespace
 {
+// what a cheat fills up to
+constexpr uint32_t max_resources = 1000000;
 constexpr std::size_t max_queue_length = 10;
 constexpr uint32_t min_armor_base = 10;
 
@@ -207,6 +209,61 @@ void World::execute(const ImproveCommand& command)
 	for (Entity& entity : entities)
 	{
 		if (entity.is_alive && entity.player == command.player && entity.type == command.type && entity.ticks_to_build == 0) entity.hit_points += added;
+	}
+}
+
+void World::execute(const CheatCommand& command)
+{
+	// nature doesn't cheat
+	if (command.target == 0 || command.target >= players.size()) return;
+	Player& target = players[command.target];
+	switch (command.cheat)
+	{
+	case Cheat::Resources:
+		for (uint32_t& amount : target.resources) amount += std::min(command.value, max_resources - std::min(amount, max_resources));
+		break;
+	case Cheat::NextEpoch:
+	{
+		const auto is_epoch = [&](uint32_t tech) { return !rules.techs[tech].type; };
+		if (std::ranges::none_of(rules.techs, [&](const Tech& tech) { return !tech.type && tech.first_epoch <= target.epoch && target.epoch <= tech.last_epoch; })) return;
+		target.epoch++;
+		// it would lead to the one after that
+		for (const EntityId id : buildings)
+		{
+			Entity& building = entities[id];
+			if (building.player != command.target || building.queue.empty()) continue;
+			if (is_epoch(building.queue.front())) building.queue_ticks = 0;
+			std::erase_if(building.queue, is_epoch);
+		}
+		break;
+	}
+	case Cheat::FastWork: target.works_fast = command.value != 0; break;
+	case Cheat::Create:
+	{
+		if (command.value >= rules.types.size()) return;
+		const EntityType& type = rules.types[command.value];
+		Vec2 position = clamp_to_map(grid, command.position);
+		if (type.is_building)
+		{
+			position = align_building(type, position);
+			if (!grid.find_cell(position) || !can_build_at(type, position)) return;
+		}
+		else if (type.medium != Medium::Air)
+		{
+			const std::optional<CellIndex> cell = grid.find_closest_of_kind(position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+			if (!cell) return;
+			position = grid.get_center(*cell);
+		}
+		else if (!grid.find_cell(position)) return;
+		add_entity(command.value, command.target, position, {Fixed::from_int(1), Fixed()});
+		break;
+	}
+	case Cheat::Defeat:
+		for (EntityId id = 0; id < entities.size(); id++)
+		{
+			if (entities[id].player == command.target) remove_entity(id);
+		}
+		break;
 	}
 }
 

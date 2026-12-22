@@ -328,6 +328,8 @@ uint64_t World::get_hash() const
 			for (const uint8_t level : levels) hash.add(level);
 		}
 		for (const uint32_t amount : player.resources) hash.add(amount);
+		// games without cheats keep the hashes that they had before there were any
+		if (player.works_fast) hash.add(true);
 	}
 	const auto add_optional = [&](const std::optional<Vec2>& value)
 	{

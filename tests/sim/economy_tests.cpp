@@ -282,3 +282,35 @@ TEST_CASE("the next epoch doesn't wait for room for a unit")
 	CHECK(world.get_players()[1].epoch == 1);
 	CHECK(world.get_entities().size() == 2);
 }
+
+TEST_CASE("cheats do what the rules don't allow")
+{
+	sim::Setup setup = make_town();
+	const EntityId worker_id = add_entity(setup, worker, at(14, 10));
+	World world(setup);
+	const auto cheat = [](sim::Cheat kind, uint32_t value = 0, sim::Vec2 position = {}, sim::PlayerId target = 1) { return sim::CheatCommand{.player = 1, .cheat = kind, .target = target, .value = value, .position = position}; };
+	const uint32_t food = get_amount(world, Resource::Food);
+	// the queued epoch doesn't come on top
+	run(world, {sim::TrainCommand{.player = 1, .building = 0, .tech = advance}, cheat(sim::Cheat::NextEpoch), cheat(sim::Cheat::Resources, 1000)}, 40);
+	CHECK(world.get_players()[1].epoch == 1);
+	CHECK(get_amount(world, Resource::Food) == food - 100 + 1000);
+	// there is none after it
+	run(world, {cheat(sim::Cheat::NextEpoch)}, 1);
+	CHECK(world.get_players()[1].epoch == 1);
+
+	run(world, {cheat(sim::Cheat::FastWork, 1), sim::TrainCommand{.player = 1, .building = 0, .tech = train_worker}, sim::BuildCommand{.player = 1, .entities = {worker_id}, .tech = build_house, .position = at(15, 10)}}, 2);
+	REQUIRE(world.get_entities().size() == 4);
+	run(world, {}, 60);
+	CHECK(std::ranges::all_of(world.get_entities(), [](const sim::Entity& entity) { return entity.ticks_to_build == 0; }));
+
+	run(world, {cheat(sim::Cheat::Create, house, at(20, 20)), cheat(sim::Cheat::Create, worker, at(22, 20))}, 1);
+	REQUIRE(world.get_entities().size() == 6);
+	CHECK(world.get_entities()[5].position == at(22, 20));
+	// not on another building, and neither what nor whom there isn't
+	run(world, {cheat(sim::Cheat::Create, house, at(20, 20)), cheat(sim::Cheat::Create, 999, at(5, 5)), cheat(sim::Cheat::Create, worker, at(5, 5), 9), cheat(sim::Cheat::Defeat, 0, {}, 0), cheat(sim::Cheat(77))}, 1);
+	CHECK(world.get_entities().size() == 6);
+
+	run(world, {cheat(sim::Cheat::Defeat)}, 60);
+	CHECK(world.get_players()[1].is_defeated);
+	CHECK(world.get_players()[1].population == 0);
+}

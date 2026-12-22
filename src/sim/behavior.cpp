@@ -205,7 +205,7 @@ void World::update_construction(EntityId id)
 		{
 			const auto get_built = [&] { return uint32_t(uint64_t(type.hit_points) * (building.total_ticks_to_build - building.ticks_to_build) / building.total_ticks_to_build); };
 			const uint32_t before = get_built();
-			building.ticks_to_build--;
+			building.ticks_to_build = players[building.player].works_fast ? 0 : building.ticks_to_build - 1;
 			building.hit_points = std::min(building.hit_points + get_built() - before, type.hit_points);
 		}
 		else
@@ -324,7 +324,8 @@ void World::update_building(EntityId id)
 	const Tech& tech = rules.techs[entities[id].queue.front()];
 	const PlayerId player_id = entities[id].player;
 	Player& player = players[player_id];
-	if (entities[id].queue_ticks < tech.ticks) entities[id].queue_ticks++;
+	if (player.works_fast) entities[id].queue_ticks = tech.ticks;
+	else if (entities[id].queue_ticks < tech.ticks) entities[id].queue_ticks++;
 	if (entities[id].queue_ticks < tech.ticks) return;
 	if (!tech.type) player.epoch++;
 	else

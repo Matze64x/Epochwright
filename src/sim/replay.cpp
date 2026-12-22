@@ -175,6 +175,17 @@ void visit_fields(Archive& archive, UnloadCommand& command)
 }
 
 template<class Archive>
+void visit_fields(Archive& archive, CheatCommand& command)
+{
+	uint32_t cheat = uint32_t(command.cheat);
+	archive.visit(cheat);
+	command.cheat = Cheat(cheat);
+	archive.visit(command.target);
+	archive.visit(command.value);
+	archive.visit(command.position);
+}
+
+template<class Archive>
 void visit_command(Archive& archive, Command& command)
 {
 	std::visit([&](auto& c)

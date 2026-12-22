@@ -105,6 +105,8 @@ struct Player
 	bool is_defeated = false;
 	// how long it has had a wonder
 	uint32_t wonder_ticks = 0;
+	// a cheat
+	bool works_fast = false;
 	// by type, how often each stat was improved
 	std::map<uint32_t, std::array<uint8_t, stat_count>> improvement_levels;
 };
@@ -215,6 +217,7 @@ private:
 	void execute(const RallyCommand& command);
 	void execute(const ImproveCommand& command);
 	void execute(const UnloadCommand& command);
+	void execute(const CheatCommand& command);
 	// the movable ones among them that the player owns, each once
 	std::vector<EntityId> select_entities(PlayerId player, std::span<const EntityId> ids) const;
 	// null if the player doesn't own such a building or it isn't complete

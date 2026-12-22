@@ -15,6 +15,7 @@
 #include "app/battle_effects.hpp"
 #include "app/fog_of_war.hpp"
 #include "app/game_sounds.hpp"
+#include "app/cheat_window.hpp"
 #include "app/hud.hpp"
 #include "app/map_assets.hpp"
 #include "app/match.hpp"
@@ -71,6 +72,7 @@ private:
 	ModelLibrary models;
 	BattleEffects effects;
 	Hud hud;
+	CheatWindow cheats;
 	FogOfWar fog;
 	SoundPlayer& sound_player;
 	MusicBox& music_box;
@@ -146,7 +148,7 @@ private:
 	void save_game();
 	void update_instances(float seconds);
 	void add_ghost();
-	void add_ghost_at(sim::Vec2 place, bool fits);
+	void add_ghost_at(uint32_t type, sim::Vec2 place, bool fits);
 	// makes the ground under new buildings flat, as far as they are seen
 	void level_ground();
 	// none if it isn't known

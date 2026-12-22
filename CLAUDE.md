@@ -76,6 +76,9 @@ To see how the computer plays without watching, let it play against itself; the 
 ./build/release/src/app/epochwright --simulate 1800 --map skirmish:1,0,70,2,0,0,1,1
 ```
 
+F2 opens the cheats in a game (`cheat_window`): resources, epochs, and any unit or building for any player. They are commands, so replays
+and saved games contain them.
+
 `--input <file>` plays mouse and keyboard events and takes screenshots at given frames (see `input_script.hpp`), to check the
 interface; add `--mute`, and `--user-data <directory>` to stay out of the user's saved games and settings. Run only one window at a time then.
 

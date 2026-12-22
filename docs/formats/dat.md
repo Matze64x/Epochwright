@@ -20,7 +20,10 @@ Citizens use the alternative looks for their tasks: 3 hunts, 5 builds, 7 carries
 13 are the texture of the dead object, 17 to 29 also parts of the user interface.
 
 The fields start with the name again in 100 bytes, then a number, then the entry's index in the table, which `dbobjects` refers
-to. The rest is not known yet.
+to. At 152 follows the sound of its attack, as a number in dbsounds. The rest is not known yet.
+
+The number at the end of a model's name is the epoch from which on it is used, counted from 1. Buildings and citizens have an entry
+for each of theirs, such as `bld_barracks_03` and `bld_barracks_05`; `dbobjects` only refers to one of them.
 
 ## dbobjects
 
@@ -45,6 +48,7 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 224 | attack class, the column in dbfamily; -1 for none |
 | 236 | name of the unit AI script, 64 bytes with a terminating zero |
 | 300 | index in dbgraphics; -1 for none |
+| 336 | numbers in dbsounds: creation, two for orders, two for selecting it, and death; -1 for none |
 | 404 | size in map tiles, which are the cells of the [terrain](scn.md) |
 | 408 | resource: 2 food, 3 wood, 4 stone, 5 gold, 6 iron; 0 for none |
 | 412 | how much of it there is, a float. Buildings that only accept a resource have 0, and those that accept all have resource 1 |
@@ -113,6 +117,12 @@ More colors follow, which are not known yet. The first 16 colors are those of th
 
 6 records of 132 bytes: the name in 100 bytes, a number, the record's index and a string resource, then what each player starts with in
 an order that is only assumed: food, wood, gold, stone and iron. "Standard - Low" has 500, 400, 630, 0 and 0.
+
+## dbsounds
+
+The count, then per sound a text with the path in the archive (its length, then the characters), the name in 100 bytes and eight
+numbers. The second is the one that other tables refer to, the sixth is 1 for sounds that repeat, and the seventh is the volume, up
+to about 50. All sounds have 8 bits, one channel and 22,050 Hz, except for three MP3 files.
 
 ## dbterrain
 

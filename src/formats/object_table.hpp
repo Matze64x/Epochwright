@@ -48,6 +48,11 @@ struct ObjectEntry
 	std::optional<uint32_t> attack_class;
 	// its entry in the graphics table; none if it is invisible
 	std::optional<uint32_t> graphics_index;
+	// SoundEntry::number of what is heard when it appears, gets an order, is selected and dies
+	std::optional<uint32_t> creation_sound;
+	std::array<std::optional<uint32_t>, 2> order_sounds;
+	std::array<std::optional<uint32_t>, 2> selection_sounds;
+	std::optional<uint32_t> death_sound;
 	// the file in "unit ai scripts" that controls it, without the extension; empty if there is none
 	std::string ai_script_name;
 	// how many map tiles it takes up in each direction

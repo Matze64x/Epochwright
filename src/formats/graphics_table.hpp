@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -28,6 +29,8 @@ struct GraphicsEntry
 	// while the object does something else, such as a citizen that carries wood
 	std::array<Look, alternative_look_count> alternative_looks;
 	std::string shadow_texture_path;
+	// SoundEntry::number of its attack
+	std::optional<uint32_t> attack_sound;
 };
 
 std::vector<GraphicsEntry> read_graphics_table(std::span<const std::byte> data);

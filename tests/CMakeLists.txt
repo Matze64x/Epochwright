@@ -21,6 +21,7 @@ add_executable(formats_tests
 	formats/implode.hpp
 	formats/object_table_tests.cpp
 	formats/scenario_tests.cpp
+	formats/sound_table_tests.cpp
 	formats/ssa_tests.cpp
 	formats/sst_tests.cpp
 	formats/string_table_tests.cpp

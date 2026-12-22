@@ -22,6 +22,8 @@ add_library(formats STATIC
 	packed_block.hpp
 	scenario.cpp
 	scenario.hpp
+	sound_table.cpp
+	sound_table.hpp
 	ssa.cpp
 	ssa.hpp
 	sst.cpp

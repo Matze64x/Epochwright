@@ -1,5 +1,6 @@
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -47,6 +48,8 @@ std::vector<std::byte> make_record(std::string_view name, uint32_t id, const Ref
 	append_padding(record, 236);
 	append_padded_text(record, "Land", 64);
 	append_u32(record, references.graphics_index);
+	append_padding(record, 336);
+	for (const uint32_t sound : {12u, 340u, 341u, none, 349u, 71u}) append_u32(record, sound);
 	append_padding(record, 404);
 	append_u32(record, 3);
 	append_u32(record, references.resource_type);
@@ -75,6 +78,10 @@ TEST_CASE("an object table has the confirmed columns")
 	CHECK(entries[0].name.empty());
 	CHECK(entries[1].name == "Somebody");
 	CHECK(entries[1].id == 7);
+	CHECK(entries[1].creation_sound == 12);
+	CHECK(entries[1].order_sounds == std::array<std::optional<uint32_t>, 2>{340, 341});
+	CHECK(entries[1].selection_sounds == std::array<std::optional<uint32_t>, 2>{std::nullopt, 349});
+	CHECK(entries[1].death_sound == 71);
 	CHECK(entries[1].family_index == 13);
 	CHECK(entries[1].hit_points == 135);
 	CHECK(entries[1].attack_range == 0.5f);

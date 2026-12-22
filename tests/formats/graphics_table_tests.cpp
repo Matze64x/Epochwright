@@ -26,7 +26,9 @@ void append_entry(std::vector<std::byte>& data, const std::string& name, uint32_
 	append_text(data, name + "32");
 	for (int i = 0; i < 100; i++) append_u8(data, 0);
 	append_u32(data, id);
-	for (int i = 0; i < 612; i++) append_u8(data, 0xff);
+	for (int i = 0; i < 48; i++) append_u8(data, 0xff);
+	append_u32(data, id == 7 ? 70 : 0xffffffff);
+	for (int i = 0; i < 560; i++) append_u8(data, 0xff);
 }
 } // namespace
 
@@ -47,6 +49,8 @@ TEST_CASE("a graphics table has the looks of every entry")
 	CHECK(entries[1].alternative_looks.front().model_path == "b4");
 	CHECK(entries[1].alternative_looks.back().model_path == "b30");
 	CHECK(entries[1].shadow_texture_path == "b32");
+	CHECK_FALSE(entries[0].attack_sound);
+	CHECK(entries[1].attack_sound == 70);
 }
 
 TEST_CASE("a damaged graphics table is rejected")

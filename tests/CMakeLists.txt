@@ -29,3 +29,15 @@ add_executable(formats_tests
 target_include_directories(formats_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(formats_tests PRIVATE formats engine_options Catch2::Catch2WithMain)
 catch_discover_tests(formats_tests)
+
+add_executable(sim_tests
+	sim/fixed_tests.cpp
+	sim/nav_grid_tests.cpp
+	sim/replay_tests.cpp
+	sim/test_map.cpp
+	sim/test_map.hpp
+	sim/world_tests.cpp
+)
+target_include_directories(sim_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(sim_tests PRIVATE sim engine_options Catch2::Catch2WithMain)
+catch_discover_tests(sim_tests)

@@ -22,6 +22,9 @@ Claude commits here on its own: one self-contained, working change per commit. P
 
 - `src/formats`: parsers for the game's files, without other engine dependencies. Bad data throws `FormatError`, nothing else.
   What a file format looks like is documented in `docs/formats/`.
+- `src/sim`: the state of a game and its rules, without any dependencies. Fixed tick of 20 per second, fixed-point numbers, and
+  every order is a command, so that a replay gives the same state on every machine. The expected hashes in
+  `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. Only this and `src/app` may use vkte.
@@ -29,7 +32,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   (`--game <directory> --map <part of a scenario's name>`).
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
-Add a library (own directory, own CMake target) when its first code exists, not before. The simulation will be
+Add a library (own directory, own CMake target) when its first code exists, not before. The simulation stays
 deterministic: fixed tick, no floating point, no rendering, no wall clock.
 
 ## vkte

@@ -166,6 +166,7 @@ private:
 	// those that can move and the buildings, as long as they live
 	std::vector<EntityId> movable_entities;
 	std::vector<EntityId> buildings;
+	std::vector<EntityId> gates;
 	// by player and type
 	std::vector<std::map<uint32_t, EntityType>> improved_types;
 	// by type, whether anything can be trained there
@@ -230,6 +231,6 @@ private:
 	void find_new_path(Entity& entity);
 	void move(Entity& entity);
 	void separate_entities();
-	bool can_stand_at(const EntityType& type, Vec2 position) const;
+	bool can_stand_at(const Entity& entity, Vec2 position) const;
 };
 } // namespace sim

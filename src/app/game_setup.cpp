@@ -44,7 +44,7 @@ bool is_usable(const formats::TechEntry& tech)
 	constexpr std::array<std::string_view, 5> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding"};
 	if (tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
 	// The capitol is only there at the start. Women do the same as men.
-	return !tech.name.contains("Capitol") && !tech.name.contains("Gate -") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
+	return !tech.name.contains("Capitol") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
 }
 
 uint32_t to_ticks(double seconds)
@@ -133,6 +133,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.auras = {},
 		.converts = object.ai_script_name == "Land Priest",
 		.is_house = object.name == "b  House",
+		.is_gate = object.ai_script_name == "Gate",
 		.is_wonder = object.name.starts_with("w ")
 	};
 	if (object.accepts_all_resources) type.accepts.fill(true);
@@ -240,6 +241,7 @@ GameRules::GameRules(const GameData& data)
 		}
 	}
 	replace_old_buildings();
+	add_gates(data);
 	remove_useless_buildings();
 }
 
@@ -257,6 +259,26 @@ void GameRules::replace_old_buildings()
 			if (previous && previous->first_epoch < rules.techs[i].first_epoch) previous->last_epoch = std::min(previous->last_epoch, rules.techs[i].first_epoch - 1);
 			previous = &rules.techs[i];
 		}
+	}
+}
+
+// The original makes them out of walls, so they aren't in the tech tree. Here, they are built like the walls of their epoch.
+void GameRules::add_gates(const GameData& data)
+{
+	constexpr std::string_view wall_prefix = "b  Wall - ";
+	constexpr uint32_t gate_cost_factor = 5;
+	for (std::size_t i = 0; i < techs.size(); i++)
+	{
+		if (!rules.techs[i].type || !data.objects[*rules.techs[i].type].name.starts_with(wall_prefix)) continue;
+		const std::string gate_name = "b  Gate - " + data.objects[*rules.techs[i].type].name.substr(wall_prefix.size());
+		const auto gate = std::ranges::find(data.objects, gate_name, &formats::ObjectEntry::name);
+		if (gate == data.objects.end()) continue;
+		sim::Tech tech = rules.techs[i];
+		tech.type = uint32_t(gate - data.objects.begin());
+		for (uint32_t& cost : tech.costs) cost *= gate_cost_factor;
+		rules.techs.insert(rules.techs.begin() + std::ptrdiff_t(i) + 1, std::move(tech));
+		techs.insert(techs.begin() + std::ptrdiff_t(i) + 1, techs[i]);
+		i++;
 	}
 }
 

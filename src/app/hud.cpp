@@ -381,10 +381,12 @@ void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, 
 
 std::optional<UiImage> Hud::find_icon(uint32_t tech)
 {
+	const std::optional<uint32_t>& type = rules.rules.techs[tech].type;
+	// gates have the button of the wall
+	if (type && rules.rules.types[*type].is_gate) return ui.find_image("textures/but_gate");
 	const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;
 	const auto button = std::ranges::find(buttons, rules.techs[tech]->button_id, &formats::ButtonEntry::id);
 	if (button != buttons.end() && !button->texture_path.empty() && !button->texture_path.contains(placeholder_icon)) return ui.find_image(button->texture_path);
-	const std::optional<uint32_t>& type = rules.rules.techs[tech].type;
 	return type ? find_named_icon(*type) : std::nullopt;
 }
 

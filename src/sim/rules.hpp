@@ -120,6 +120,8 @@ struct EntityType
 	bool converts = false;
 	// raises the morale around town centers
 	bool is_house = false;
+	// lets only friends pass; is no obstacle, as ways lead through it
+	bool is_gate = false;
 	// whoever keeps one long enough wins
 	bool is_wonder = false;
 };

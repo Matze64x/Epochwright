@@ -24,6 +24,7 @@ struct GameRules
 
 private:
 	void replace_old_buildings();
+	void add_gates(const GameData& data);
 	void remove_useless_buildings();
 };
 

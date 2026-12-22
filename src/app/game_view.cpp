@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <format>
 #include <stdexcept>
+#include <tuple>
 #include <exception>
 #include <numbers>
 #include <utility>
@@ -32,6 +33,8 @@ constexpr int max_ticks_per_frame = 16;
 constexpr float click_radius = 24.0f;
 constexpr float min_box_size = 6.0f;
 constexpr float start_distance = 17.0f;
+// in cells
+constexpr int max_wall_length = 60;
 // how much of the ground around their town the player knows at first, in cells
 constexpr int64_t explored_radius = 17;
 constexpr uint64_t ticks_between_fog_updates = 5;
@@ -230,7 +233,21 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 
 	if (building_tech)
 	{
-		if (event_handler.was_key_pressed(vkte::Key::MouseRight)) building_tech.reset();
+		if (event_handler.was_key_pressed(vkte::Key::MouseRight))
+		{
+			building_tech.reset();
+			wall_start.reset();
+		}
+		else if (is_placing_wall())
+		{
+			if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) wall_start = find_ground(mouse_position);
+			if (event_handler.was_key_released(vkte::Key::MouseLeft) && wall_start)
+			{
+				place_wall();
+				wall_start.reset();
+				if (!is_shift_down) building_tech.reset();
+			}
+		}
 		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) place_building(is_shift_down);
 		return;
 	}
@@ -280,6 +297,73 @@ std::optional<sim::Vec2> GameView::find_building_place() const
 	const std::optional<glm::vec2> ground = find_ground(mouse_position);
 	if (!ground || !building_tech) return std::nullopt;
 	return sim::World::align_building(rules.rules.types[*rules.rules.techs[*building_tech].type], to_sim(*ground));
+}
+
+bool GameView::is_placing_wall() const
+{
+	return building_tech && ui.get_data().objects[*rules.rules.techs[*building_tech].type].name.contains("Wall");
+}
+
+std::vector<sim::Vec2> GameView::find_wall_places() const
+{
+	const std::optional<glm::vec2> end = find_ground(mouse_position);
+	if (!end) return {};
+	const glm::vec2 first = glm::floor(wall_start.value_or(*end));
+	const glm::vec2 way = glm::floor(*end) - first;
+	const int step_count = int(std::max(std::abs(way.x), std::abs(way.y)));
+	std::vector<sim::Vec2> places;
+	for (int i = 0; i <= std::min(step_count, max_wall_length); i++)
+	{
+		const glm::vec2 cell = first + glm::round(way * (step_count == 0 ? 0.0f : float(i) / float(step_count)));
+		places.push_back(to_sim(cell + 0.5f));
+	}
+	return places;
+}
+
+void GameView::place_wall()
+{
+	if (!can_command()) return;
+	const sim::EntityType& type = rules.rules.types[*rules.rules.techs[*building_tech].type];
+	bool is_first = true;
+	for (const sim::Vec2 place : find_wall_places())
+	{
+		if (!get_world().can_build_at(type, place) || !fog.is_explored(uint32_t(place.x.floor()), uint32_t(place.y.floor()))) continue;
+		if (is_first) sounds.play_order(get_world().get_entities()[selection[0]]);
+		is_first = false;
+		pending_commands.push_back(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = place});
+	}
+}
+
+void GameView::find_walls()
+{
+	wall_cells.assign(std::size_t(terrain.size) * terrain.size, false);
+	const std::span<const sim::Entity> entities = get_world().get_entities();
+	for (const sim::Entity& entity : entities)
+	{
+		if (!entity.is_alive || entity.player == 0 || !get_world().get_type(entity).is_building || entity.type >= ui.get_data().objects.size()) continue;
+		const std::string& name = ui.get_data().objects[entity.type].name;
+		if (name.contains("Wall") || name.contains("Gate") || name.contains("Tower")) wall_cells[std::size_t(entity.position.y.floor()) * terrain.size + std::size_t(entity.position.x.floor())] = true;
+	}
+}
+
+std::pair<uint32_t, float> GameView::get_wall_look(int64_t x, int64_t y) const
+{
+	// in GraphicsEntry::alternative_looks
+	constexpr uint32_t straight_look = 9;
+	constexpr uint32_t diagonal_look = 10;
+	constexpr uint32_t connector_look = 11;
+	const auto has_wall = [&](int64_t dx, int64_t dy)
+	{
+		const int64_t other_x = x + dx;
+		const int64_t other_y = y + dy;
+		return other_x >= 0 && other_y >= 0 && other_x < terrain.size && other_y < terrain.size && wall_cells[std::size_t(other_y) * terrain.size + std::size_t(other_x)];
+	};
+	const auto goes_through = [&](int64_t dx, int64_t dy) { return has_wall(dx, dy) && has_wall(-dx, -dy); };
+	if (goes_through(0, 1)) return {straight_look, 0.0f};
+	if (goes_through(1, 0)) return {straight_look, 90.0f};
+	if (goes_through(1, -1)) return {diagonal_look, 45.0f};
+	if (goes_through(1, 1)) return {diagonal_look, 135.0f};
+	return {connector_look, 0.0f};
 }
 
 void GameView::place_building(bool keeps_going)
@@ -419,13 +503,24 @@ void GameView::update_instances(float seconds)
 	const std::span<const sim::Entity> entities = world.get_entities();
 	walked_distances.resize(entities.size());
 	const float blend = tick_seconds / seconds_per_tick;
+	find_walls();
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];
 		if (!entity.is_alive || !fog.is_visible(sim::EntityId(i))) continue;
-		const std::optional<uint32_t> model = models.find(entity.type, get_look(entity, i), get_epoch(entity.type, entity.player));
-		if (!model) continue;
 		const sim::EntityType& type = world.get_type(entity);
+		// those of the scenarios have a look and a transform already
+		const bool is_new_wall = i >= match.scenario.objects.size() && entity.type < ui.get_data().objects.size() && (type.is_gate || ui.get_data().objects[entity.type].name.contains("Wall"));
+		uint32_t look = get_look(entity, i);
+		float wall_angle = 0.0f;
+		if (is_new_wall)
+		{
+			std::tie(look, wall_angle) = get_wall_look(entity.position.x.floor(), entity.position.y.floor());
+			// it has no connector
+			if (type.is_gate && look == 11) look = 9;
+		}
+		const std::optional<uint32_t> model = models.find(entity.type, look, get_epoch(entity.type, entity.player));
+		if (!model) continue;
 		render::ModelInstance instance{
 			.model_index = *model,
 			.transform = glm::mat4(1.0f),
@@ -443,7 +538,11 @@ void GameView::update_instances(float seconds)
 			if (!is_busy) instance.animation_position = walked_distances[i] / (to_float(rules.rules.types[entity.type].speed) * float(sim::ticks_per_second)) * walking_frames_per_second + float(i % 64);
 		}
 		else if (i < match.scenario.objects.size()) instance.transform = get_transform(match.scenario.objects[i], terrain);
-		else instance.transform = glm::translate(glm::mat4(1.0f), get_position(entity));
+		else
+		{
+			instance.transform = glm::translate(glm::mat4(1.0f), get_position(entity));
+			if (is_new_wall) instance.transform = glm::rotate(instance.transform, glm::radians(wall_angle), glm::vec3(0.0f, 0.0f, 1.0f));
+		}
 		if (entity.type < ui.get_data().objects.size()) instance.transform = glm::scale(instance.transform, glm::vec3(ui.get_data().objects[entity.type].scale));
 		if (entity.ticks_to_build > 0)
 		{
@@ -462,7 +561,7 @@ void GameView::update_instances(float seconds)
 	for (const sim::EntityId id : selection)
 	{
 		const sim::EntityType& type = world.get_type(entities[id]);
-		add_ring(get_position(entities[id]), type.size > 0 ? float(type.size) * building_ring_size : to_float(type.radius) * 1.3f + 0.1f);
+		add_ring(get_position(entities[id]), type.size > 0 ? float(type.size) * building_ring_size : to_float(type.radius) * 0.8f + 0.08f);
 		if (entities[id].rally_point && entities[id].player == get_player()) add_ring(glm::vec3(to_vec2(*entities[id].rally_point), std::max(get_height(to_vec2(*entities[id].rally_point)), 0.0f)), 0.3f);
 	}
 	add_ghost();
@@ -471,11 +570,19 @@ void GameView::update_instances(float seconds)
 // the building that is about to be placed, tinted by whether it fits
 void GameView::add_ghost()
 {
-	const std::optional<sim::Vec2> place = find_building_place();
-	if (!place) return;
+	if (!building_tech) return;
+	if (is_placing_wall())
+	{
+		for (const sim::Vec2 place : find_wall_places()) add_ghost_at(place);
+	}
+	else if (const std::optional<sim::Vec2> place = find_building_place()) add_ghost_at(*place);
+}
+
+void GameView::add_ghost_at(sim::Vec2 place)
+{
 	const uint32_t type = *rules.rules.techs[*building_tech].type;
-	const bool fits = get_world().can_build_at(rules.rules.types[type], *place);
-	const glm::vec2 position = to_vec2(*place);
+	const bool fits = get_world().can_build_at(rules.rules.types[type], place);
+	const glm::vec2 position = to_vec2(place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
 	const glm::vec3 color = fits ? glm::vec3(0.2f, 1.0f, 0.2f) : glm::vec3(1.0f, 0.15f, 0.1f);
 	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(type, get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = color, .animation_position = 0.0f});

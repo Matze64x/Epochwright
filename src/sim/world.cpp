@@ -35,7 +35,7 @@ uint64_t hash_setup(const Setup& setup)
 		for (const bool value : type.accepts) hash.add(value);
 		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
 		hash.add(type.improvement ? uint64_t(*type.improvement) + 1 : 0);
-		for (const bool value : {type.converts, type.is_house, type.is_wonder}) hash.add(value);
+		for (const bool value : {type.converts, type.is_house, type.is_gate, type.is_wonder}) hash.add(value);
 		for (const Aura& aura : type.auras)
 		{
 			hash.add(uint64_t(aura.kind));
@@ -374,6 +374,7 @@ EntityId World::add_entity(uint32_t type_index, PlayerId player, Vec2 position, 
 		max_radius = std::max(max_radius, type.radius);
 	}
 	else if (type.is_building) buildings.push_back(id);
+	if (type.is_gate) gates.push_back(id);
 	update_obstacle(entities[id], true);
 	return id;
 }
@@ -395,6 +396,7 @@ void World::remove_dead()
 	const auto is_dead = [&](EntityId id) { return !entities[id].is_alive; };
 	std::erase_if(movable_entities, is_dead);
 	std::erase_if(buildings, is_dead);
+	std::erase_if(gates, is_dead);
 }
 
 void World::update_obstacle(const Entity& entity, bool is_added)

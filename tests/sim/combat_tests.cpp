@@ -130,3 +130,28 @@ TEST_CASE("whoever loses everything is defeated")
 	CHECK(world.get_winner() == 1);
 	CHECK(world.get_grid().is_free(12, 12, sim::Terrain::Land));
 }
+
+TEST_CASE("a gate lets only friends pass, until it is destroyed")
+{
+	sim::Setup setup = make_battle(20);
+	sim::EntityType gate_type{.size = 1, .is_obstacle = false, .hit_points = 30, .is_building = true, .is_gate = true};
+	setup.rules.types.push_back(gate_type);
+	const uint32_t gate = uint32_t(setup.rules.types.size() - 1);
+	// a wall with a gate in the middle
+	for (int64_t y = 0; y < 20; y++)
+	{
+		if (y != 10) add_entity(setup, obstacle, at(10, y), 0);
+	}
+	const EntityId gate_id = add_entity(setup, gate, at(10, 10), 1);
+	const EntityId owner = add_entity(setup, walker, at(5, 9), 1);
+	const EntityId enemy = add_entity(setup, walker, at(5, 11), 2);
+	World world(setup);
+	run(world, {sim::MoveCommand{.player = 1, .entities = {owner}, .target = at(15, 10)}, sim::MoveCommand{.player = 2, .entities = {enemy}, .target = at(15, 10)}}, 600);
+	CHECK(world.get_entities()[owner].position.x > Fixed::from_int(14));
+	CHECK(world.get_entities()[enemy].position.x < Fixed::from_int(10));
+
+	setup.entities[enemy].type = soldier;
+	World other_world(setup);
+	run(other_world, {sim::MoveCommand{.player = 2, .entities = {enemy}, .target = at(15, 10), .attacks = true}}, 1500);
+	CHECK(!other_world.get_entities()[gate_id].is_alive);
+}

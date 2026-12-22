@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -94,6 +95,9 @@ private:
 	std::vector<float> walked_distances;
 	uint32_t selection_model_index;
 	std::vector<render::ModelInstance> instances;
+	// per cell, whether a wall, gate or tower is there
+	std::vector<bool> wall_cells;
+	std::optional<glm::vec2> wall_start;
 	// how each one was drawn last, if it was
 	std::vector<std::optional<render::ModelInstance>> drawn_entities;
 
@@ -107,6 +111,13 @@ private:
 	void give_commands(const vkte::EventHandler& event_handler);
 	void give_order(glm::vec2 window_position, bool attacks);
 	void place_building(bool keeps_going);
+	void place_wall();
+	bool is_placing_wall() const;
+	// the cells of a wall from where the mouse went down to where it is
+	std::vector<sim::Vec2> find_wall_places() const;
+	void find_walls();
+	// which piece connects it to its neighbors, and how it is turned
+	std::pair<uint32_t, float> get_wall_look(int64_t x, int64_t y) const;
 	void run_ticks(float seconds);
 	// throws a std::runtime_error if it leads to a different game
 	void resume(const sim::Replay& saved_game);
@@ -114,6 +125,7 @@ private:
 	void save_game();
 	void update_instances(float seconds);
 	void add_ghost();
+	void add_ghost_at(sim::Vec2 place);
 	// none if the type looks the same in all of them
 	std::optional<uint32_t> get_epoch(uint32_t type, sim::PlayerId player) const;
 	uint32_t get_look(const sim::Entity& entity, std::size_t id) const;

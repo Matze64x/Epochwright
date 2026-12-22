@@ -209,7 +209,7 @@ void World::move(Entity& entity)
 	Fixed distance = get_length(way);
 	if (is_last && distance <= type.speed)
 	{
-		if (can_stand_at(type, entity.waypoint)) entity.position = entity.waypoint;
+		if (can_stand_at(entity, entity.waypoint)) entity.position = entity.waypoint;
 		stop(entity);
 		return;
 	}
@@ -236,10 +236,10 @@ void World::move(Entity& entity)
 	entity.facing = turn(entity.facing, direction, type.turn_rate);
 	const Fixed step = std::min(distance, type.speed * std::max(dot(entity.facing, direction), Fixed()));
 	const Vec2 position = entity.position + direction * step;
-	if (can_stand_at(type, position)) entity.position = position;
+	if (can_stand_at(entity, position)) entity.position = position;
 	// along the obstacle
-	else if (can_stand_at(type, {position.x, entity.position.y})) entity.position.x = position.x;
-	else if (can_stand_at(type, {entity.position.x, position.y})) entity.position.y = position.y;
+	else if (can_stand_at(entity, {position.x, entity.position.y})) entity.position.x = position.x;
+	else if (can_stand_at(entity, {entity.position.x, position.y})) entity.position.y = position.y;
 }
 
 // Pushes those apart that stand too close, if one of them moves.
@@ -284,15 +284,28 @@ void World::separate_entities()
 		if (push == Vec2()) continue;
 		if (get_length(push) > max_push) push = normalize(push) * max_push;
 		Entity& entity = entities[id];
-		if (can_stand_at(get_type(entity), entity.position + push)) entity.position += push;
+		if (can_stand_at(entity, entity.position + push)) entity.position += push;
 	}
 }
 
-bool World::can_stand_at(const EntityType& type, Vec2 position) const
+bool World::can_stand_at(const Entity& entity, Vec2 position) const
 {
+	const EntityType& type = get_type(entity);
 	const std::optional<CellIndex> cell = grid.find_cell(position);
 	if (!cell) return false;
 	if (type.medium == Medium::Air) return true;
-	return grid.is_free(position.x.floor(), position.y.floor(), get_terrain(type.medium));
+	if (!grid.is_free(position.x.floor(), position.y.floor(), get_terrain(type.medium))) return false;
+	return std::ranges::none_of(gates, [&](EntityId id)
+	{
+		const Entity& gate = entities[id];
+		if (!gate.is_alive || !are_enemies(entity.player, gate.player)) return false;
+		const Fixed extent = Fixed::from_ratio(rules.types[gate.type].size, 2);
+		const Vec2 offset = position - gate.position;
+		const bool is_inside = offset.x >= -extent && offset.x < extent && offset.y >= -extent && offset.y < extent;
+		if (!is_inside) return false;
+		// whoever stood there already can leave
+		const Vec2 old_offset = entity.position - gate.position;
+		return !(old_offset.x >= -extent && old_offset.x < extent && old_offset.y >= -extent && old_offset.y < extent);
+	});
 }
 } // namespace sim

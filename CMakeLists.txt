@@ -36,6 +36,8 @@ FetchContent_MakeAvailable(glm)
 add_library(engine_options INTERFACE)
 if (MSVC)
 	target_compile_options(engine_options INTERFACE /W4 /permissive- /utf-8)
+	# relinking incrementally after a library changed often fails with LNK1235
+	target_link_options(engine_options INTERFACE /INCREMENTAL:NO)
 else()
 	target_compile_options(engine_options INTERFACE -Wall -Wextra -Wpedantic -Wconversion)
 	# constructor parameters may be named like the members they initialize, which only GCC would warn about

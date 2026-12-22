@@ -70,6 +70,8 @@ struct EntityType
 	// what workers can bring to it
 	std::array<bool, resource_count> accepts{};
 	uint32_t population = 0;
+	// whether a player can only have one of them at a time
+	bool is_unique = false;
 };
 
 // what a building trains or a worker builds, or the next epoch

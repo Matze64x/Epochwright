@@ -26,7 +26,7 @@ uint64_t hash_setup(const Setup& setup)
 		hash.add(uint64_t(type.medium));
 		for (const Fixed value : {type.speed, type.turn_rate, type.radius, type.attack_range, type.sight_range}) hash.add(value);
 		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population}) hash.add(value);
-		for (const bool value : {type.is_obstacle, type.is_building, type.is_worker}) hash.add(value);
+		for (const bool value : {type.is_obstacle, type.is_building, type.is_worker, type.is_unique}) hash.add(value);
 		for (const uint32_t value : type.armor) hash.add(value);
 		for (const bool value : type.accepts) hash.add(value);
 		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
@@ -143,7 +143,13 @@ bool World::can_afford(PlayerId player, const Tech& tech) const
 bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const
 {
 	const uint32_t epoch = players[player].epoch;
-	return epoch >= tech.first_epoch && epoch <= tech.last_epoch && std::ranges::contains(tech.producers, producer_type);
+	if (epoch < tech.first_epoch || epoch > tech.last_epoch || !std::ranges::contains(tech.producers, producer_type)) return false;
+	if (!tech.type || !rules.types[*tech.type].is_unique) return true;
+	return std::ranges::none_of(entities, [&](const Entity& entity)
+	{
+		if (!entity.is_alive || entity.player != player) return false;
+		return entity.type == tech.type || std::ranges::any_of(entity.queue, [&](uint32_t queued) { return rules.techs[queued].type == tech.type; });
+	});
 }
 
 Vec2 World::align_building(const EntityType& type, Vec2 position)

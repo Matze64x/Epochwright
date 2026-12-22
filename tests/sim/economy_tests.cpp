@@ -178,3 +178,18 @@ TEST_CASE("docks are built on the coast")
 	REQUIRE(world.get_entities().size() == 3);
 	CHECK(world.get_entities()[2].ticks_to_build == 0);
 }
+
+TEST_CASE("something unique can't be trained again while it is queued or alive")
+{
+	sim::Setup setup = make_town();
+	setup.rules.types[worker].is_unique = true;
+	World world(std::move(setup));
+	const sim::TrainCommand train{.player = 1, .building = 0, .tech = train_worker};
+	run(world, {train, train}, 1);
+	CHECK(world.get_entities()[0].queue.size() == 1);
+	CHECK(get_amount(world, Resource::Food) == 150);
+	run(world, {}, 30);
+	REQUIRE(world.get_entities().size() == 2);
+	run(world, {train}, 1);
+	CHECK(world.get_entities()[0].queue.empty());
+}

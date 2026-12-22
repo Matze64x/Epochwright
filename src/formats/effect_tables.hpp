@@ -11,8 +11,9 @@ namespace formats
 // something that happens in a game, such as reaching an epoch, from db/dbevents.dat (see docs/formats/dat.md)
 struct EventEntry
 {
-	// empty for unused entries
 	std::string name;
+	// its position in the table, with the unused entries, which are left out
+	uint32_t index;
 	// EffectEntry::number of what it changes
 	std::vector<uint32_t> effects;
 };

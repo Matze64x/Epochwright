@@ -53,6 +53,11 @@ uint64_t hash_setup(const Setup& setup)
 		for (const uint32_t cost : tech.costs) hash.add(cost);
 		for (const uint32_t value : {tech.ticks, tech.first_epoch, tech.last_epoch}) hash.add(value);
 		for (const uint32_t producer : tech.producers) hash.add(producer);
+		for (const Upgrade& upgrade : tech.upgrades)
+		{
+			hash.add(upgrade.old_type);
+			hash.add(upgrade.new_type);
+		}
 	}
 	for (const std::vector<uint32_t>& row : setup.rules.family_percentages)
 	{
@@ -88,8 +93,16 @@ uint64_t hash_setup(const Setup& setup)
 
 World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.rules), grid(setup.map_size, setup.terrain), heights(setup.heights), is_producer(setup.rules.types.size())
 {
+	old_types.resize(rules.types.size());
 	for (const Tech& tech : rules.techs)
 	{
+		for (const Upgrade& upgrade : tech.upgrades)
+		{
+			if (upgrade.old_type >= rules.types.size() || upgrade.new_type >= rules.types.size()) throw std::invalid_argument("A tech upgrades an unknown type");
+			// this rules out circles as well
+			if (upgrade.old_type == upgrade.new_type || old_types[upgrade.new_type] || get_first_type(upgrade.old_type) == upgrade.new_type) throw std::invalid_argument("The upgrades contradict each other");
+			old_types[upgrade.new_type] = upgrade.old_type;
+		}
 		if (tech.type && *tech.type >= rules.types.size()) throw std::invalid_argument("A tech creates an unknown type");
 		for (const uint32_t producer : tech.producers)
 		{
@@ -113,6 +126,12 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 			if (type >= rules.types.size()) throw std::invalid_argument("A civilization has a bonus for an unknown type");
 			if (bonus.cost_reduction > 100 || bonus.time_reduction > 100) throw std::invalid_argument("A civilization saves more than everything");
 			update_type(id, type);
+		}
+		// whoever starts later has done what was there before
+		for (const Tech& tech : rules.techs)
+		{
+			if (tech.first_epoch > player.epoch) continue;
+			for (const Upgrade& upgrade : tech.upgrades) players[id].upgraded_types.emplace(upgrade.old_type, upgrade.new_type);
 		}
 	}
 	first_in_cell.resize(grid.get_cell_count() + 1);
@@ -219,6 +238,50 @@ void World::update_type(PlayerId player, uint32_t index)
 	player_types[player][index] = std::move(improved);
 }
 
+uint32_t World::get_first_type(uint32_t type) const
+{
+	while (old_types[type]) type = *old_types[type];
+	return type;
+}
+
+uint32_t World::get_current_type(PlayerId player, uint32_t type) const
+{
+	const std::map<uint32_t, uint32_t>& upgraded_types = players[player].upgraded_types;
+	for (auto upgrade = upgraded_types.find(type); upgrade != upgraded_types.end(); upgrade = upgraded_types.find(type)) type = upgrade->second;
+	return type;
+}
+
+void World::do_upgrades(PlayerId player_id, const Tech& tech)
+{
+	Player& player = players[player_id];
+	for (const Upgrade& upgrade : tech.upgrades)
+	{
+		player.upgraded_types.emplace(upgrade.old_type, upgrade.new_type);
+		// the new ones are as good as the old ones were
+		if (const auto old_levels = player.improvement_levels.find(upgrade.old_type); old_levels != player.improvement_levels.end())
+		{
+			const std::array<uint8_t, stat_count> levels = old_levels->second;
+			std::array<uint8_t, stat_count>& new_levels = player.improvement_levels[upgrade.new_type];
+			std::ranges::transform(levels, new_levels, new_levels.begin(), [](uint8_t a, uint8_t b) { return std::max(a, b); });
+			update_type(player_id, upgrade.new_type);
+		}
+		for (Entity& entity : entities)
+		{
+			if (!entity.is_alive || entity.player != player_id || entity.type != upgrade.old_type) continue;
+			const EntityType& old_type = get_type(entity);
+			const EntityType& new_type = get_type(player_id, upgrade.new_type);
+			update_obstacle(entity, false);
+			player.population += new_type.population - old_type.population;
+			// as badly hurt as before
+			if (old_type.hit_points > 0) entity.hit_points = std::max(uint32_t(uint64_t(entity.hit_points) * new_type.hit_points / old_type.hit_points), 1u);
+			entity.attacks_left = new_type.ammunition - std::min(old_type.ammunition - std::min(entity.attacks_left, old_type.ammunition), new_type.ammunition);
+			max_radius = std::max(max_radius, new_type.radius);
+			entity.type = upgrade.new_type;
+			update_obstacle(entity, true);
+		}
+	}
+}
+
 const Bonus* World::find_bonus(PlayerId player, const Tech& tech) const
 {
 	if (!tech.type) return nullptr;
@@ -311,7 +374,12 @@ bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_ty
 {
 	const uint32_t epoch = players[player].epoch;
 	if (epoch < tech.first_epoch || epoch > tech.last_epoch || !std::ranges::contains(tech.producers, producer_type)) return false;
-	if (!tech.type || !rules.types[*tech.type].is_unique) return true;
+	const std::map<uint32_t, uint32_t>& upgraded_types = players[player].upgraded_types;
+	const auto is_current = [&](uint32_t type) { return !upgraded_types.contains(type) && (!old_types[type] || upgraded_types.contains(*old_types[type])); };
+	if (!tech.upgrades.empty()) return std::ranges::any_of(tech.upgrades, [&](const Upgrade& upgrade) { return is_current(upgrade.old_type); });
+	if (!tech.type) return true;
+	if (!is_current(*tech.type)) return false;
+	if (!rules.types[*tech.type].is_unique) return true;
 	return std::ranges::none_of(entities, [&](const Entity& entity)
 	{
 		if (!entity.is_alive || entity.player != player) return false;
@@ -414,6 +482,11 @@ uint64_t World::get_hash() const
 			for (const uint8_t level : levels) hash.add(level);
 		}
 		for (const uint32_t amount : player.resources) hash.add(amount);
+		for (const auto& [old_type, new_type] : player.upgraded_types)
+		{
+			hash.add(old_type);
+			hash.add(new_type);
+		}
 		// games without cheats keep the hashes that they had before there were any
 		if (player.works_fast) hash.add(true);
 	}

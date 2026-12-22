@@ -1,6 +1,7 @@
 #include "app/game_setup.hpp"
 
 #include <algorithm>
+#include <set>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -277,13 +278,60 @@ GameRules::GameRules(const GameData& data)
 			if (rules.types[i].is_building && std::ranges::all_of(rules.types[i].accepts, std::identity()) && !std::ranges::contains(producers, i)) producers.push_back(i);
 		}
 	}
-	replace_old_versions(data);
 	add_gates(data);
+	add_upgrades(data);
+	replace_old_versions(data);
 	remove_useless_buildings();
 	civilizations = make_civilizations(data, rules);
 }
 
-// The original upgrades those that exist. Here, only the newest ones can be built.
+// An upgrade's event tells what it replaces with what.
+void GameRules::add_upgrades(const GameData& data)
+{
+	const auto find_type = [&](uint32_t object_id) -> std::optional<uint32_t>
+	{
+		const auto type = types_by_object_id.find(object_id);
+		if (type == types_by_object_id.end() || !std::ranges::contains(rules.techs, std::optional(type->second), &sim::Tech::type)) return std::nullopt;
+		return type->second;
+	};
+	std::set<uint32_t> new_types;
+	for (const formats::TechEpoch& epoch : data.epochs)
+	{
+		for (const formats::TechEntry& entry : epoch.techs)
+		{
+			if (entry.object_id || !entry.event_index || entry.name.empty()) continue;
+			const auto event = std::ranges::find(data.events, *entry.event_index, &formats::EventEntry::index);
+			if (event == data.events.end()) continue;
+			sim::Tech tech{
+				.type = std::nullopt,
+				.costs = {entry.costs.food, entry.costs.wood, entry.costs.stone, entry.costs.gold, entry.costs.iron},
+				.ticks = to_ticks(double(entry.duration_ms) / 1000.0),
+				.first_epoch = entry.first_epoch,
+				.last_epoch = entry.last_epoch,
+				.producers = {}
+			};
+			// the only one is unused
+			if (std::ranges::all_of(tech.costs, [](uint32_t cost) { return cost == 0; })) continue;
+			for (const uint32_t number : event->effects)
+			{
+				const auto effect = std::ranges::find(data.effects, number, &formats::EffectEntry::number);
+				if (effect == data.effects.end() || effect->kind != formats::EffectKind::Replacement) continue;
+				const std::optional<uint32_t> old_type = find_type(effect->object_id);
+				const std::optional<uint32_t> new_type = find_type(effect->value);
+				if (old_type && new_type && rules.types[*old_type].size == rules.types[*new_type].size && new_types.insert(*new_type).second) tech.upgrades.push_back({.old_type = *old_type, .new_type = *new_type});
+			}
+			for (const uint32_t producer : entry.producer_ids)
+			{
+				if (const auto type = types_by_object_id.find(producer); type != types_by_object_id.end()) tech.producers.push_back(type->second);
+			}
+			if (tech.upgrades.empty() || tech.producers.empty()) continue;
+			rules.techs.push_back(std::move(tech));
+			techs.push_back(&entry);
+		}
+	}
+}
+
+// For what is replaced without an upgrade: only the newest one can be built.
 void GameRules::replace_old_versions(const GameData& data)
 {
 	const auto replace = [&](std::size_t old_tech, std::size_t new_tech)
@@ -304,20 +352,9 @@ void GameRules::replace_old_versions(const GameData& data)
 		if (effect.kind != formats::EffectKind::Replacement) continue;
 		const std::optional<std::size_t> old_tech = find_tech(effect.object_id);
 		const std::optional<std::size_t> new_tech = find_tech(effect.value);
+		const auto is_upgrade = [&](const sim::Upgrade& upgrade) { return new_tech && upgrade.new_type == rules.techs[*new_tech].type; };
+		if (std::ranges::any_of(rules.techs, [&](const sim::Tech& tech) { return std::ranges::any_of(tech.upgrades, is_upgrade); })) continue;
 		if (old_tech && new_tech) replace(*old_tech, *new_tech);
-	}
-	// the names tell for those that the effects leave out
-	constexpr std::array<std::string_view, 5> lines{"b Tower -", "b Wall -", "Fishing Boat", "Fishing boat", "Transport -"};
-	for (const std::string_view line : lines)
-	{
-		std::optional<std::size_t> previous;
-		// they are sorted by their first epoch
-		for (std::size_t i = 0; i < techs.size(); i++)
-		{
-			if (!techs[i]->name.contains(line)) continue;
-			if (previous) replace(*previous, i);
-			previous = i;
-		}
 	}
 }
 

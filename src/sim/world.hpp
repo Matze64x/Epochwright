@@ -115,6 +115,8 @@ struct Player
 	bool works_fast = false;
 	// by type, how often each stat was improved
 	std::map<uint32_t, std::array<uint8_t, stat_count>> improvement_levels;
+	// what its types were upgraded to
+	std::map<uint32_t, uint32_t> upgraded_types;
 };
 
 struct Setup
@@ -170,6 +172,8 @@ public:
 	bool can_afford(PlayerId player, const Resources& costs) const;
 	// that the player's epoch allows it and that this type offers it
 	bool is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const;
+	// what the player has of this type now, after all upgrades
+	uint32_t get_current_type(PlayerId player, uint32_t type) const;
 	// whether a building fits there; the position has to be from align_building()
 	bool can_build_at(const EntityType& type, Vec2 position) const;
 	// what the next level costs, or none if there is none
@@ -211,6 +215,8 @@ private:
 	std::vector<EntityId> gates;
 	// by player and type; none for players whose types are those of the rules
 	std::vector<std::vector<EntityType>> player_types;
+	// by type, what has to be upgraded to get it
+	std::vector<std::optional<uint32_t>> old_types;
 	// by type, whether anything can be trained there
 	std::vector<bool> is_producer;
 	bool has_grid_changed = false;
@@ -223,6 +229,8 @@ private:
 
 	// world.cpp
 	void update_type(PlayerId player, uint32_t type);
+	void do_upgrades(PlayerId player, const Tech& tech);
+	uint32_t get_first_type(uint32_t type) const;
 	const Bonus* find_bonus(PlayerId player, const Tech& tech) const;
 	EntityId add_entity(uint32_t type, PlayerId player, Vec2 position, Vec2 facing);
 	void remove_entity(EntityId id);

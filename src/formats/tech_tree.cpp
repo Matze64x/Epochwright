@@ -11,6 +11,7 @@ constexpr std::size_t fixed_byte_size = 264;
 constexpr std::size_t id_offset = 104;
 constexpr std::size_t first_epoch_offset = 108;
 constexpr std::size_t last_epoch_offset = 112;
+constexpr std::size_t event_offset = 116;
 constexpr std::size_t wood_offset = 124;
 constexpr std::size_t stone_offset = 128;
 constexpr std::size_t gold_offset = 136;
@@ -38,6 +39,8 @@ TechEntry read_tech(ByteReader& reader)
 	// research has either of the two
 	const uint32_t object_id = read_u32_at(object_id_offset);
 	if (object_id != 0 && object_id != 0xffffffff) tech.object_id = object_id;
+	const uint32_t event_index = read_u32_at(event_offset);
+	if (event_index != 0 && event_index != 0xffffffff) tech.event_index = event_index;
 	tech.button_id = read_u32_at(button_id_offset);
 	// one at a time, so that a wrong count runs into the end of the data instead of allocating memory for it
 	const uint32_t producer_count = reader.read_u32();

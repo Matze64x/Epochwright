@@ -409,10 +409,13 @@ void World::update_building(EntityId id)
 	if (player.works_fast) entities[id].queue_ticks = ticks;
 	else if (entities[id].queue_ticks < ticks) entities[id].queue_ticks++;
 	if (entities[id].queue_ticks < ticks) return;
-	if (!tech.type) player.epoch++;
+	if (tech.advances_epoch()) player.epoch++;
+	else if (!tech.type) do_upgrades(player_id, tech);
 	else
 	{
-		const EntityType& type = rules.types[*tech.type];
+		// it may have been upgraded meanwhile
+		const uint32_t type_index = get_current_type(player_id, *tech.type);
+		const EntityType& type = rules.types[type_index];
 		if (player.population + type.population > get_max_population(player_id))
 		{
 			// what needs no room goes first
@@ -437,7 +440,7 @@ void World::update_building(EntityId id)
 		}
 		else if (!grid.find_cell(position)) position = building.position;
 		const std::optional<Vec2> rally_point = building.rally_point;
-		const EntityId unit = add_entity(*tech.type, player_id, position, direction == Vec2() ? Vec2{Fixed::from_int(1), Fixed()} : direction);
+		const EntityId unit = add_entity(type_index, player_id, position, direction == Vec2() ? Vec2{Fixed::from_int(1), Fixed()} : direction);
 		if (rally_point)
 		{
 			set_order(entities[unit], Order::Move);

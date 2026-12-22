@@ -492,7 +492,8 @@ std::optional<UiImage> Hud::find_icon(uint32_t tech, uint32_t epoch)
 	const std::optional<uint32_t> new_button = type ? find_new_button(*type, epoch) : std::nullopt;
 	const auto button = std::ranges::find(buttons, new_button.value_or(rules.techs[tech]->button_id), &formats::ButtonEntry::id);
 	if (button != buttons.end() && !button->texture_path.empty() && !button->texture_path.contains(placeholder_icon)) return ui.find_image(button->texture_path);
-	return type ? find_named_icon(*type) : std::nullopt;
+	const std::vector<sim::Upgrade>& upgrades = rules.rules.techs[tech].upgrades;
+	return type ? find_named_icon(*type) : upgrades.empty() ? std::nullopt : find_named_icon(upgrades[0].new_type);
 }
 
 std::optional<UiImage> Hud::find_type_icon(uint32_t type, uint32_t epoch)
@@ -557,6 +558,12 @@ bool Hud::draw_icon_button(const char* id, const std::optional<UiImage>& image, 
 std::string Hud::get_tech_name(uint32_t tech) const
 {
 	const std::optional<uint32_t>& type = rules.rules.techs[tech].type;
+	if (const std::vector<sim::Upgrade>& upgrades = rules.rules.techs[tech].upgrades; !upgrades.empty())
+	{
+		std::string text;
+		for (const sim::Upgrade& upgrade : upgrades) text += std::format("{}Upgrade {} to {}", text.empty() ? "" : "\n", get_type_name(upgrade.old_type), get_type_name(upgrade.new_type));
+		return text;
+	}
 	return type ? get_type_name(*type) : std::format("Advance to: {}", ui.get_data().get_epoch_name(rules.rules.techs[tech].first_epoch + 1));
 }
 

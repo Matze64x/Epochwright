@@ -46,6 +46,7 @@ struct GameData
 	std::vector<formats::UpgradeEntry> upgrades;
 	std::vector<formats::MusicEntry> music;
 	std::vector<formats::AreaEffectEntry> area_effects;
+	std::vector<formats::EventEntry> events;
 	std::vector<formats::EffectEntry> effects;
 	std::vector<formats::UnitSetEntry> unit_sets;
 	std::vector<formats::BonusGroupEntry> bonus_groups;

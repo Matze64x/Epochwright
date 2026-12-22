@@ -38,6 +38,7 @@ GameData::GameData(const std::filesystem::path& game_directory) : game_directory
 	upgrades = formats::read_upgrade_table(read_file("db/dbupgrade.dat"));
 	music = formats::read_music_table(read_file("db/dbmusic.dat"));
 	area_effects = formats::read_area_effect_table(read_file("db/dbareaeffect.dat"));
+	events = formats::read_event_table(read_file("db/dbevents.dat"));
 	effects = formats::read_effect_table(read_file("db/dbeffects.dat"));
 	unit_sets = formats::read_unit_set_table(read_file("db/dbunitset.dat"));
 	bonus_groups = formats::read_bonus_table(read_file("db/dbcivilization.dat"));
@@ -56,7 +57,6 @@ std::vector<std::byte> GameData::read_file(std::string_view name) const
 void GameData::read_epoch_changes()
 {
 	constexpr std::array<std::string_view, 14> event_names{"Epoch Paleo", "Epoch Stone", "Epoch Copper", "Epoch Bronze", "Epoch Dark", "Epoch Middle Ages", "Epoch Renaissance", "Epoch Imperial", "Epoch Industrial", "Epoch Atomic - WW1", "Epoch Atomic - WW2", "Epoch Atomic - Modern", "Epoch Digital", "Epoch Nano"};
-	const std::vector<formats::EventEntry> events = formats::read_event_table(read_file("db/dbevents.dat"));
 	std::map<uint32_t, EpochChanges> changes;
 	for (const std::string_view name : event_names)
 	{

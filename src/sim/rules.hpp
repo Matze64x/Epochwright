@@ -182,10 +182,17 @@ struct EntityType
 	bool is_wonder = false;
 };
 
-// what a building trains or a worker builds, or the next epoch
+// all that a player has of one type becomes the other one
+struct Upgrade
+{
+	uint32_t old_type = 0;
+	uint32_t new_type = 0;
+};
+
+// what a building trains or a worker builds, an upgrade, or the next epoch
 struct Tech
 {
-	// none advances to the next epoch
+	// what it creates
 	std::optional<uint32_t> type;
 	Resources costs{};
 	uint32_t ticks = 0;
@@ -194,6 +201,10 @@ struct Tech
 	uint32_t last_epoch = 0;
 	// the types that offer it
 	std::vector<uint32_t> producers;
+	// Until a player has done them, only the old types are available, and afterwards only the new ones.
+	std::vector<Upgrade> upgrades{};
+
+	bool advances_epoch() const { return !type && upgrades.empty(); }
 };
 
 struct Rules

@@ -207,8 +207,8 @@ void World::execute(const CheatCommand& command)
 		break;
 	case Cheat::NextEpoch:
 	{
-		const auto is_epoch = [&](uint32_t tech) { return !rules.techs[tech].type; };
-		if (std::ranges::none_of(rules.techs, [&](const Tech& tech) { return !tech.type && tech.first_epoch <= target.epoch && target.epoch <= tech.last_epoch; })) return;
+		const auto is_epoch = [&](uint32_t tech) { return rules.techs[tech].advances_epoch(); };
+		if (std::ranges::none_of(rules.techs, [&](const Tech& tech) { return tech.advances_epoch() && tech.first_epoch <= target.epoch && target.epoch <= tech.last_epoch; })) return;
 		target.epoch++;
 		// it would lead to the one after that
 		for (const EntityId id : buildings)

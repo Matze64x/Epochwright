@@ -16,9 +16,10 @@ std::vector<EventEntry> read_event_table(std::span<const std::byte> data)
 {
 	std::vector<EventEntry> events;
 	ByteReader reader(data);
-	while (reader.get_remaining() > 0)
+	for (uint32_t index = 0; reader.get_remaining() > 0; index++)
 	{
 		EventEntry event;
+		event.index = index;
 		event.name = reader.read_padded_string(name_byte_size);
 		reader.read_u32(); // its number
 		const uint32_t effect_count = reader.read_u32();

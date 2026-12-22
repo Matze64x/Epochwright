@@ -112,6 +112,7 @@ fields, then a count and as many object numbers:
 | 0 | name, 100 bytes with a terminating zero |
 | 104 | tech number |
 | 108, 112 | first and last epoch in which it is available |
+| 116 | position in dbevents of what happens when it is done; 0 or -1 for nothing |
 | 124 | cost in wood |
 | 128 | cost in stone |
 | 136 | cost in gold |
@@ -184,7 +185,7 @@ dbeffects has no count either. Its 2,000 records are 17 numbers, of which 1 is t
 | 15, 20 | its two sounds for orders are the sound 12 |
 | 18, 21 | its two sounds for selecting it are the sound 12 |
 | 17 | its death sounds like the sound 12 |
-| 19 | is replaced by the object 6 |
+| 19 | is replaced by the object 6, in upgrades also what exists already |
 
 In kind 6, field 9 is the position in the table. The other kinds aren't known yet.
 

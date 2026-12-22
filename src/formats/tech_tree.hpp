@@ -34,6 +34,8 @@ struct TechEntry
 	uint32_t duration_ms;
 	// the ObjectEntry::id of what it creates; none for research
 	std::optional<uint32_t> object_id;
+	// the position in the event table of what happens when it is done; none for most of what creates something
+	std::optional<uint32_t> event_index;
 	// its entry in the button table
 	uint32_t button_id;
 	// the ObjectEntry::id of those that offer it, such as the barracks for its soldiers

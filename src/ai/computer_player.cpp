@@ -100,6 +100,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	Overview overview = look_around(world);
 	train_workers(world, overview, commands);
 	advance(world, overview, commands);
+	upgrade(world, overview, commands);
 	build(world, overview, commands);
 	rebalance(world, overview);
 	assign_workers(world, overview, commands);
@@ -188,7 +189,7 @@ std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(c
 	const uint32_t epoch = world.get_players()[player].epoch;
 	for (const Tech& tech : world.get_rules().techs)
 	{
-		if (tech.type || tech.first_epoch != epoch) continue;
+		if (!tech.advances_epoch() || tech.first_epoch != epoch) continue;
 		for (std::size_t i = 0; i < sim::resource_count; i++) goals[i] += tech.costs[i];
 		break;
 	}
@@ -249,7 +250,7 @@ void ComputerPlayer::advance(const World& world, const Overview& overview, std::
 	const std::vector<Tech>& techs = world.get_rules().techs;
 	for (uint32_t i = 0; i < techs.size(); i++)
 	{
-		if (techs[i].type) continue;
+		if (!techs[i].advances_epoch()) continue;
 		for (const EntityId id : overview.buildings)
 		{
 			const Entity& building = world.get_entities()[id];
@@ -268,6 +269,31 @@ void ComputerPlayer::advance(const World& world, const Overview& overview, std::
 					if (techs[i].costs[j] > 0) budget[j] = 0;
 				}
 			}
+			return;
+		}
+	}
+}
+
+// One at a time, of the soldiers that it trains and of what it has.
+void ComputerPlayer::upgrade(const World& world, const Overview& overview, std::vector<Command>& commands)
+{
+	const std::vector<Tech>& techs = world.get_rules().techs;
+	const std::span<const Entity> entities = world.get_entities();
+	const auto is_upgrade = [&](uint32_t tech) { return !techs[tech].upgrades.empty(); };
+	if (std::ranges::any_of(overview.buildings, [&](EntityId id) { return std::ranges::any_of(entities[id].queue, is_upgrade); })) return;
+	const auto is_useful = [&](const sim::Upgrade& upgrade)
+	{
+		const EntityType& type = world.get_rules().types[upgrade.new_type];
+		return (is_soldier(type) && type.medium == sim::Medium::Land && !type.is_unique) || std::ranges::any_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == player && entity.type == upgrade.old_type; });
+	};
+	for (const EntityId id : overview.buildings)
+	{
+		if (!entities[id].queue.empty()) continue;
+		for (uint32_t i = 0; i < techs.size(); i++)
+		{
+			if (!is_upgrade(i) || !world.is_available(player, techs[i], entities[id].type) || !can_pay(world, techs[i]) || std::ranges::none_of(techs[i].upgrades, is_useful)) continue;
+			commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
+			pay(world, techs[i]);
 			return;
 		}
 	}

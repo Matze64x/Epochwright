@@ -38,6 +38,8 @@ TEST_CASE("events have a name and their effects")
 	CHECK(events[0].name == "Epoch Stone");
 	CHECK(events[0].effects == std::vector<uint32_t>{4, 7});
 	CHECK(events[1].effects.empty());
+	CHECK(events[0].index == 0);
+	CHECK(events[1].index == 2);
 	for (const std::size_t size : {std::size_t(50), std::size_t(105), std::size_t(110)}) CHECK_THROWS_AS(formats::read_event_table(std::span(data).first(size)), formats::FormatError);
 }
 

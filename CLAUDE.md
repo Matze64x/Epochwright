@@ -1,7 +1,8 @@
 # CLAUDE.md
 
 A modern engine for Empire Earth (2001) that reads the user's own copy of the game. Windows is the primary target; it is
-developed on Linux. "engine" is a placeholder name.
+developed on Linux. The program is called Epochwright (defined once, at the top of `CMakeLists.txt`); within the code, it is just
+the engine.
 
 ## Ground rules
 
@@ -55,7 +56,7 @@ ctest --preset debug
 The first build compiles Slang and takes several minutes; later ones are fast. To check rendering without watching:
 
 ```sh
-./build/debug/src/app/engine --validation --frames 60 --screenshot .claude/scratchpad/frame.ppm \
+./build/debug/src/app/epochwright --validation --frames 60 --screenshot .claude/scratchpad/frame.ppm \
 	--game <directory with Data/> --model bld_barracks_08
 ```
 
@@ -68,7 +69,7 @@ no sanitizers with MSVC. Without the Vulkan SDK, `VK_ADD_LAYER_PATH` must point 
 To see how the computer plays without watching, let it play against itself; the last number makes it a demo:
 
 ```sh
-./build/release/src/app/engine --simulate 1800 --map skirmish:1,0,70,2,0,0,1,1
+./build/release/src/app/epochwright --simulate 1800 --map skirmish:1,0,70,2,0,0,1,1
 ```
 
 `--input <file>` plays mouse and keyboard events and takes screenshots at given frames (see `input_script.hpp`), to check the

@@ -7,8 +7,7 @@
 namespace app
 {
 const char* const usage =
-	"Usage: engine [options]\n"
-	"Without options, it shows the main menu.\n"
+	"Without options, the program shows the main menu. Options:\n"
 	"  --game <directory>   where the game is installed, instead of the one that the program found or was told\n"
 	"  --model <name>       browse the game's models instead, starting with this one\n"
 	"  --map <name>         start on the map of the scenario whose name contains <name>, or a skirmish as it is called in replays:\n"

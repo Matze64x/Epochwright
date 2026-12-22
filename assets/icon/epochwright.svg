@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+	<rect x="8" y="8" width="240" height="240" rx="52" fill="#2b3a4d"/>
+	<!-- the first epoch: a point of knapped flint -->
+	<path d="M128 26L104 60L90 88L76 124L70 160L82 190L102 202L108 228H128Z" fill="#a89b88"/>
+	<path d="M128 26L104 60L113 84L90 88L109 118L76 124L105 152L70 160L107 176L82 190L102 202L108 228H128Z" fill="#776c5d"/>
+	<!-- the last one: a rocket -->
+	<path d="M128 26Q174 72 174 142V182H128Z" fill="#eef1f5"/>
+	<path d="M174 132L206 178V210L174 184Z" fill="#e8623f"/>
+	<path d="M128 182H166L158 204H128Z" fill="#8b98a8"/>
+	<path d="M128 204H152Q150 226 128 240Z" fill="#ffb547"/>
+	<path d="M128 86A23 23 0 0 1 128 132Z" fill="#35a4dc"/>
+</svg>

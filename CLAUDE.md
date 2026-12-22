@@ -16,7 +16,7 @@ developed on Linux. "engine" is a placeholder name.
 ## Committing
 
 Claude commits here on its own: one self-contained, working change per commit. Pushing to `origin` is allowed, for this repo
-(`master`) and for the vkte submodule (`engine` only, below). Push the submodule first, so that its pinned commit exists.
+(`master`) and for the vkte submodule (`ee_engine` only, below). Push the submodule first, so that its pinned commit exists.
 
 ## Structure
 
@@ -34,7 +34,7 @@ deterministic: fixed tick, no floating point, no rendering, no wall clock.
 
 ## vkte
 
-Gaps in vkte are fixed directly in the submodule, on its branch `engine`, one commit per change. The user ports them to vkte's
+Gaps in vkte are fixed directly in the submodule, on its branch `ee_engine`, one commit per change. The user ports them to vkte's
 `master` later; never push to that branch. Existing behavior stays the default, since other apps use vkte.
 
 ## Building and checking

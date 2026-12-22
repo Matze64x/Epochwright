@@ -37,7 +37,11 @@ uint64_t hash_setup(const Setup& setup)
 		for (const bool value : type.accepts) hash.add(value);
 		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
 		hash.add(type.improvement ? uint64_t(*type.improvement) + 1 : 0);
-		for (const bool value : {type.converts, type.is_house, type.is_gate, type.is_wonder, type.rearms}) hash.add(value);
+		for (const bool value : {type.converts, type.is_house, type.is_gate, type.is_wonder, type.is_plane}) hash.add(value);
+		for (const uint32_t value : {type.flight_ticks, type.hangar_capacity})
+		{
+			if (value > 0) hash.add(value);
+		}
 		for (const Aura& aura : type.auras)
 		{
 			hash.add(uint64_t(aura.kind));
@@ -158,6 +162,7 @@ void World::tick(std::span<const Command> commands)
 	{
 		entities[id].previous_position = entities[id].position;
 		entities[id].previous_facing = entities[id].facing;
+		entities[id].previous_altitude = entities[id].altitude;
 	}
 	for (const Command& command : commands) std::visit([this](const auto& c) { execute(c); }, command);
 	// those that are added meanwhile start with the next tick
@@ -165,7 +170,15 @@ void World::tick(std::span<const Command> commands)
 	const std::size_t building_count = buildings.size();
 	for (std::size_t i = 0; i < movable_count; i++)
 	{
-		if (entities[movable_entities[i]].is_on_map()) update_unit(movable_entities[i]);
+		const EntityId id = movable_entities[i];
+		if (!entities[id].is_on_map()) continue;
+		// aircraft carriers
+		if (get_type(entities[id]).hangar_capacity > 0)
+		{
+			update_hangar(id);
+			update_production(id);
+		}
+		update_unit(id);
 	}
 	for (std::size_t i = 0; i < building_count; i++)
 	{
@@ -174,7 +187,7 @@ void World::tick(std::span<const Command> commands)
 	for (std::size_t i = 0; i < movable_count; i++)
 	{
 		Entity& entity = entities[movable_entities[i]];
-		if (entity.is_on_map() && entity.is_moving) move(entity);
+		if (entity.is_on_map() && entity.is_moving && !get_type(entity).is_plane) move(entity);
 	}
 	remove_dead();
 	separate_entities();
@@ -233,6 +246,7 @@ void World::update_type(PlayerId player, uint32_t index)
 	improved.ticks_between_attacks = type.ticks_between_attacks * 100 / (100 + bonus.attack_rate);
 	improved.splash_radius = type.splash_radius * get_ratio(bonus.splash_radius);
 	improved.ammunition = add_bonus(type.ammunition, bonus.ammunition);
+	improved.flight_ticks = add_bonus(type.flight_ticks, bonus.ammunition);
 	improved.ticks_to_rearm = type.ticks_to_rearm * 100 / (100 + bonus.ammunition);
 	if (player_types[player].empty()) player_types[player] = rules.types;
 	player_types[player][index] = std::move(improved);
@@ -514,7 +528,13 @@ uint64_t World::get_hash() const
 		hash.add(entity.revenge_ticks);
 		hash.add(entity.attacks_left);
 		hash.add(entity.rearm_ticks);
-		hash.add(entity.is_rearming);
+		hash.add(entity.is_going_home);
+		if (get_type(entity).is_plane)
+		{
+			for (const Fixed value : {entity.altitude, entity.phase_distance}) hash.add(value);
+			for (const uint32_t value : {uint32_t(entity.flight_phase), entity.flight_ticks_left, uint32_t(entity.is_breaking_off), entity.home ? *entity.home + 1 : 0}) hash.add(value);
+		}
+		if (entity.launch_ticks > 0) hash.add(entity.launch_ticks);
 		hash.add(entity.carried_resource ? uint64_t(*entity.carried_resource) + 1 : 0);
 		hash.add(entity.carried_amount);
 		hash.add(entity.is_returning);
@@ -557,6 +577,7 @@ EntityId World::add_entity(uint32_t type_index, PlayerId player, Vec2 position, 
 	entity.hit_points = type.hit_points;
 	entity.resource_left = type.resource_amount;
 	entity.attacks_left = type.ammunition;
+	entity.flight_ticks_left = type.flight_ticks;
 	entity.destination = position;
 	entity.waypoint = position;
 	entities.push_back(std::move(entity));

@@ -3,6 +3,7 @@ add_library(sim STATIC
 	command.hpp
 	commands.cpp
 	fixed.hpp
+	flight.cpp
 	formation.cpp
 	formation.hpp
 	hash.hpp
@@ -14,6 +15,7 @@ add_library(sim STATIC
 	replay.cpp
 	replay.hpp
 	rules.hpp
+	turn.hpp
 	world.cpp
 	world.hpp
 )

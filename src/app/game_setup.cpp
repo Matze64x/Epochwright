@@ -167,15 +167,20 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 	}
 	// one for each of its cells
 	if (is_building && type.resource) type.max_workers = object.tile_count * object.tile_count;
+	if (object.flight_seconds > 0 && (object.ai_script_name == "Air" || object.ai_script_name == "Bomber"))
+	{
+		type.is_plane = true;
+		type.flight_ticks = to_ticks(object.flight_seconds);
+	}
 	if (object.ai_script_name == "Bomber" && type.damage > 0)
 	{
 		const bool is_nuclear = object.name.contains("BomberNuc");
 		type.ammunition = is_nuclear ? 1 : bombs_per_flight;
 		type.ticks_to_rearm = to_ticks(is_nuclear ? seconds_per_nuclear_bomb : seconds_per_bomb);
 	}
+	if (object.ai_script_name == "Airport" || object.ai_script_name == "Aircraft Carrier") type.hangar_capacity = object.capacity;
 	if (object.ai_script_name == "Airport")
 	{
-		type.rearms = true;
 		type.runway_length = airport_runway_length;
 	}
 	// what grows or lies around can't be attacked

@@ -178,7 +178,7 @@ void GameSounds::play_movement(const sim::World& world, const Listener& listener
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];
-		if (!entity.is_on_map() || !entity.is_moving || entity.player == 0 || !visible_entities[i]) continue;
+		if (!entity.is_on_map() || (!entity.is_moving && !world.get_type(entity).is_plane) || entity.player == 0 || !visible_entities[i]) continue;
 		const formats::GraphicsEntry* const graphics = find_graphics(world, entity);
 		if (!graphics || !graphics->walking_sound) continue;
 		const float gain = 1.0f - glm::length(glm::vec2(to_float(entity.position.x), to_float(entity.position.y)) - listener.position) / (listener.distance * hearing_range);

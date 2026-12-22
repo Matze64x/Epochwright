@@ -74,6 +74,13 @@ void World::execute(const InteractCommand& command)
 			set_order(target, Order::Move);
 			move_to(target, entity.position);
 		}
+		else if (type.is_plane)
+		{
+			if (is_in_hangar(entity) || !is_hangar_for(entity, command.target)) continue;
+			set_order(entity, Order::Idle);
+			entity.is_going_home = true;
+			entity.home = command.target;
+		}
 		else if (!type.is_worker) continue;
 		else if (target.player == command.player && target_type.is_building && (target.ticks_to_build > 0 || target.hit_points < target_type.hit_points)) set_order(entity, Order::Build, command.target);
 		else if (target_type.resource && (target_type.medium == Medium::Water) == (type.medium == Medium::Water) && (target.player == 0 || target.player == command.player)) start_gathering(id, command.target);
@@ -94,7 +101,7 @@ void World::execute(const UnloadCommand& command)
 	for (const EntityId id : select_entities(command.player, command.entities))
 	{
 		Entity& entity = entities[id];
-		if (entity.passengers.empty()) continue;
+		if (entity.passengers.empty() || get_type(entity).hangar_capacity > 0) continue;
 		set_order(entity, Order::Unload);
 		entity.unload_target = target;
 		const std::optional<CellIndex> landing = grid.find_closest_of_kind(target, Terrain::Land);
@@ -128,7 +135,7 @@ void World::execute(const TrainCommand& command)
 	if (!is_available(command.player, tech, building->type) || !can_afford(command.player, get_costs(command.player, tech))) return;
 	if (tech.type && rules.types[*tech.type].is_building) return;
 	// only once at a time
-	if (!tech.type && std::ranges::any_of(buildings, [&](EntityId id) { return entities[id].player == command.player && std::ranges::contains(entities[id].queue, command.tech); })) return;
+	if (!tech.type && std::ranges::any_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == command.player && std::ranges::contains(entity.queue, command.tech); })) return;
 	pay(command.player, get_costs(command.player, tech));
 	building->queue.push_back(command.tech);
 }
@@ -163,7 +170,7 @@ std::vector<EntityId> World::select_entities(PlayerId player, std::span<const En
 	std::vector<EntityId> selected;
 	for (const EntityId id : ids)
 	{
-		if (id < entities.size() && entities[id].is_on_map() && entities[id].player == player && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
+		if (id < entities.size() && (entities[id].is_on_map() || is_in_hangar(entities[id])) && entities[id].player == player && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
 	}
 	std::ranges::sort(selected);
 	const auto duplicates = std::ranges::unique(selected);
@@ -175,7 +182,7 @@ Entity* World::find_building(PlayerId player, EntityId id)
 {
 	if (id >= entities.size()) return nullptr;
 	Entity& entity = entities[id];
-	return entity.is_alive && entity.player == player && get_type(entity).is_building && entity.ticks_to_build == 0 ? &entity : nullptr;
+	return entity.is_alive && entity.player == player && (get_type(entity).is_building || get_type(entity).hangar_capacity > 0) && entity.ticks_to_build == 0 ? &entity : nullptr;
 }
 
 void World::execute(const ImproveCommand& command)

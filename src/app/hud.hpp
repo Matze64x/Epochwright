@@ -46,7 +46,7 @@ public:
 		// clicks on the small map, in cells
 		std::optional<glm::vec2> camera_target;
 		std::optional<glm::vec2> order_target;
-		std::optional<sim::EntityId> selected_entity;
+		std::vector<sim::EntityId> selected_entities;
 		bool wants_idle_worker = false;
 		// why a click did nothing
 		std::optional<std::string> message;

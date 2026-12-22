@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "sim/formation.hpp"
+#include "sim/turn.hpp"
 
 namespace sim
 {
@@ -32,16 +33,6 @@ Terrain get_terrain(Medium medium)
 	return medium == Medium::Water ? Terrain::Water : Terrain::Land;
 }
 
-// A step of the given length on the way from one direction to the other. For small steps, that is an angle in radians.
-Vec2 turn(Vec2 facing, Vec2 target, Fixed step)
-{
-	const Vec2 difference = target - facing;
-	const Fixed distance = get_length(difference);
-	if (distance <= step) return target;
-	// the straight way to a direction behind it leads through the middle, so it turns sideways first
-	if (dot(facing, target) < Fixed()) return normalize(facing + (cross(facing, target) < Fixed() ? -get_left(facing) : get_left(facing)) * step);
-	return normalize(facing + normalize(difference) * step);
-}
 } // namespace
 
 void World::move_group(std::span<const EntityId> group, uint32_t area, Vec2 target)

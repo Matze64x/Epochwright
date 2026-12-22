@@ -30,6 +30,13 @@ enum class Order : uint8_t
 	Unload
 };
 
+enum class FlightPhase : uint8_t
+{
+	Flying,
+	TakingOff,
+	Landing
+};
+
 struct Entity
 {
 	uint32_t type = 0;
@@ -60,8 +67,20 @@ struct Entity
 	// for those with ammunition
 	uint32_t attacks_left = 0;
 	uint32_t rearm_ticks = 0;
-	// goes on with its order when it has all of it again
-	bool is_rearming = false;
+	// For planes. How high it is, where 1 is as high as anything flies.
+	Fixed altitude = Fixed::from_int(1);
+	Fixed previous_altitude = Fixed::from_int(1);
+	FlightPhase flight_phase = FlightPhase::Flying;
+	// since it started to take off
+	Fixed phase_distance;
+	uint32_t flight_ticks_left = 0;
+	// It gets away from its target to come back to it.
+	bool is_breaking_off = false;
+	// To its hangar. It goes on with its order when it has everything again.
+	bool is_going_home = false;
+	std::optional<EntityId> home;
+	// for hangars, until the next one can leave
+	uint32_t launch_ticks = 0;
 
 	// for workers
 	std::optional<Resource> carried_resource;
@@ -79,7 +98,7 @@ struct Entity
 	uint32_t queue_ticks = 0;
 	std::optional<Vec2> rally_point;
 
-	// The transport that it is in. Meanwhile, it isn't on the map and its position means nothing.
+	// The transport or hangar that it is in. Meanwhile, it isn't on the map and its position means nothing.
 	std::optional<EntityId> carrier;
 	std::vector<EntityId> passengers;
 	// where the passengers want to go
@@ -191,6 +210,8 @@ public:
 	// whether one more could work there, or this one does already
 	bool has_room_for_worker(EntityId target, EntityId worker) const;
 	uint32_t count_workers(EntityId target) const;
+	// a plane that gets its orders there and leaves for them
+	bool is_in_hangar(const Entity& entity) const { return entity.is_alive && entity.carrier && get_type(entity).is_plane; }
 	bool can_reach(const Entity& entity, Vec2 position, uint32_t size) const;
 	// The points that a moving unit still goes to, in straight lines; the last one is its destination. Others may push it aside.
 	std::vector<Vec2> get_way(const Entity& entity) const;
@@ -262,9 +283,8 @@ private:
 	void set_order(Entity& entity, Order order, EntityId target = 0);
 	void update_unit(EntityId id);
 	void update_attack(Entity& entity);
-	// returns whether it is busy with that
-	bool update_rearming(Entity& entity);
-	std::optional<EntityId> find_closest_rearming_building(const Entity& entity) const;
+	// returns whether there is nothing to attack anymore, and it does something else
+	bool give_up_lost_target(Entity& entity);
 	// or on another one of the same kind close to it if there is no room; returns whether it found a place
 	bool start_gathering(EntityId worker, EntityId target);
 	void update_gathering(Entity& entity);
@@ -272,6 +292,7 @@ private:
 	void update_boarding(EntityId id);
 	void update_unloading(EntityId id);
 	void update_building(EntityId id);
+	void update_production(EntityId id);
 	bool look_for_enemy(Entity& entity, Fixed range, bool only_units = false);
 	bool can_get_in_range(const Entity& entity, const Entity& target) const;
 	void strike(Entity& attacker, EntityId target);
@@ -289,6 +310,19 @@ private:
 	// of what takes up that many cells in both directions
 	static Vec2 get_first_cell(Vec2 position, uint32_t size);
 	Vec2 find_place_next_to(const Entity& entity, const Entity& target) const;
+
+	// flight.cpp
+	void update_plane(EntityId id);
+	void update_hangar(EntityId id);
+	void consider_going_home(Entity& plane);
+	void attack_from_air(Entity& plane);
+	void take_off(Entity& plane);
+	void fly_to(Entity& plane, Vec2 target);
+	void fly_home(EntityId id);
+	void fly_ahead(Entity& plane, Fixed speed_factor);
+	void park(EntityId plane_id, EntityId hangar_id);
+	bool is_hangar_for(const Entity& plane, EntityId id) const;
+	std::optional<EntityId> find_hangar(const Entity& plane) const;
 
 	// movement.cpp
 	void move_group(std::span<const EntityId> group, uint32_t area, Vec2 target);

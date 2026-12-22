@@ -137,6 +137,8 @@ private:
 	Animator animator;
 	uint32_t selection_model_index;
 	std::vector<render::ModelInstance> instances;
+	// how far each plane leans forwards and sideways, which changes slowly
+	std::map<std::size_t, glm::vec2> plane_angles;
 	// per cell, whether a wall, gate or tower is there
 	std::vector<bool> wall_cells;
 	std::optional<glm::vec2> wall_start;
@@ -196,6 +198,7 @@ private:
 	void select_idle_worker();
 	void draw_saved_games();
 	void update_instances(float seconds);
+	void lean(const sim::Entity& plane, std::size_t id, float seconds, glm::mat4& transform);
 	void add_ghost();
 	void add_ghost_at(uint32_t type, sim::Vec2 place, bool fits);
 	// makes the ground under new buildings flat, as far as they are seen

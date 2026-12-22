@@ -387,6 +387,7 @@ std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId ta
 			if (target.passengers.size() < type.capacity) return FoundOrder{.pointer = Pointer::Board, .target = target_id, .problem = {}};
 			best = FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = "It is full"};
 		}
+		if (own_type.is_plane && target.player == player && type.hangar_capacity > 0 && target.ticks_to_build == 0) return FoundOrder{.pointer = Pointer::Board, .target = target_id, .problem = {}};
 		if (!own_type.is_worker) continue;
 		const bool is_own_building = target.player == player && type.is_building;
 		if (is_own_building && (target.ticks_to_build > 0 || target.hit_points < type.hit_points)) return FoundOrder{.pointer = Pointer::Build, .target = target_id, .problem = {}};
@@ -437,7 +438,7 @@ bool GameView::is_landing(glm::vec2 ground) const
 {
 	const sim::World& world = get_world();
 	const std::optional<sim::CellIndex> cell = world.get_grid().find_cell(to_sim(ground));
-	return cell && world.get_grid().get_terrain(*cell) == sim::Terrain::Land && world.get_type(world.get_entities()[selection[0]]).medium == sim::Medium::Water && std::ranges::any_of(selection, [&](sim::EntityId id) { return !world.get_entities()[id].passengers.empty(); });
+	return cell && world.get_grid().get_terrain(*cell) == sim::Terrain::Land && world.get_type(world.get_entities()[selection[0]]).medium == sim::Medium::Water && std::ranges::any_of(selection, [&](sim::EntityId id) { return !world.get_entities()[id].passengers.empty() && world.get_type(world.get_entities()[id]).capacity > 0; });
 }
 
 void GameView::give_ground_order(glm::vec2 ground, bool attacks)
@@ -458,7 +459,7 @@ void GameView::give_ground_order(glm::vec2 ground, bool attacks)
 
 bool GameView::unload(sim::Vec2 target)
 {
-	const auto has_passengers = [&](sim::EntityId id) { return !get_world().get_entities()[id].passengers.empty(); };
+	const auto has_passengers = [&](sim::EntityId id) { return !get_world().get_entities()[id].passengers.empty() && get_world().get_type(get_world().get_entities()[id]).capacity > 0; };
 	if (std::ranges::none_of(selection, has_passengers)) return false;
 	give_command(sim::UnloadCommand{.player = get_player(), .entities = selection, .target = target});
 	confirm(to_vec2(target), Pointer::Unload);
@@ -778,6 +779,23 @@ void GameView::level_ground()
 	if (has_changed) renderer.update_terrain(terrain);
 }
 
+// into its turns, and up or down while it climbs or lands
+void GameView::lean(const sim::Entity& plane, std::size_t id, float seconds, glm::mat4& transform)
+{
+	constexpr float max_roll = glm::radians(40.0f);
+	constexpr float max_pitch = glm::radians(14.0f);
+	constexpr float changes_per_second = 3.0f;
+	const glm::vec2 previous = to_vec2(plane.previous_facing);
+	const glm::vec2 facing = to_vec2(plane.facing);
+	const float turned = (previous.x * facing.y - previous.y * facing.x) / std::max(to_float(get_world().get_type(plane).turn_rate), 1e-4f);
+	const float climbed = to_float(plane.altitude - plane.previous_altitude);
+	const glm::vec2 goal(climbed > 0.0f ? max_pitch : climbed < 0.0f ? -max_pitch * 0.4f : 0.0f, -std::clamp(turned, -1.0f, 1.0f) * max_roll);
+	glm::vec2& angles = plane_angles[id];
+	angles = glm::mix(angles, goal, std::min(seconds * changes_per_second, 1.0f));
+	transform = glm::rotate(transform, angles.x, glm::vec3(1.0f, 0.0f, 0.0f));
+	transform = glm::rotate(transform, angles.y, glm::vec3(0.0f, 1.0f, 0.0f));
+}
+
 void GameView::update_instances(float seconds)
 {
 	instances.clear();
@@ -830,6 +848,7 @@ void GameView::update_instances(float seconds)
 			const glm::vec2 facing = glm::normalize(glm::mix(to_vec2(entity.previous_facing), to_vec2(entity.facing), blend) + glm::vec2(1e-6f, 0.0f));
 			// the models look along their second axis
 			instance.transform = glm::mat4(glm::vec4(facing.y, -facing.x, 0.0f, 0.0f), glm::vec4(facing, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(get_position(entity), 1.0f));
+			if (type.is_plane) lean(entity, i, seconds, instance.transform);
 		}
 		else if (i < match.scenario.objects.size()) instance.transform = get_transform(match.scenario.objects[i], terrain);
 		else
@@ -851,7 +870,7 @@ void GameView::update_instances(float seconds)
 		}
 		animate(entity, i, *graphics, activity.action, seconds, instance);
 		instances.push_back(instance);
-		drawn_entities[i] = DrawnEntity{.instance = instance, .graphics = graphics, .height = type.medium == sim::Medium::Air ? flight_height : 0.0f, .usual_model = look == activity.look && look != UINT32_MAX && type.is_worker ? models.find(entity.type, UINT32_MAX, epoch).value_or(*model) : *model};
+		drawn_entities[i] = DrawnEntity{.instance = instance, .graphics = graphics, .height = type.medium == sim::Medium::Air ? flight_height * to_float(entity.altitude) : 0.0f, .usual_model = look == activity.look && look != UINT32_MAX && type.is_worker ? models.find(entity.type, UINT32_MAX, epoch).value_or(*model) : *model};
 		if (is_remembered) remembered_entities[i] = drawn_entities[i];
 	}
 	effects.draw(seconds, instances);
@@ -871,6 +890,7 @@ void GameView::add_ring(sim::EntityId id, glm::vec3 color)
 {
 	const sim::Entity& entity = get_world().get_entities()[id];
 	const sim::EntityType& type = get_world().get_type(entity);
+	if (get_world().is_in_hangar(entity)) return;
 	add_ring(get_position(entity), type.size > 0 ? float(type.size) * building_ring_size : to_float(type.radius) * 0.8f + 0.08f, color);
 }
 
@@ -1089,7 +1109,7 @@ void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits)
 void GameView::remove_dead_from_selection()
 {
 	const std::span<const sim::Entity> entities = get_world().get_entities();
-	std::erase_if(selection, [&](sim::EntityId id) { return !entities[id].is_on_map() || !fog.is_visible(id); });
+	std::erase_if(selection, [&](sim::EntityId id) { return !get_world().is_in_hangar(entities[id]) && (!entities[id].is_on_map() || !fog.is_visible(id)); });
 	// those on a ship come back
 	const sim::PlayerId player = get_player();
 	for (std::vector<sim::EntityId>& group : groups) std::erase_if(group, [&](sim::EntityId id) { return !entities[id].is_alive || (match.human && entities[id].player != player); });
@@ -1187,10 +1207,10 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position,
 glm::vec3 GameView::get_position(const sim::Entity& entity) const
 {
 	const glm::vec2 position = glm::mix(to_vec2(entity.previous_position), to_vec2(entity.position), tick_seconds / seconds_per_tick);
-	// ships and planes stay above the water; how high planes fly is up to the simulation later
+	// ships and planes stay above the water
 	const sim::Medium medium = get_world().get_type(entity).medium;
 	const float ground = medium == sim::Medium::Water ? 0.0f : std::max(get_height(position), 0.0f);
-	return {position, medium == sim::Medium::Air ? ground + flight_height : ground};
+	return {position, medium == sim::Medium::Air ? ground + flight_height * glm::mix(to_float(entity.previous_altitude), to_float(entity.altitude), tick_seconds / seconds_per_tick) : ground};
 }
 
 float GameView::get_height(glm::vec2 position) const
@@ -1272,7 +1292,7 @@ void GameView::draw_overlay()
 	if (actions.building_tech) building_tech = actions.building_tech;
 	if (actions.camera_target) camera.look_at(*actions.camera_target);
 	if (actions.order_target && can_command()) give_ground_order(*actions.order_target, ImGui::GetIO().KeyShift);
-	if (actions.selected_entity) selection = {*actions.selected_entity};
+	if (!actions.selected_entities.empty()) selection = actions.selected_entities;
 	if (actions.message) show_message(*actions.message);
 	if (actions.wants_idle_worker) select_idle_worker();
 	CheatWindow::Actions cheat_actions = cheats.draw(get_world(), get_player(), fog.is_enabled());

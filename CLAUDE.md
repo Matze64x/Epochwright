@@ -24,7 +24,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/formats`: parsers for the game's files, without other engine dependencies. Bad data throws `FormatError`, nothing else.
   What a file format looks like is documented in `docs/formats/`.
 - `src/sim`: the state of a game and its rules, without any dependencies. Fixed tick of 20 per second, fixed-point numbers, and
-  every order is a command, so that a replay gives the same state on every machine. The expected hashes in
+  every order is a command, so that a replay gives the same state on every machine. `flight.cpp` is how planes move, which live in
+  hangars; helicopters move like units on land. The expected hashes in
   `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
 - `src/ai`: the computer player. It only sees `sim::World` and only gives commands, so replays don't need it.
 - `src/music`: puts the game's music together from its patterns and plays it with its instruments, without SDL. Only `src/app` knows the

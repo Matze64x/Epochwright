@@ -81,7 +81,7 @@ bool add_bonus(sim::Bonus& bonus, BonusKind kind, uint32_t percentage, const sim
 		return type.hit_points > 0;
 	case BonusKind::Range: add_gain(sim::Stat::Range); return type.attack_range > sim::Fixed() && (type.damage > 0 || type.converts);
 	case BonusKind::Speed: add_gain(sim::Stat::Speed); return type.speed > sim::Fixed();
-	case BonusKind::FlightTime: bonus.ammunition += percentage; return type.ammunition > 0;
+	case BonusKind::FlightTime: bonus.ammunition += percentage; return type.ammunition > 0 || type.flight_ticks > 0;
 	case BonusKind::SplashRadius: bonus.splash_radius += percentage; return type.damage > 0 && type.splash_radius > sim::Fixed();
 	case BonusKind::BuildTime: bonus.time_reduction = std::min(bonus.time_reduction + percentage, 100u); return true;
 	case BonusKind::Costs: bonus.cost_reduction = std::min(bonus.cost_reduction + percentage, 100u); return true;

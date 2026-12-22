@@ -21,6 +21,7 @@ constexpr std::size_t attack_interval_offset = 140;
 constexpr std::size_t splash_radius_offset = 144;
 constexpr std::size_t speed_offset = 148;
 constexpr std::size_t turn_rate_offset = 156;
+constexpr std::size_t flight_seconds_offset = 172;
 constexpr std::size_t weapon_type_offset = 188;
 constexpr std::size_t attack_damage_offset = 192;
 constexpr std::size_t armor_offset = 196;
@@ -84,6 +85,7 @@ std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
 		entry.attack_interval_seconds = read_at(attack_interval_offset).read_f32();
 		entry.speed = read_at(speed_offset).read_f32();
 		entry.turn_rate = read_at(turn_rate_offset).read_f32();
+		entry.flight_seconds = read_at(flight_seconds_offset).read_u32();
 		entry.weapon_type = to_weapon_type(read_at(weapon_type_offset).read_u32());
 		entry.attack_damage = read_at(attack_damage_offset).read_u32();
 		ByteReader armor_reader = read_at(armor_offset);

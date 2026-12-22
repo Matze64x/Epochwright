@@ -64,6 +64,7 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 144 | how far around the target others are hit as well, a float |
 | 148 | speed, a float |
 | 156 | how fast it turns in radians per second, a float; the values are round numbers of degrees |
+| 172 | how many seconds a plane can stay in the air; 0 for helicopters and all others |
 | 188 | weapon type: 0 shock, 1 arrow, 2 pierce, 3 gun, 4 laser, 5 missile; -1 for projectiles |
 | 192 | damage of an attack |
 | 196 | armor against each weapon type, six numbers |

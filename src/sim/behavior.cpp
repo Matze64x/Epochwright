@@ -36,8 +36,6 @@ constexpr Fixed boarding_range = Fixed::from_int(2);
 constexpr Fixed landing_range = Fixed::from_int(4);
 // a unit on the way to a transport looks that often where it is
 constexpr uint64_t ticks_between_boarding_paths = 2 * ticks_per_second;
-// how close to an airport aircraft get new ammunition
-constexpr Fixed rearming_range = Fixed::from_int(3);
 // how much higher one has to stand than the other for it to matter
 constexpr Fixed high_ground_difference = Fixed::from_ratio(1, 4);
 constexpr uint32_t ticks_to_convert = 6 * ticks_per_second;
@@ -55,7 +53,9 @@ void World::set_order(Entity& entity, Order order, EntityId target)
 	entity.next_path_tick = 0;
 	entity.approach_attempts = 0;
 	entity.revenge_ticks = 0;
-	entity.is_rearming = false;
+	entity.is_going_home = false;
+	// where a plane waits
+	if (get_type(entity).is_plane) entity.destination = entity.position;
 	if (order != Order::Gather) entity.is_returning = false;
 }
 
@@ -63,11 +63,15 @@ void World::update_unit(EntityId id)
 {
 	Entity& entity = entities[id];
 	const EntityType& type = get_type(entity);
+	if (type.is_plane)
+	{
+		update_plane(id);
+		return;
+	}
 	if (entity.ticks_until_attack > 0) entity.ticks_until_attack--;
 	if (entity.revenge_ticks > 0) entity.revenge_ticks--;
 	if (!type.auras.empty() && (tick_count + id) % ticks_per_second == 0) heal_around(entity);
 	const bool looks_around = type.damage > 0 && (tick_count + id) % ticks_between_looks == 0;
-	if (type.ammunition > 0 && update_rearming(entity)) return;
 	switch (entity.order)
 	{
 	case Order::Idle:
@@ -101,74 +105,28 @@ void World::update_unit(EntityId id)
 	}
 }
 
-bool World::update_rearming(Entity& entity)
-{
-	const EntityType& type = get_type(entity);
-	if (entity.attacks_left >= type.ammunition || entity.order == Order::Move)
-	{
-		entity.rearm_ticks = 0;
-		if (!std::exchange(entity.is_rearming, false) || entity.order != Order::AttackMove || !entity.attack_move_destination) return false;
-		move_to(entity, *entity.attack_move_destination);
-		return false;
-	}
-	if (entity.order != Order::Idle && !entity.is_rearming && entity.attacks_left > 0) return false;
-	const std::optional<EntityId> base = find_closest_rearming_building(entity);
-	if (!base)
-	{
-		if (entity.attacks_left == 0 && entity.order != Order::Idle) set_order(entity, Order::Idle);
-		return false;
-	}
-	if (get_distance(entity, entities[*base]) <= rearming_range)
-	{
-		if (entity.is_moving) stop(entity);
-		if (++entity.rearm_ticks >= type.ticks_to_rearm)
-		{
-			entity.rearm_ticks = 0;
-			entity.attacks_left++;
-		}
-		// it stays there until it has everything
-		entity.is_rearming = true;
-		return true;
-	}
-	if (entity.attacks_left > 0 && !entity.is_rearming) return false;
-	if (!entity.is_moving || !entity.is_rearming) move_to(entity, entities[*base].position);
-	entity.is_rearming = true;
-	return true;
-}
-
-std::optional<EntityId> World::find_closest_rearming_building(const Entity& entity) const
-{
-	std::optional<EntityId> best;
-	Fixed closest;
-	for (const EntityId id : buildings)
-	{
-		const Entity& building = entities[id];
-		if (!building.is_alive || building.ticks_to_build > 0 || !get_type(building).rearms || players[building.player].team != players[entity.player].team) continue;
-		const Fixed distance = get_distance(entity, building);
-		if (best && distance >= closest) continue;
-		best = id;
-		closest = distance;
-	}
-	return best;
-}
-
-void World::update_attack(Entity& entity)
+bool World::give_up_lost_target(Entity& entity)
 {
 	const EntityType& type = get_type(entity);
 	const Entity& target = entities[entity.target];
 	// it may have been converted meanwhile
 	const bool is_lost = !are_enemies(entity.player, target.player) || (entity.is_target_automatic && entity.revenge_ticks == 0 && get_distance(entity, target) > type.sight_range + Fixed::from_int(3));
-	if (!target.is_on_map() || is_lost)
-	{
-		const std::optional<Vec2> destination = entity.attack_move_destination;
-		if (look_for_enemy(entity, type.sight_range)) return;
-		set_order(entity, Order::Idle);
-		if (!destination) return;
-		entity.order = Order::AttackMove;
-		entity.attack_move_destination = destination;
-		move_to(entity, *destination);
-		return;
-	}
+	if (target.is_on_map() && !is_lost) return false;
+	const std::optional<Vec2> destination = entity.attack_move_destination;
+	if (look_for_enemy(entity, type.sight_range)) return true;
+	set_order(entity, Order::Idle);
+	if (!destination) return true;
+	entity.order = Order::AttackMove;
+	entity.attack_move_destination = destination;
+	move_to(entity, *destination);
+	return true;
+}
+
+void World::update_attack(Entity& entity)
+{
+	if (give_up_lost_target(entity)) return;
+	const EntityType& type = get_type(entity);
+	const Entity& target = entities[entity.target];
 	if (!approach(entity, target, type.attack_range)) return;
 	const Vec2 direction = normalize(target.position - entity.position);
 	if (direction != Vec2()) entity.facing = direction;
@@ -400,8 +358,14 @@ void World::update_building(EntityId id)
 			if (has_target) strike(building, building.target);
 			else if ((tick_count + id) % ticks_between_looks == 0 && !look_for_enemy(building, type.attack_range)) building.order = Order::Idle;
 		}
-		if (building.queue.empty()) return;
 	}
+	if (get_type(entities[id]).hangar_capacity > 0) update_hangar(id);
+	update_production(id);
+}
+
+void World::update_production(EntityId id)
+{
+	if (entities[id].queue.empty()) return;
 	const Tech& tech = rules.techs[entities[id].queue.front()];
 	const PlayerId player_id = entities[id].player;
 	Player& player = players[player_id];
@@ -423,6 +387,21 @@ void World::update_building(EntityId id)
 			const auto next = std::ranges::find_if(queue, [&](uint32_t other) { return !rules.techs[other].type; });
 			if (next == queue.end()) return;
 			std::rotate(queue.begin(), next, next + 1);
+			entities[id].queue_ticks = 0;
+			return;
+		}
+		if (type.is_plane && get_type(entities[id]).hangar_capacity > 0)
+		{
+			// it waits until there is room
+			if (entities[id].passengers.size() >= get_type(entities[id]).hangar_capacity) return;
+			const EntityId plane = add_entity(type_index, player_id, entities[id].position, entities[id].facing);
+			park(plane, id);
+			if (const std::optional<Vec2> rally_point = entities[id].rally_point)
+			{
+				set_order(entities[plane], Order::Move);
+				move_to(entities[plane], *rally_point);
+			}
+			entities[id].queue.erase(entities[id].queue.begin());
 			entities[id].queue_ticks = 0;
 			return;
 		}
@@ -550,7 +529,7 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 	}
 	target.hit_points -= taken;
 	// Whoever has nothing better to do defends itself. Workers go on.
-	if (target_type.speed == Fixed() || !can_attack(target, attacker) || !can_get_in_range(target, attacker)) return;
+	if (target_type.speed == Fixed() || target.is_going_home || !can_attack(target, attacker) || !can_get_in_range(target, attacker)) return;
 	const bool attacks_building = target.order == Order::Attack && target.is_target_automatic && get_type(entities[target.target]).is_building;
 	if (target.order != Order::Idle && target.order != Order::AttackMove && !attacks_building) return;
 	const std::optional<Vec2> destination = target.attack_move_destination;

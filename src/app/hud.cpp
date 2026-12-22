@@ -303,7 +303,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 			const sim::Entity& entity = entities[id];
 			ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % columns) * (icon_size + 8.0f * scale), position.y + float(i / columns) * (icon_size + 8.0f * scale)));
 			const ImVec2 corner = ImGui::GetCursorScreenPos();
-			if (draw_icon_button(std::format("unit{}", id).c_str(), find_type_icon(entity.type, get_epoch(state, entity)), get_type_name(entity.type), icon_size, true)) actions.selected_entity = id;
+			if (draw_icon_button(std::format("unit{}", id).c_str(), find_type_icon(entity.type, get_epoch(state, entity)), get_type_name(entity.type), icon_size, true)) actions.selected_entities = {id};
 			draw_bar(list, ImVec2(corner.x + 2.0f, corner.y + icon_size - 7.0f * scale), ImVec2(icon_size - 4.0f, 5.0f * scale), float(entity.hit_points) / float(std::max(state.world.get_type(entity).hit_points, 1u)), IM_COL32(70, 200, 60, 255));
 		}
 		return;
@@ -332,24 +332,33 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	}
 	if (const uint32_t morale = type.speed > sim::Fixed() ? state.world.get_morale(entity) : 0; morale > 0) add_line(std::format("Morale +{}", morale), dim_text_color);
 	if (type.damage > 0) add_line(std::format("Attack {}", type.damage), dim_text_color);
-	if (type.ammunition > 0) add_line(std::format("Bombs {} / {}{}", entity.attacks_left, type.ammunition, entity.is_rearming ? ", getting new ones" : ""), dim_text_color);
+	if (type.ammunition > 0) add_line(std::format("Bombs {} / {}{}", entity.attacks_left, type.ammunition, entity.is_going_home ? ", going home" : ""), dim_text_color);
+	if (type.is_plane && entity.player == state.player)
+	{
+		if (state.world.is_in_hangar(entity)) add_line("In the hangar. Right-click on the map to send it there.", dim_text_color);
+		else add_line(std::format("Fuel for {} seconds", entity.flight_ticks_left / uint32_t(sim::ticks_per_second)), dim_text_color);
+	}
 	if (type.max_workers > 0 && entity.ticks_to_build == 0) add_line(std::format("Workers {} / {}", state.world.count_workers(state.selection[0]), type.max_workers), dim_text_color);
 	if (entity.carried_amount > 0 && entity.carried_resource) add_line(std::format("Carries {} {}", entity.carried_amount, resource_names[std::size_t(*entity.carried_resource)]), dim_text_color);
 	if (type.resource && type.resource_amount > 0) add_line(std::format("{} {}", entity.resource_left, resource_names[std::size_t(*type.resource)]), dim_text_color);
 	if (entity.ticks_to_build > 0) add_line(std::format("Under construction, {} %", 100 - 100 * uint64_t(entity.ticks_to_build) / entity.total_ticks_to_build), dim_text_color);
-	if (type.capacity > 0 && entity.player == state.player)
+	if ((type.capacity > 0 || type.hangar_capacity > 0) && entity.player == state.player)
 	{
-		add_line(std::format("{} of {} aboard", entity.passengers.size(), type.capacity), dim_text_color);
+		if (type.capacity > 0) add_line(std::format("{} of {} aboard", entity.passengers.size(), type.capacity), dim_text_color);
+		if (type.hangar_capacity > 0) add_line(std::format("{} of {} planes in the hangar", entity.passengers.size(), type.hangar_capacity), dim_text_color);
+		if (type.hangar_capacity > 0 && !entity.passengers.empty() && draw_text_button("All planes", ImVec2(position.x + size.x - 170.0f * scale, position.y), "Selects all planes in this hangar")) actions.selected_entities = entity.passengers;
 		const float passenger_icon = 44.0f * scale;
 		for (std::size_t i = 0; i < entity.passengers.size(); i++)
 		{
 			const sim::Entity& passenger = entities[entity.passengers[i]];
 			ImGui::SetCursorScreenPos(ImVec2(position.x + float(i) * (passenger_icon + 5.0f * scale), position.y + big_icon + 18.0f * scale));
-			draw_icon_button(std::format("passenger{}", i).c_str(), find_type_icon(passenger.type, get_epoch(state, passenger)), get_type_name(passenger.type), passenger_icon, true);
+			const bool is_plane = state.world.is_in_hangar(passenger);
+			const std::string description = get_type_name(passenger.type) + (is_plane ? "\nClick to select it" : "");
+			if (draw_icon_button(std::format("passenger{}", i).c_str(), find_type_icon(passenger.type, get_epoch(state, passenger)), description, passenger_icon, true) && is_plane) actions.selected_entities = {entity.passengers[i]};
 		}
 	}
 	if (entity.queue.empty()) return;
-	const float queue_y = position.y + big_icon + 18.0f * scale;
+	const float queue_y = position.y + big_icon + (entity.passengers.empty() ? 18.0f : 70.0f) * scale;
 	const float queue_icon = 48.0f * scale;
 	for (std::size_t i = 0; i < entity.queue.size(); i++)
 	{
@@ -370,7 +379,8 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 		if (draw_text_button("Cancel", position, "Stops the construction and pays back what isn't built yet")) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0]});
 		return;
 	}
-	const bool is_building = state.world.get_type(first).is_building;
+	// those of a hangar have their own buttons
+	const bool can_unload = !first.passengers.empty() && state.world.get_type(first).hangar_capacity == 0;
 	std::vector<uint32_t> techs;
 	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
 	{
@@ -381,13 +391,13 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	const auto get_height = [&](float icon)
 	{
 		const std::size_t columns = std::size_t(get_columns(icon));
-		return float((techs.size() + columns - 1) / columns) * (icon + 6.0f * scale) + get_improvements_height(first.type, size) + (first.passengers.empty() ? 0.0f : 54.0f * scale);
+		return float((techs.size() + columns - 1) / columns) * (icon + 6.0f * scale) + get_improvements_height(first.type, size) + (can_unload ? 54.0f * scale : 0.0f);
 	};
 	float icon_size = 58.0f * scale;
 	while (icon_size > 30.0f * scale && get_height(icon_size) > size.y) icon_size -= 2.0f * scale;
 	const float step = icon_size + 6.0f * scale;
 	const int columns = get_columns(icon_size);
-	if (!first.passengers.empty())
+	if (can_unload)
 	{
 		if (draw_text_button("Unload", position, "Here, or right-click on land for a ship.\nU unloads where the mouse is.")) actions.commands.push_back(sim::UnloadCommand{.player = state.player, .entities = {state.selection[0]}, .target = first.position});
 		position.y += 54.0f * scale;
@@ -408,7 +418,7 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 			if (ImGui::IsItemClicked() && !state.world.can_afford(state.player, costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, costs);
 			continue;
 		}
-		if (!is_building) actions.building_tech = techs[i];
+		if (tech.type && rules.rules.types[*tech.type].is_building) actions.building_tech = techs[i];
 		else
 		{
 			// shared among the selected buildings of this kind, the shortest queue first

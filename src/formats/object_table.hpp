@@ -41,6 +41,8 @@ struct ObjectEntry
 	float speed;
 	// in radians per second
 	float turn_rate;
+	// how long it can stay in the air; 0 for what isn't a plane
+	uint32_t flight_seconds;
 	// none for things that aren't meant to fight, such as projectiles
 	std::optional<WeaponType> weapon_type;
 	uint32_t attack_damage;

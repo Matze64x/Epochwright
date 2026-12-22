@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -88,6 +90,10 @@ struct Player
 	uint32_t population = 0;
 	// has nothing left that could win the game
 	bool is_defeated = false;
+	// how long it has had a wonder
+	uint32_t wonder_ticks = 0;
+	// by type, how often each stat was improved
+	std::map<uint32_t, std::array<uint8_t, stat_count>> improvement_levels;
 };
 
 struct Setup
@@ -124,18 +130,23 @@ public:
 	void tick(std::span<const Command> commands);
 	uint64_t get_tick_count() const { return tick_count; }
 	std::span<const Entity> get_entities() const { return entities; }
-	const EntityType& get_type(const Entity& entity) const { return rules.types[entity.type]; }
+	// with the improvements of its player
+	const EntityType& get_type(const Entity& entity) const;
 	const Rules& get_rules() const { return rules; }
 	std::span<const Player> get_players() const { return players; }
 	const NavGrid& get_grid() const { return grid; }
 	// the team that has defeated all others, once there is one
 	std::optional<uint32_t> get_winner() const;
 	bool are_enemies(PlayerId a, PlayerId b) const;
-	bool can_afford(PlayerId player, const Tech& tech) const;
+	bool can_afford(PlayerId player, const Resources& costs) const;
 	// that the player's epoch allows it and that this type offers it
 	bool is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const;
 	// whether a building fits there; the position has to be from align_building()
 	bool can_build_at(const EntityType& type, Vec2 position) const;
+	// what the next level costs, or none if there is none
+	std::optional<Resources> get_improvement_costs(PlayerId player, uint32_t type, std::size_t stat) const;
+	// from the town and heroes around it; makes a unit hit harder and take less damage
+	uint32_t get_morale(const Entity& entity) const;
 	// the closest position that fits the size of the building to the cells
 	static Vec2 align_building(const EntityType& type, Vec2 position);
 	// from the outside of what never moves
@@ -155,6 +166,8 @@ private:
 	// those that can move and the buildings, as long as they live
 	std::vector<EntityId> movable_entities;
 	std::vector<EntityId> buildings;
+	// by player and type
+	std::vector<std::map<uint32_t, EntityType>> improved_types;
 	// by type, whether anything can be trained there
 	std::vector<bool> is_producer;
 	bool has_grid_changed = false;
@@ -173,6 +186,7 @@ private:
 	void sort_into_cells();
 	std::span<const EntityId> get_movable_in_cell(CellIndex cell) const;
 	void update_defeats();
+	void update_wonders();
 
 	// commands.cpp
 	void execute(const MoveCommand& command);
@@ -182,11 +196,12 @@ private:
 	void execute(const TrainCommand& command);
 	void execute(const CancelCommand& command);
 	void execute(const RallyCommand& command);
+	void execute(const ImproveCommand& command);
 	// the movable ones among them that the player owns, each once
 	std::vector<EntityId> select_entities(PlayerId player, std::span<const EntityId> ids) const;
 	// null if the player doesn't own such a building or it isn't complete
 	Entity* find_building(PlayerId player, EntityId id);
-	void pay(PlayerId player, const Tech& tech);
+	void pay(PlayerId player, const Resources& costs);
 
 	// behavior.cpp
 	void set_order(Entity& entity, Order order, EntityId target = 0);
@@ -198,6 +213,9 @@ private:
 	bool look_for_enemy(Entity& entity, Fixed range);
 	bool can_attack(const Entity& attacker, const Entity& target) const;
 	void strike(Entity& attacker, EntityId target);
+	void heal_around(const Entity& healer);
+	void work_on_conversion(Entity& entity);
+	bool is_protected(const Entity& entity) const;
 	std::optional<EntityId> find_closest_storage(const Entity& entity, Resource resource) const;
 	std::optional<EntityId> find_closest_resource(const Entity& entity, Resource resource, Vec2 around) const;
 	// moves until it is within the range; returns whether it is

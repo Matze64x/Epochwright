@@ -87,13 +87,21 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 		next_alarm_tick = world.get_tick_count() + ticks_between_alarms;
 	}
 	const uint32_t epoch = world.get_players()[listener.player].epoch;
-	if (epoch > known_epoch && world.get_tick_count() > 1)
+	if (is_epoch_known && epoch > known_epoch)
 	{
 		const auto fanfare = std::ranges::find(data.sounds, fanfare_path, &formats::SoundEntry::path);
 		if (fanfare != data.sounds.end()) play(fanfare->number);
 	}
 	known_epoch = epoch;
+	is_epoch_known = true;
 	remember(world);
+}
+
+void GameSounds::skip_to(const sim::World& world)
+{
+	remember(world);
+	next_alarm_tick = world.get_tick_count();
+	is_epoch_known = false;
 }
 
 void GameSounds::play_selection(const sim::Entity& entity)

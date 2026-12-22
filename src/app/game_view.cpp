@@ -1,8 +1,11 @@
 #include "app/game_view.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <format>
+#include <stdexcept>
 #include <exception>
 #include <numbers>
 #include <utility>
@@ -114,6 +117,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, SoundPlayer& sound_player
 	speed(start.speed),
 	selection_model_index(renderer.add_model(make_ring()))
 {
+	if (start.saved_game) resume(*start.saved_game);
 	renderer.set_terrain(load_terrain(ui.get_data(), terrain));
 	camera.show_all();
 	const std::span<const sim::Entity> entities = get_world().get_entities();
@@ -157,6 +161,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	{
 		if (building_tech) building_tech.reset();
 		else is_menu_open = !is_menu_open;
+		save_message.clear();
 	}
 	if (!is_menu_open)
 	{
@@ -210,6 +215,8 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 	if (event_handler.was_key_pressed(vkte::Key::P)) is_paused = !is_paused;
 	if (event_handler.was_key_pressed(vkte::Key::Plus)) speed = std::min(speed * 2, max_speed);
 	if (event_handler.was_key_pressed(vkte::Key::Minus)) speed = std::max(speed / 2, 1);
+
+	if (event_handler.was_key_pressed(vkte::Key::Tab)) select_idle_worker();
 
 	const bool is_shift_down = event_handler.is_key_down(vkte::Key::Shift);
 	for (std::size_t i = 0; i < groups.size(); i++)
@@ -282,6 +289,55 @@ void GameView::place_building(bool keeps_going)
 	if (!fog.is_explored(uint32_t(place->x.floor()), uint32_t(place->y.floor()))) return;
 	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place});
 	if (!keeps_going) building_tech.reset();
+}
+
+void GameView::resume(const sim::Replay& saved_game)
+{
+	std::size_t next_tick = 0;
+	const uint64_t tick_count = saved_game.checkpoints.empty() ? 0 : saved_game.checkpoints.back().tick_count;
+	for (uint64_t i = 0; i < tick_count; i++)
+	{
+		// they have to remember what they did; their commands are in the saved game
+		for (ai::ComputerPlayer& computer : match.computers) computer.play(get_world());
+		std::vector<sim::Command> commands;
+		if (next_tick < saved_game.ticks.size() && saved_game.ticks[next_tick].index == i) commands = saved_game.ticks[next_tick++].commands;
+		game.tick(std::move(commands));
+		if (i % ticks_between_fog_updates == 0) fog.update(get_world());
+	}
+	if (tick_count > 0 && get_world().get_hash() != saved_game.checkpoints.back().hash) throw std::runtime_error("The game was saved by a different version");
+	sounds.skip_to(get_world());
+}
+
+void GameView::save_game()
+{
+	try
+	{
+		std::filesystem::create_directories(start.save_directory);
+		const std::string name = std::format("{:%Y-%m-%d %H.%M.%S}.save", std::chrono::floor<std::chrono::seconds>(std::chrono::current_zone()->to_local(std::chrono::system_clock::now())));
+		save_replay(game.get_replay(), start.save_directory / name);
+		save_message = "Saved";
+	}
+	catch (const std::exception& e)
+	{
+		save_message = e.what();
+	}
+}
+
+// the next one after the last one, so that all of them can be visited
+void GameView::select_idle_worker()
+{
+	const std::span<const sim::Entity> entities = get_world().get_entities();
+	for (std::size_t i = 1; i <= entities.size(); i++)
+	{
+		const sim::EntityId id = sim::EntityId((last_idle_worker + i) % entities.size());
+		const sim::Entity& entity = entities[id];
+		if (!entity.is_alive || entity.player != get_player() || entity.order != sim::Order::Idle || !get_world().get_type(entity).is_worker) continue;
+		last_idle_worker = id;
+		selection = {id};
+		building_tech.reset();
+		camera.look_at(to_vec2(entity.position));
+		return;
+	}
 }
 
 void GameView::run_ticks(float seconds)
@@ -554,6 +610,7 @@ void GameView::draw_debug_ui()
 		ImGui::Text("Player %zu: epoch %u, %d workers, %d soldiers, %d buildings, food %u, wood %u, stone %u, gold %u, iron %u%s", i, player.epoch + 1, int(count([](const sim::EntityType& type) { return type.is_worker; })), int(count([](const sim::EntityType& type) { return !type.is_worker && type.damage > 0 && !type.is_building; })), int(count([](const sim::EntityType& type) { return type.is_building; })), player.resources[0], player.resources[1], player.resources[2], player.resources[3], player.resources[4], player.is_defeated ? ", defeated" : "");
 	}
 	ImGui::Text("Left click or drag selects, right click gives orders, with shift units attack on the way");
+	ImGui::Text("Tab selects an idle citizen");
 	ImGui::Text("X stops, Ctrl and a number keeps a group; P pauses, + and - change the speed");
 	ImGui::Text("Arrows, WASD or the middle button move the camera, scroll to zoom, space shows the whole map");
 }
@@ -577,6 +634,7 @@ void GameView::draw_overlay()
 	if (actions.camera_target) camera.look_at(*actions.camera_target);
 	if (actions.move_target && can_command()) pending_commands.push_back(sim::MoveCommand{.player = get_player(), .entities = selection, .target = to_sim(*actions.move_target)});
 	if (actions.selected_entity) selection = {*actions.selected_entity};
+	if (actions.wants_idle_worker) select_idle_worker();
 	if (is_menu_open) draw_menu();
 	else draw_result();
 }
@@ -609,7 +667,7 @@ void GameView::draw_menu()
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 button(460.0f * scale, 84.0f * scale);
-	const ImVec2 size(button.x + 60.0f * scale, 2.0f * button.y + 150.0f * scale);
+	const ImVec2 size(button.x + 60.0f * scale, 3.0f * button.y + 160.0f * scale);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
@@ -619,6 +677,12 @@ void GameView::draw_menu()
 	ImGui::PushFont(ui.get_title_font());
 	ImGui::SetCursorPos(ImVec2(30.0f * scale, 30.0f * scale));
 	if (ui.draw_button("Continue", button)) is_menu_open = false;
+	ImGui::SetCursorPosX(30.0f * scale);
+	if (match.computers.empty()) ImGui::BeginDisabled();
+	ImGui::PushID("save");
+	if (ui.draw_button(save_message.empty() ? "Save the game" : save_message.c_str(), button) && save_message.empty()) save_game();
+	ImGui::PopID();
+	if (match.computers.empty()) ImGui::EndDisabled();
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
 	ImGui::PopFont();

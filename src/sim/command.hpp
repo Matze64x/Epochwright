@@ -84,6 +84,17 @@ struct RallyCommand
 	bool operator==(const RallyCommand&) const = default;
 };
 
+// improves all units of a type, those that exist and those to come
+struct ImproveCommand
+{
+	PlayerId player = 0;
+	uint32_t type = 0;
+	// Stat, or beyond it for the armor against the other weapons
+	uint32_t stat = 0;
+
+	bool operator==(const ImproveCommand&) const = default;
+};
+
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand>;
 } // namespace sim

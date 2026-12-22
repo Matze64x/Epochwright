@@ -29,6 +29,8 @@ struct Options
 	std::optional<std::string> record_path;
 	// only checks that a replay leads to the same game, without a window
 	std::optional<std::string> check_replay_path;
+	// instead of the usual one of the user
+	std::optional<std::string> save_directory;
 	// how many times faster than usual the game runs
 	int speed = 1;
 	// shows the whole map without a fog of war

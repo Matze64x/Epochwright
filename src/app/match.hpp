@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -15,6 +16,16 @@
 
 namespace app
 {
+enum class Teams : uint32_t
+{
+	None,
+	Two,
+	// against the human
+	AllAgainstOne
+};
+
+constexpr std::array<const char*, 3> teams_names{"Everyone for themselves", "Two teams", "All against you"};
+
 struct SkirmishSettings
 {
 	RandomMapSettings map;
@@ -22,6 +33,7 @@ struct SkirmishSettings
 	uint32_t resources = 0;
 	uint32_t epoch = 0;
 	ai::Difficulty difficulty = ai::Difficulty::Normal;
+	Teams teams = Teams::None;
 	// no human player, to watch
 	bool is_demo = false;
 	bool has_fog = true;

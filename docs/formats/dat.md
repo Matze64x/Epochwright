@@ -55,6 +55,8 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 428 | population |
 | 472 | its name for the player, a string resource of `Language.dll` |
 | 516 | radius for collisions, a float |
+| 568 | index in dbupgrade; 0 for none |
+| 752 | number of its effect in dbareaeffect; 0 for none |
 | 880 | sum of the costs in the tech tree |
 | 888 | number in the tech tree |
 
@@ -117,6 +119,24 @@ More colors follow, which are not known yet. The first 16 colors are those of th
 
 6 records of 132 bytes: the name in 100 bytes, a number, the record's index and a string resource, then what each player starts with in
 an order that is only assumed: food, wood, gold, stone and iron. "Standard - Low" has 500, 400, 630, 0 and 0.
+
+## dbupgrade
+
+How units can be improved: records of 240 bytes with the name in 100 bytes and two rows of 32 bit floats, at 100 and 156. The first
+has what a level adds, as a part of the original value, and the second what it costs, as a multiple of the unit's costs. Both are in
+the order attack, hit points, speed, range and the armor against each weapon type; what follows isn't known yet.
+
+## dbareaeffect
+
+What buildings and units do to those around them: records of 188 bytes.
+
+| Offset | Contents |
+|---|---|
+| 0 | name, 100 bytes with a terminating zero |
+| 104 | the number that `dbobjects` refers to |
+| 108 | kind: 1 healing, 3 protection by a temple, 4 by a university, 5 morale of a town, 6 of a hero |
+| 140 | how much it heals |
+| 156 | range in map tiles, a 32 bit float |
 
 ## dbsounds
 

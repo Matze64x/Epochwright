@@ -59,7 +59,7 @@ void World::move_group(std::span<const EntityId> group, uint32_t area, Vec2 targ
 	for (const EntityId id : group)
 	{
 		center += entities[id].position;
-		radius = std::max(radius, rules.types[entities[id].type].radius);
+		radius = std::max(radius, get_type(entities[id]).radius);
 	}
 	const Fixed count = Fixed::from_int(int64_t(group.size()));
 	center = {center.x / count, center.y / count};
@@ -121,7 +121,7 @@ void World::move_group(std::span<const EntityId> group, uint32_t area, Vec2 targ
 
 void World::move_to(Entity& entity, Vec2 target)
 {
-	const EntityType& type = rules.types[entity.type];
+	const EntityType& type = get_type(entity);
 	if (type.medium == Medium::Air)
 	{
 		send(entity, target, {});
@@ -155,7 +155,7 @@ void World::stop(Entity& entity)
 
 void World::choose_waypoint(Entity& entity)
 {
-	const EntityType& type = rules.types[entity.type];
+	const EntityType& type = get_type(entity);
 	const Terrain kind = get_terrain(type.medium);
 	const auto is_direct = [&](Vec2 point)
 	{
@@ -181,7 +181,7 @@ void World::choose_waypoint(Entity& entity)
 
 void World::find_new_path(Entity& entity)
 {
-	const EntityType& type = rules.types[entity.type];
+	const EntityType& type = get_type(entity);
 	entity.failed_attempts++;
 	if (type.medium == Medium::Air || entity.failed_attempts > max_failed_attempts)
 	{
@@ -203,7 +203,7 @@ void World::find_new_path(Entity& entity)
 
 void World::move(Entity& entity)
 {
-	const EntityType& type = rules.types[entity.type];
+	const EntityType& type = get_type(entity);
 	const bool is_last = entity.path_position >= entity.path.size();
 	Vec2 way = entity.waypoint - entity.position;
 	Fixed distance = get_length(way);
@@ -251,7 +251,7 @@ void World::separate_entities()
 	for (const EntityId id : movable_entities)
 	{
 		const Entity& entity = entities[id];
-		const EntityType& type = rules.types[entity.type];
+		const EntityType& type = get_type(entity);
 		Vec2 push;
 		const int64_t cell_x = entity.position.x.floor();
 		const int64_t cell_y = entity.position.y.floor();
@@ -262,7 +262,7 @@ void World::separate_entities()
 				for (const EntityId other_id : get_movable_in_cell(grid.get_index(uint32_t(x), uint32_t(y))))
 				{
 					const Entity& other = entities[other_id];
-					const EntityType& other_type = rules.types[other.type];
+					const EntityType& other_type = get_type(other);
 					if (other_id == id || other_type.medium != type.medium || (!entity.is_moving && !other.is_moving)) continue;
 					const Vec2 offset = entity.position - other.position;
 					const Fixed overlap = type.radius + other_type.radius - get_length(offset);
@@ -284,7 +284,7 @@ void World::separate_entities()
 		if (push == Vec2()) continue;
 		if (get_length(push) > max_push) push = normalize(push) * max_push;
 		Entity& entity = entities[id];
-		if (can_stand_at(rules.types[entity.type], entity.position + push)) entity.position += push;
+		if (can_stand_at(get_type(entity), entity.position + push)) entity.position += push;
 	}
 }
 

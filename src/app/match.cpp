@@ -46,23 +46,27 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 {
 	if (!name.starts_with(skirmish_prefix)) return std::nullopt;
 	name.remove_prefix(skirmish_prefix.size());
-	std::array<uint32_t, 8> values{};
+	// the teams were added later
+	constexpr std::size_t min_value_count = 8;
+	std::array<uint32_t, 9> values{};
 	for (std::size_t i = 0; i < values.size(); i++)
 	{
 		const auto [end, error] = std::from_chars(name.data(), name.data() + name.size(), values[i]);
 		if (error != std::errc()) throw std::runtime_error("The name of the skirmish is invalid");
 		name.remove_prefix(std::size_t(end - name.data()));
+		if (name.empty() && i + 1 >= min_value_count) break;
 		const bool is_last = i + 1 == values.size();
 		if (is_last != name.empty() || (!is_last && name[0] != ',')) throw std::runtime_error("The name of the skirmish is invalid");
 		if (!is_last) name.remove_prefix(1);
 	}
-	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo] = values;
-	if (kind >= map_kind_names.size() || side_length < 30 || side_length > 200 || player_count < 2 || player_count > 8 || resources >= starting_resources.size() || epoch > 13 || difficulty > 2) throw std::runtime_error("The name of the skirmish is invalid");
+	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams] = values;
+	if (kind >= map_kind_names.size() || side_length < 30 || side_length > 200 || player_count < 2 || player_count > 8 || resources >= starting_resources.size() || epoch > 13 || difficulty > 2 || teams >= teams_names.size()) throw std::runtime_error("The name of the skirmish is invalid");
 	return SkirmishSettings{
 		.map = {.seed = seed, .kind = MapKind(kind), .side_length = side_length, .player_count = player_count},
 		.resources = resources,
 		.epoch = epoch,
 		.difficulty = ai::Difficulty(difficulty),
+		.teams = Teams(teams),
 		.is_demo = is_demo != 0
 	};
 }
@@ -71,13 +75,16 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 Match make_skirmish(const SkirmishSettings& settings)
 {
 	Match match;
-	match.name = std::format("{}{},{},{},{},{},{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.difficulty), uint32_t(settings.is_demo));
+	match.name = std::format("{}{},{},{},{},{},{},{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.difficulty), uint32_t(settings.is_demo), uint32_t(settings.teams));
 	match.scenario = make_random_map(settings.map);
 	// nature
 	match.players.emplace_back();
 	for (uint32_t i = 1; i <= settings.map.player_count; i++)
 	{
-		match.players.push_back({.team = i, .epoch = settings.epoch, .resources = starting_resources[settings.resources].resources});
+		uint32_t team = i;
+		if (settings.teams == Teams::Two) team = 1 + (i - 1) % 2;
+		else if (settings.teams == Teams::AllAgainstOne) team = i == 1 ? 1 : 2;
+		match.players.push_back({.team = team, .epoch = settings.epoch, .resources = starting_resources[settings.resources].resources});
 		if (i > 1 || settings.is_demo) match.computers.emplace_back(sim::PlayerId(i), settings.difficulty, settings.map.seed + i);
 	}
 	if (!settings.is_demo) match.human = sim::PlayerId(1);

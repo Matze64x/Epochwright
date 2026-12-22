@@ -42,6 +42,7 @@ public:
 		std::optional<glm::vec2> camera_target;
 		std::optional<glm::vec2> move_target;
 		std::optional<sim::EntityId> selected_entity;
+		bool wants_idle_worker = false;
 	};
 
 	Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, render::Renderer& renderer);
@@ -55,7 +56,9 @@ private:
 	uint32_t map_size;
 	UiImage map_image;
 
-	void draw_resources(const State& state);
+	void draw_resources(const State& state, Actions& actions);
+	void draw_wonders(const State& state);
+	void draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions);
 	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	void draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions);

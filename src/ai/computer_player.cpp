@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <map>
 
 namespace ai
 {
@@ -28,6 +29,10 @@ constexpr uint32_t plentiful_amount = 1000;
 constexpr Fixed max_storage_distance = Fixed::from_int(11);
 constexpr uint32_t food_for_worker = 50;
 constexpr uint32_t min_worker_count = 14;
+// more of them don't raise the morale any further
+constexpr uint32_t max_house_count = 5;
+// it improves only types that it has at least this many of
+constexpr uint32_t min_count_to_improve = 5;
 // resources further away than this from the town are left alone
 constexpr Fixed max_resource_distance = Fixed::from_int(40);
 constexpr Fixed max_defense_distance = Fixed::from_int(22);
@@ -77,6 +82,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	rebalance(world, overview);
 	assign_workers(world, overview, commands);
 	train_soldiers(world, overview, commands);
+	improve_soldiers(world, overview, commands);
 	fight(world, overview, commands);
 	return commands;
 }
@@ -278,7 +284,9 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 			if (military_count < military_goal) priority = count == 0 ? 60 : 30;
 		}
 		else if (type.resource && farm_count < 2 + epoch * 2) priority = 50;
+		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
 		else if (type.damage > 0 && tower_count < epoch) priority = 20;
+		else if (count == 0 && std::ranges::any_of(type.auras, [](const sim::Aura& aura) { return aura.kind == sim::Aura::Kind::Healing; })) priority = 15;
 		if (priority == 0 || priority < best_priority || (priority == best_priority && get_random(2) == 0)) continue;
 		best = i;
 		best_priority = priority;
@@ -442,6 +450,25 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 	}
 }
 
+void ComputerPlayer::improve_soldiers(const World& world, const Overview& overview, std::vector<Command>& commands)
+{
+	if (difficulty == Difficulty::Easy) return;
+	std::map<uint32_t, uint32_t> counts;
+	for (const EntityId id : overview.soldiers) counts[world.get_entities()[id].type]++;
+	const auto most = std::ranges::max_element(counts, {}, [](const auto& count) { return count.second; });
+	if (most == counts.end() || most->second < min_count_to_improve) return;
+	const uint32_t stat = get_random(uint32_t(sim::stat_count));
+	const std::optional<sim::Resources> costs = world.get_improvement_costs(player, most->first, stat);
+	if (!costs) return;
+	// soldiers are still needed as well
+	for (std::size_t i = 0; i < sim::resource_count; i++)
+	{
+		if ((*costs)[i] * 2 > budget[i]) return;
+	}
+	commands.push_back(sim::ImproveCommand{.player = player, .type = most->first, .stat = stat});
+	for (std::size_t i = 0; i < sim::resource_count; i++) budget[i] -= (*costs)[i];
+}
+
 void ComputerPlayer::fight(const World& world, const Overview& overview, std::vector<Command>& commands)
 {
 	if (overview.soldiers.empty()) return;
@@ -452,6 +479,7 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 	std::optional<EntityId> goal;
 	Fixed intruder_distance = max_defense_distance;
 	Fixed goal_distance;
+	bool has_wonder = false;
 	for (EntityId id = 0; id < entities.size(); id++)
 	{
 		const Entity& entity = entities[id];
@@ -464,7 +492,13 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 			intruder_distance = distance;
 		}
 		// Buildings matter most, and whatever is left in the end.
-		const Fixed weighted = type.is_building ? distance : distance + Fixed::from_int(1000);
+		Fixed weighted = type.is_building ? distance : distance + Fixed::from_int(1000);
+		if (type.is_wonder)
+		{
+			// otherwise its owner wins
+			weighted = distance - Fixed::from_int(1000);
+			has_wonder = true;
+		}
 		if (type.medium == sim::Medium::Land && (!goal || weighted < goal_distance))
 		{
 			goal = id;
@@ -481,7 +515,8 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 		if (!available.empty()) commands.push_back(sim::MoveCommand{.player = player, .entities = available, .target = entities[*intruder].position, .attacks = true});
 		return;
 	}
-	const uint32_t wave_size = difficulty == Difficulty::Easy ? 6 + 2 * wave_count : difficulty == Difficulty::Normal ? 10 + 4 * wave_count : 14 + 5 * wave_count;
+	const uint32_t usual_wave_size = difficulty == Difficulty::Easy ? 6 + 2 * wave_count : difficulty == Difficulty::Normal ? 10 + 4 * wave_count : 14 + 5 * wave_count;
+	const uint32_t wave_size = has_wonder ? 6 : usual_wave_size;
 	const uint64_t first_attack = (difficulty == Difficulty::Easy ? 12 : difficulty == Difficulty::Normal ? 7 : 5) * ticks_per_minute;
 	const uint64_t tick = world.get_tick_count();
 	if (!goal || tick < first_attack || available.size() < std::min(wave_size, 60u) || tick < last_attack_tick + ticks_per_minute) return;

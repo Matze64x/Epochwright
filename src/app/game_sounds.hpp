@@ -28,6 +28,8 @@ public:
 	};
 	// has to be called after every tick; what isn't visible can't be heard
 	void update(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities);
+	// without the sounds of what happened meanwhile
+	void skip_to(const sim::World& world);
 	void play_selection(const sim::Entity& entity);
 	void play_order(const sim::Entity& entity);
 
@@ -43,6 +45,7 @@ private:
 	const GameData& data;
 	std::vector<Known> known;
 	uint32_t known_epoch = 0;
+	bool is_epoch_known = false;
 	uint64_t next_alarm_tick = 0;
 	uint32_t variant = 0;
 

@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <random>
 #include <string>
+#include <system_error>
+#include <utility>
 
 namespace app
 {
@@ -45,7 +48,7 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui) : ui(ui)
+MainMenu::MainMenu(Ui& ui, std::filesystem::path save_directory) : ui(ui), save_directory(std::move(save_directory))
 {
 	settings.map = {.seed = std::random_device()(), .kind = MapKind::Continental, .side_length = 70, .player_count = 2};
 }
@@ -54,7 +57,7 @@ void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
 {
 	if (event_handler.was_key_pressed(vkte::Key::Escape))
 	{
-		if (screen == Screen::Skirmish) screen = Screen::Title;
+		if (screen == Screen::Skirmish || screen == Screen::Load) screen = Screen::Title;
 		else if (screen == Screen::Title) is_quitting = true;
 	}
 }
@@ -66,9 +69,17 @@ render::View MainMenu::get_view(vk::Extent2D) const
 
 std::optional<SkirmishSettings> MainMenu::take_start()
 {
-	if (screen != Screen::Loading || !is_loading_shown) return std::nullopt;
+	if (screen != Screen::Loading || !is_loading_shown || chosen_game) return std::nullopt;
 	screen = Screen::Title;
 	return settings;
+}
+
+std::optional<std::filesystem::path> MainMenu::take_saved_game()
+{
+	if (screen != Screen::Loading || !is_loading_shown || !chosen_game) return std::nullopt;
+	screen = Screen::Title;
+	is_loading_shown = false;
+	return std::exchange(chosen_game, std::nullopt);
 }
 
 void MainMenu::draw_overlay()
@@ -80,6 +91,9 @@ void MainMenu::draw_overlay()
 		break;
 	case Screen::Skirmish:
 		draw_skirmish();
+		break;
+	case Screen::Load:
+		draw_load();
 		break;
 	case Screen::Loading:
 		ui.draw_background("textures/splash");
@@ -106,9 +120,14 @@ void MainMenu::draw_title()
 	const float scale = Ui::get_scale();
 	const ImVec2 button(440.0f * scale, 92.0f * scale);
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
-	begin_window("title", ImVec2(screen_size.x / 2.0f, screen_size.y * 0.62f), ImVec2(button.x + 40.0f, 4.0f * (button.y + 16.0f) + 20.0f));
+	begin_window("title", ImVec2(screen_size.x / 2.0f, screen_size.y * 0.65f), ImVec2(button.x + 40.0f, 5.0f * (button.y + 16.0f) + 20.0f));
 	ImGui::PushFont(ui.get_title_font());
 	if (ui.draw_button(data.get_text(single_player_text, "Single Player").c_str(), button)) screen = Screen::Skirmish;
+	if (ui.draw_button("Load Game", button))
+	{
+		find_saved_games();
+		screen = Screen::Load;
+	}
 	if (ui.draw_button("Demo", button))
 	{
 		settings.is_demo = true;
@@ -121,6 +140,64 @@ void MainMenu::draw_title()
 	if (ui.draw_button(data.get_text(exit_text, "Exit Game").c_str(), button)) is_quitting = true;
 	ImGui::PopFont();
 	ImGui::End();
+	if (message.empty()) return;
+	ImGui::PushFont(ui.get_text_font());
+	ImDrawList* const list = ImGui::GetForegroundDrawList();
+	const ImVec2 text_size = ImGui::CalcTextSize(message.c_str());
+	const ImVec2 position((screen_size.x - text_size.x) / 2.0f, screen_size.y - text_size.y * 2.0f);
+	list->AddRectFilled(ImVec2(position.x - 14.0f, position.y - 6.0f), ImVec2(position.x + text_size.x + 14.0f, position.y + text_size.y + 6.0f), IM_COL32(90, 20, 10, 230), 6.0f);
+	list->AddText(position, IM_COL32(255, 235, 220, 255), message.c_str());
+	ImGui::PopFont();
+}
+
+void MainMenu::find_saved_games()
+{
+	saved_games.clear();
+	std::error_code error;
+	for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(save_directory, error))
+	{
+		if (entry.path().extension() == ".save") saved_games.push_back(entry.path());
+	}
+	// they are named after the time
+	std::ranges::sort(saved_games, std::greater());
+}
+
+void MainMenu::draw_load()
+{
+	ui.draw_background("textures/singleplayer");
+	const float scale = Ui::get_scale();
+	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
+	const ImVec2 size(860.0f * scale, 760.0f * scale);
+	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 205), 18.0f);
+	begin_window("load", center, size);
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(40.0f * scale, 26.0f * scale));
+	ImGui::Text("Load Game");
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPos(ImVec2(40.0f * scale, 100.0f * scale));
+	ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(120, 85, 40, 255));
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f * scale, 16.0f * scale));
+	ImGui::BeginChild("games", ImVec2(size.x - 80.0f * scale, size.y - 230.0f * scale));
+	if (saved_games.empty()) ImGui::Text("There are no saved games. Save one with Escape during a game.");
+	for (const std::filesystem::path& game : saved_games)
+	{
+		if (!ImGui::Selectable(game.stem().string().c_str())) continue;
+		chosen_game = game;
+		message.clear();
+		screen = Screen::Loading;
+	}
+	ImGui::EndChild();
+	ImGui::PopStyleVar();
+	ImGui::PopStyleColor();
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_title_font());
+	const ImVec2 button(360.0f * scale, 84.0f * scale);
+	ImGui::SetCursorPos(ImVec2(40.0f * scale, size.y - button.y - 30.0f * scale));
+	if (ui.draw_button(ui.get_data().get_text(cancel_text, "Cancel").c_str(), button)) screen = Screen::Title;
+	ImGui::PopFont();
+	ImGui::End();
 }
 
 void MainMenu::draw_skirmish()
@@ -129,7 +206,7 @@ void MainMenu::draw_skirmish()
 	const GameData& data = ui.get_data();
 	const float scale = Ui::get_scale();
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(860.0f * scale, 760.0f * scale);
+	const ImVec2 size(860.0f * scale, 850.0f * scale);
 	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 205), 18.0f);
 	begin_window("skirmish", center, size);
@@ -170,6 +247,9 @@ void MainMenu::draw_skirmish()
 	uint32_t opponents = settings.map.player_count - 2;
 	draw_choice("Opponents", opponents, 7, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;
+	uint32_t teams = uint32_t(settings.teams);
+	draw_choice("Teams", teams, uint32_t(teams_names.size()), [](uint32_t i) { return std::string(teams_names[i]); });
+	settings.teams = Teams(teams);
 	uint32_t difficulty = uint32_t(settings.difficulty);
 	draw_choice(data.get_text(difficulty_text, "Difficulty Level"), difficulty, uint32_t(difficulty_texts.size()), [&](uint32_t i) { return data.get_text(difficulty_texts[i], "?"); });
 	settings.difficulty = ai::Difficulty(difficulty);

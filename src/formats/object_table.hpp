@@ -67,6 +67,10 @@ struct ObjectEntry
 	// its name for the player, in the game's Language.dll
 	uint32_t name_string_id;
 	float collision_radius;
+	// its entry in the upgrade table; none if it can't be improved
+	std::optional<uint32_t> upgrade_index;
+	// AreaEffectEntry::number
+	std::optional<uint32_t> area_effect;
 	// its entry in the tech tree
 	uint32_t tech_id;
 };

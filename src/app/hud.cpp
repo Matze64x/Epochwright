@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <map>
 #include <string_view>
 
 #include "app/map_assets.hpp"
@@ -88,7 +89,8 @@ Hud::Actions Hud::draw(const State& state)
 	const float height = 230.0f * scale;
 	const float top = screen.y - height;
 	ImGui::PushFont(ui.get_text_font());
-	draw_resources(state);
+	draw_resources(state, actions);
+	draw_wonders(state);
 
 	begin_window("hud", ImVec2(0.0f, top), ImVec2(screen.x, height));
 	ui.draw_panel(ImGui::GetWindowDrawList(), ImVec2(0.0f, top), screen);
@@ -105,7 +107,7 @@ Hud::Actions Hud::draw(const State& state)
 	return actions;
 }
 
-void Hud::draw_resources(const State& state)
+void Hud::draw_resources(const State& state, Actions& actions)
 {
 	const float scale = Ui::get_scale();
 	const sim::Player& player = state.world.get_players()[state.player];
@@ -124,12 +126,43 @@ void Hud::draw_resources(const State& state)
 		list->AddText(ImVec2(x + 60.0f * scale, text_y), text_color, text.c_str());
 		x += 158.0f * scale;
 	}
+	const std::span<const sim::Entity> entities = state.world.get_entities();
+	const auto idle_count = std::ranges::count_if(entities, [&](const sim::Entity& entity) { return entity.is_alive && entity.player == state.player && entity.order == sim::Order::Idle && state.world.get_type(entity).is_worker; });
+	if (idle_count > 0)
+	{
+		const std::string text = std::format("{} idle", idle_count);
+		const ImVec2 size(110.0f * scale, height - 14.0f * scale);
+		ImGui::SetCursorScreenPos(ImVec2(x, 8.0f * scale));
+		if (ImGui::InvisibleButton("idle", size)) actions.wants_idle_worker = true;
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select an idle citizen (Tab)");
+		list->AddRectFilled(ImVec2(x, 8.0f * scale), ImVec2(x + size.x, 8.0f * scale + size.y), ImGui::IsItemHovered() ? IM_COL32(170, 110, 30, 230) : IM_COL32(130, 80, 20, 200), 4.0f);
+		list->AddText(ImVec2(x + 12.0f * scale, text_y), text_color, text.c_str());
+	}
 	const uint64_t seconds = state.world.get_tick_count() / uint64_t(sim::ticks_per_second);
 	const std::string text = std::format("{}   {}:{:02}{}", ui.get_data().get_epoch_name(player.epoch), seconds / 60, seconds % 60, state.is_paused ? "   paused" : state.speed > 1 ? std::format("   {}x", state.speed) : "");
 	const float text_width = ImGui::CalcTextSize(text.c_str()).x;
 	list->AddRectFilled(ImVec2(width - text_width - 36.0f * scale, 8.0f * scale), ImVec2(width - 12.0f * scale, height - 6.0f * scale), IM_COL32(15, 15, 15, 170), 4.0f);
 	list->AddText(ImVec2(width - text_width - 24.0f * scale, text_y), text_color, text.c_str());
 	ImGui::End();
+}
+
+// how long it takes until somebody wins with a wonder
+void Hud::draw_wonders(const State& state)
+{
+	const uint32_t goal = state.world.get_rules().ticks_to_wonder_victory;
+	float y = 52.0f * Ui::get_scale();
+	for (std::size_t i = 1; i < state.world.get_players().size(); i++)
+	{
+		const sim::Player& player = state.world.get_players()[i];
+		if (player.wonder_ticks == 0 || player.wonder_ticks >= goal) continue;
+		const uint32_t seconds = (goal - player.wonder_ticks) / uint32_t(sim::ticks_per_second);
+		const std::string text = std::format("{} with a wonder in {}:{:02}", i == state.player ? std::string("You win") : std::format("Player {} wins", i), seconds / 60, seconds % 60);
+		const float x = (ImGui::GetIO().DisplaySize.x - ImGui::CalcTextSize(text.c_str()).x) / 2.0f;
+		ImDrawList* const list = ImGui::GetForegroundDrawList();
+		list->AddText(ImVec2(x + 1.0f, y + 1.0f), IM_COL32(0, 0, 0, 255), text.c_str());
+		list->AddText(ImVec2(x, y), to_color(glm::mix(get_player_color(ui.get_data(), uint32_t(i)), glm::vec3(1.0f), 0.4f)), text.c_str());
+		y += ImGui::GetTextLineHeight() * 1.4f;
+	}
 }
 
 glm::vec2 Hud::to_map(glm::vec2 cell) const
@@ -254,6 +287,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 		y += 20.0f * scale;
 		add_line(std::format("{} / {}", entity.hit_points, type.hit_points), dim_text_color);
 	}
+	if (const uint32_t morale = type.speed > sim::Fixed() ? state.world.get_morale(entity) : 0; morale > 0) add_line(std::format("Morale +{}", morale), dim_text_color);
 	if (type.damage > 0) add_line(std::format("Attack {}", type.damage), dim_text_color);
 	if (entity.carried_amount > 0 && entity.carried_resource) add_line(std::format("Carries {} {}", entity.carried_amount, resource_names[std::size_t(*entity.carried_resource)]), dim_text_color);
 	if (type.resource && type.resource_amount > 0) add_line(std::format("{} {}", entity.resource_left, resource_names[std::size_t(*type.resource)]), dim_text_color);
@@ -294,7 +328,7 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 		}
 		text += std::format("\n{} seconds", tech.ticks / uint32_t(sim::ticks_per_second));
 		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % std::size_t(columns)) * step, position.y + float(i / std::size_t(columns)) * step));
-		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i]), text, icon_size, state.world.can_afford(state.player, tech))) continue;
+		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i]), text, icon_size, state.world.can_afford(state.player, tech.costs))) continue;
 		if (!is_building) actions.building_tech = techs[i];
 		else
 		{
@@ -307,6 +341,41 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 			}
 			actions.commands.push_back(sim::TrainCommand{.player = state.player, .building = best, .tech = techs[i]});
 		}
+	}
+	const std::size_t row_count = (techs.size() + std::size_t(columns) - 1) / std::size_t(columns);
+	draw_improvements(state, first.type, ImVec2(position.x, position.y + float(row_count) * step), size, actions);
+}
+
+void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions)
+{
+	constexpr std::array<const char*, sim::stat_count> names{"Attack", "Health", "Speed", "Range", "Shock armor", "Arrow armor", "Pierce armor", "Gun armor", "Laser armor", "Missile armor"};
+	const std::optional<uint32_t>& improvement = rules.rules.types[type].improvement;
+	if (!improvement) return;
+	const float scale = Ui::get_scale();
+	const float icon_size = 74.0f * scale;
+	const float step = icon_size + 6.0f * scale;
+	const int columns = std::max(int(size.x / step), 1);
+	const std::map<uint32_t, std::array<uint8_t, sim::stat_count>>& all_levels = state.world.get_players()[state.player].improvement_levels;
+	const auto levels = all_levels.find(type);
+	int index = 0;
+	for (std::size_t stat = 0; stat < sim::stat_count; stat++)
+	{
+		const uint32_t gain = rules.rules.improvements[*improvement].gains[stat];
+		if (gain == 0) continue;
+		const std::optional<sim::Resources> costs = state.world.get_improvement_costs(state.player, type, stat);
+		std::string text = std::format("{}\n+{} %", names[stat], gain * (levels == all_levels.end() ? 0u : levels->second[stat]));
+		if (costs)
+		{
+			text += std::format("\nImprove by {} %:", gain);
+			for (std::size_t i = 0; i < sim::resource_count; i++)
+			{
+				if ((*costs)[i] > 0) text += std::format("\n{} {}", (*costs)[i], resource_names[i]);
+			}
+		}
+		else text += "\nCan't be improved further";
+		ImGui::SetCursorScreenPos(ImVec2(position.x + float(index % columns) * step, position.y + float(index / columns) * step));
+		index++;
+		if (draw_icon_button(std::format("stat{}", stat).c_str(), std::nullopt, text, icon_size, costs && state.world.can_afford(state.player, *costs))) actions.commands.push_back(sim::ImproveCommand{.player = state.player, .type = type, .stat = uint32_t(stat)});
 	}
 }
 

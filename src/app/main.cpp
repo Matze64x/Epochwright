@@ -43,9 +43,19 @@ std::filesystem::path find_game_directory(const app::Options& options)
 	throw std::runtime_error("Empire Earth was not found. Tell where it is installed with --game <directory>.");
 }
 
+std::filesystem::path get_save_directory(const app::Options& options)
+{
+	if (options.save_directory) return *options.save_directory;
+	char* const path = SDL_GetPrefPath(nullptr, "engine");
+	const std::filesystem::path directory = path ? std::filesystem::path(reinterpret_cast<const char8_t*>(path)) / "saves" : std::filesystem::path("saves");
+	SDL_free(path);
+	return directory;
+}
+
 app::GameView::Start make_start(const app::Options& options)
 {
 	app::GameView::Start start{.distance = options.map_distance, .target = std::nullopt, .replay = std::nullopt, .record_path = options.record_path, .speed = options.speed, .has_fog = !options.reveals_map};
+	start.save_directory = get_save_directory(options);
 	if (options.map_target) start.target = glm::vec2((*options.map_target)[0], (*options.map_target)[1]);
 	if (options.replay_path) start.replay = app::load_replay(*options.replay_path);
 	return start;
@@ -73,12 +83,13 @@ void run(const app::Options& options)
 	app::SoundPlayer sound_player(data);
 	if (options.is_muted) sound_player.set_volume(0.0f);
 
+	const std::filesystem::path save_directory = get_save_directory(options);
 	std::unique_ptr<app::Viewer> viewer;
 	// what the viewer is as well while it is shown
 	app::MainMenu* menu = nullptr;
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, save_directory);
 		menu = new_menu.get();
 		viewer = std::move(new_menu);
 	};
@@ -114,10 +125,24 @@ void run(const app::Options& options)
 		}
 		if (menu)
 		{
-			if (const std::optional<app::SkirmishSettings> skirmish = menu->take_start())
+			const std::optional<app::SkirmishSettings> skirmish = menu->take_start();
+			const std::optional<std::filesystem::path> saved_game = menu->take_saved_game();
+			if (skirmish || saved_game)
 			{
-				menu = nullptr;
-				viewer = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, app::make_skirmish(*skirmish), app::GameView::Start{.has_fog = skirmish->has_fog});
+				try
+				{
+					app::GameView::Start start{.save_directory = save_directory, .has_fog = !skirmish || skirmish->has_fog};
+					if (saved_game) start.saved_game = app::load_replay(*saved_game);
+					app::Match match = saved_game ? app::make_match(data, start.saved_game->map_name) : app::make_skirmish(*skirmish);
+					std::unique_ptr<app::Viewer> game = std::make_unique<app::GameView>(renderer, ui, sound_player, rules, std::move(match), std::move(start));
+					menu = nullptr;
+					viewer = std::move(game);
+				}
+				catch (const std::exception& e)
+				{
+					if (!saved_game) throw;
+					menu->show_message(e.what());
+				}
 				// loading doesn't count
 				last_time = std::chrono::steady_clock::now();
 			}

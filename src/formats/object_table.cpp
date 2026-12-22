@@ -31,6 +31,8 @@ constexpr std::size_t tile_count_offset = 404;
 constexpr std::size_t resource_type_offset = 408;
 constexpr std::size_t resource_amount_offset = 412;
 constexpr std::size_t sounds_offset = 336;
+constexpr std::size_t upgrade_index_offset = 568;
+constexpr std::size_t area_effect_offset = 752;
 constexpr std::size_t population_offset = 428;
 constexpr std::size_t name_string_id_offset = 472;
 constexpr std::size_t collision_radius_offset = 516;
@@ -96,6 +98,9 @@ std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
 		entry.population = read_at(population_offset).read_u32();
 		entry.name_string_id = read_at(name_string_id_offset).read_u32();
 		entry.collision_radius = read_at(collision_radius_offset).read_f32();
+		// both have an unused first entry
+		if (const uint32_t upgrade = read_at(upgrade_index_offset).read_u32(); upgrade != 0) entry.upgrade_index = to_reference(upgrade);
+		if (const uint32_t effect = read_at(area_effect_offset).read_u32(); effect != 0) entry.area_effect = to_reference(effect);
 		entry.tech_id = read_at(tech_id_offset).read_u32();
 		entries.push_back(std::move(entry));
 	}

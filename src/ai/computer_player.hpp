@@ -61,6 +61,7 @@ private:
 	bool build_storage(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
 	void advance(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void train_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	void improve_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void fight(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	bool is_saving(const sim::World& world) const;
 	bool can_pay(const sim::Tech& tech) const;

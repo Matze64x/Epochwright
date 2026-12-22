@@ -9,6 +9,7 @@ namespace sim
 namespace
 {
 constexpr std::size_t max_queue_length = 10;
+constexpr uint32_t min_armor_base = 10;
 
 // so that a position is always on the map
 Vec2 clamp_to_map(const NavGrid& grid, Vec2 position)
@@ -26,7 +27,7 @@ void World::execute(const MoveCommand& command)
 	for (const EntityId id : select_entities(command.player, command.entities))
 	{
 		Entity& entity = entities[id];
-		const EntityType& type = rules.types[entity.type];
+		const EntityType& type = get_type(entity);
 		uint32_t area = NavGrid::no_area;
 		if (type.medium != Medium::Air)
 		{
@@ -57,11 +58,11 @@ void World::execute(const InteractCommand& command)
 {
 	if (command.target >= entities.size() || !entities[command.target].is_alive) return;
 	const Entity& target = entities[command.target];
-	const EntityType& target_type = rules.types[target.type];
+	const EntityType& target_type = get_type(target);
 	for (const EntityId id : select_entities(command.player, command.entities))
 	{
 		Entity& entity = entities[id];
-		const EntityType& type = rules.types[entity.type];
+		const EntityType& type = get_type(entity);
 		if (can_attack(entity, target)) set_order(entity, Order::Attack, command.target);
 		else if (!type.is_worker) continue;
 		else if (target.player == command.player && target_type.is_building && (target.ticks_to_build > 0 || target.hit_points < target_type.hit_points)) set_order(entity, Order::Build, command.target);
@@ -78,13 +79,13 @@ void World::execute(const BuildCommand& command)
 {
 	if (command.tech >= rules.techs.size() || command.player >= players.size()) return;
 	const Tech& tech = rules.techs[command.tech];
-	if (!tech.type || !rules.types[*tech.type].is_building || !can_afford(command.player, tech)) return;
+	if (!tech.type || !rules.types[*tech.type].is_building || !can_afford(command.player, tech.costs)) return;
 	const Vec2 position = align_building(rules.types[*tech.type], clamp_to_map(grid, command.position));
 	if (!grid.find_cell(position) || !can_build_at(rules.types[*tech.type], position)) return;
 	std::vector<EntityId> workers = select_entities(command.player, command.entities);
-	std::erase_if(workers, [&](EntityId id) { return !rules.types[entities[id].type].is_worker || !is_available(command.player, tech, entities[id].type); });
+	std::erase_if(workers, [&](EntityId id) { return !get_type(entities[id]).is_worker || !is_available(command.player, tech, entities[id].type); });
 	if (workers.empty()) return;
-	pay(command.player, tech);
+	pay(command.player, tech.costs);
 	const EntityId id = add_entity(*tech.type, command.player, position, {Fixed::from_int(1), Fixed()});
 	entities[id].total_ticks_to_build = std::max(tech.ticks, 1u);
 	entities[id].ticks_to_build = entities[id].total_ticks_to_build;
@@ -97,11 +98,11 @@ void World::execute(const TrainCommand& command)
 	Entity* const building = find_building(command.player, command.building);
 	if (!building || command.tech >= rules.techs.size() || building->queue.size() >= max_queue_length) return;
 	const Tech& tech = rules.techs[command.tech];
-	if (!is_available(command.player, tech, building->type) || !can_afford(command.player, tech)) return;
+	if (!is_available(command.player, tech, building->type) || !can_afford(command.player, tech.costs)) return;
 	if (tech.type && rules.types[*tech.type].is_building) return;
 	// only once at a time
 	if (!tech.type && std::ranges::any_of(buildings, [&](EntityId id) { return entities[id].player == command.player && std::ranges::contains(entities[id].queue, command.tech); })) return;
-	pay(command.player, tech);
+	pay(command.player, tech.costs);
 	building->queue.push_back(command.tech);
 }
 
@@ -125,7 +126,7 @@ std::vector<EntityId> World::select_entities(PlayerId player, std::span<const En
 	std::vector<EntityId> selected;
 	for (const EntityId id : ids)
 	{
-		if (id < entities.size() && entities[id].is_alive && entities[id].player == player && rules.types[entities[id].type].speed > Fixed()) selected.push_back(id);
+		if (id < entities.size() && entities[id].is_alive && entities[id].player == player && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
 	}
 	std::ranges::sort(selected);
 	const auto duplicates = std::ranges::unique(selected);
@@ -137,11 +138,45 @@ Entity* World::find_building(PlayerId player, EntityId id)
 {
 	if (id >= entities.size()) return nullptr;
 	Entity& entity = entities[id];
-	return entity.is_alive && entity.player == player && rules.types[entity.type].is_building && entity.ticks_to_build == 0 ? &entity : nullptr;
+	return entity.is_alive && entity.player == player && get_type(entity).is_building && entity.ticks_to_build == 0 ? &entity : nullptr;
 }
 
-void World::pay(PlayerId player, const Tech& tech)
+void World::execute(const ImproveCommand& command)
 {
-	for (std::size_t i = 0; i < resource_count; i++) players[player].resources[i] -= tech.costs[i];
+	if (command.player >= players.size() || command.stat >= stat_count) return;
+	const std::optional<Resources> costs = get_improvement_costs(command.player, command.type, command.stat);
+	if (!costs || !can_afford(command.player, *costs)) return;
+	pay(command.player, *costs);
+	std::array<uint8_t, stat_count>& levels = players[command.player].improvement_levels[command.type];
+	levels[command.stat]++;
+
+	const EntityType& type = rules.types[command.type];
+	const Improvement& improvement = rules.improvements[*type.improvement];
+	const auto get_percentage = [&](std::size_t stat) { return 100 + improvement.gains[stat] * levels[stat]; };
+	const auto improve = [&](uint32_t value, std::size_t stat) { return uint32_t(uint64_t(value) * get_percentage(stat) / 100); };
+	EntityType improved = type;
+	improved.damage = improve(type.damage, std::size_t(Stat::Damage));
+	improved.hit_points = improve(type.hit_points, std::size_t(Stat::HitPoints));
+	improved.speed = type.speed * Fixed::from_ratio(get_percentage(std::size_t(Stat::Speed)), 100);
+	improved.attack_range = type.attack_range * Fixed::from_ratio(get_percentage(std::size_t(Stat::Range)), 100);
+	for (std::size_t i = 0; i < weapon_count; i++)
+	{
+		const std::size_t stat = std::size_t(Stat::Armor) + i;
+		// so that something without armor gets some
+		improved.armor[i] = type.armor[i] + std::max(type.armor[i], min_armor_base) * improvement.gains[stat] * levels[stat] / 100;
+	}
+	const uint32_t old_hit_points = rules.types[command.type].hit_points * (get_percentage(std::size_t(Stat::HitPoints)) - (command.stat == std::size_t(Stat::HitPoints) ? improvement.gains[command.stat] : 0)) / 100;
+	const uint32_t added = improved.hit_points - old_hit_points;
+	improved_types[command.player].insert_or_assign(command.type, std::move(improved));
+	if (added == 0) return;
+	for (Entity& entity : entities)
+	{
+		if (entity.is_alive && entity.player == command.player && entity.type == command.type && entity.ticks_to_build == 0) entity.hit_points += added;
+	}
+}
+
+void World::pay(PlayerId player, const Resources& costs)
+{
+	for (std::size_t i = 0; i < resource_count; i++) players[player].resources[i] -= costs[i];
 }
 } // namespace sim

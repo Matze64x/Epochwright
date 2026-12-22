@@ -16,6 +16,7 @@ add_executable(formats_tests
 	formats/color_table_tests.cpp
 	formats/damage_tables_tests.cpp
 	formats/dcl_tests.cpp
+	formats/effect_table_tests.cpp
 	formats/graphics_table_tests.cpp
 	formats/implode.cpp
 	formats/implode.hpp
@@ -37,6 +38,7 @@ catch_discover_tests(formats_tests)
 add_executable(sim_tests
 	sim/combat_tests.cpp
 	sim/economy_tests.cpp
+	sim/effect_tests.cpp
 	sim/fixed_tests.cpp
 	sim/nav_grid_tests.cpp
 	sim/replay_tests.cpp

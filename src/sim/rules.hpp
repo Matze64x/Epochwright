@@ -34,6 +34,47 @@ using Resources = std::array<uint32_t, resource_count>;
 
 constexpr std::size_t weapon_count = 6;
 
+// what a player can improve for a type of unit
+enum class Stat : uint8_t
+{
+	Damage,
+	HitPoints,
+	Speed,
+	Range,
+	// the first of those against each weapon
+	Armor
+};
+constexpr std::size_t stat_count = std::size_t(Stat::Armor) + weapon_count;
+
+struct Improvement
+{
+	// How much is added per level, in percent. 0 can't be improved.
+	std::array<uint32_t, stat_count> gains{};
+	// for the first level, in percent of what the unit costs; the second one costs twice as much, and so on
+	std::array<uint32_t, stat_count> costs{};
+};
+
+// what something does to those around it
+struct Aura
+{
+	enum class Kind : uint8_t
+	{
+		// the amount is in hit points per second
+		Healing,
+		// in levels, for friendly units
+		Morale,
+		// as well, but as many as there are houses around
+		TownMorale,
+		// nobody can be converted
+		Protection
+	};
+	Kind kind = Kind::Healing;
+	Fixed range;
+	uint32_t amount = 0;
+	// whom it heals
+	Medium medium = Medium::Land;
+};
+
 struct EntityType
 {
 	Medium medium = Medium::Land;
@@ -72,6 +113,15 @@ struct EntityType
 	uint32_t population = 0;
 	// whether a player can only have one of them at a time
 	bool is_unique = false;
+	// in Rules::improvements
+	std::optional<uint32_t> improvement;
+	std::vector<Aura> auras;
+	// attacks by making others change sides
+	bool converts = false;
+	// raises the morale around town centers
+	bool is_house = false;
+	// whoever keeps one long enough wins
+	bool is_wonder = false;
 };
 
 // what a building trains or a worker builds, or the next epoch
@@ -96,9 +146,12 @@ struct Rules
 	std::vector<std::vector<uint32_t>> family_percentages;
 	// by the weapon of the defender, then by that of the attacker
 	std::array<std::array<uint32_t, weapon_count>, weapon_count> weapon_percentages{};
+	std::vector<Improvement> improvements;
 	uint32_t max_population = 200;
 	// how much a worker carries at once, and how long it takes to get one of it
 	uint32_t carried_amount = 10;
 	uint32_t ticks_per_resource = 16;
+	// how long a wonder has to stand for a victory; 0 for never
+	uint32_t ticks_to_wonder_victory = 0;
 };
 } // namespace sim

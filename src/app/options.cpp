@@ -24,6 +24,7 @@ const char* const usage =
 	"  --reveal-map         no fog of war\n"
 	"  --mute               no sound\n"
 	"  --input <file>       plays mouse and keyboard input from a file, for automated checks (see input_script.hpp)\n"
+	"  --saves <directory>  where saved games are\n"
 	"  --validation         enable the Vulkan validation layer\n"
 	"  --frames <count>     quit after <count> frames\n"
 	"  --screenshot <file>  write the last frame as a PPM image; needs --frames\n"
@@ -52,7 +53,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else if (name == "--validation") options.validation = true;
 		else if (name == "--reveal-map") options.reveals_map = true;
 		else if (name == "--mute") options.is_muted = true;
-		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--saves" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
@@ -64,6 +65,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 			else if (name == "--check-replay") options.check_replay_path = value;
 			else if (name == "--gpu") options.gpu_name = value;
 			else if (name == "--input") options.input_path = value;
+			else if (name == "--saves") options.save_directory = value;
 			else if (name == "--screenshot") options.screenshot_path = value;
 			else if (name == "--distance")
 			{

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -33,6 +34,10 @@ public:
 		std::optional<glm::vec2> target;
 		// its commands are given again, instead of those of the computer players
 		std::optional<sim::Replay> replay;
+		// a saved game, which is played again up to its end before it goes on
+		std::optional<sim::Replay> saved_game;
+		// where the player can save games
+		std::filesystem::path save_directory;
 		// where the game is written to at the end
 		std::optional<std::string> record_path;
 		int speed = 1;
@@ -77,6 +82,9 @@ private:
 	bool is_menu_open = false;
 	bool is_result_hidden = false;
 	bool is_closing = false;
+	// about the last attempt to save the game
+	std::string save_message;
+	sim::EntityId last_idle_worker = 0;
 	// since the last tick
 	float tick_seconds = 0.0f;
 	float elapsed_seconds = 0.0f;
@@ -96,6 +104,10 @@ private:
 	void give_order(glm::vec2 window_position, bool attacks);
 	void place_building(bool keeps_going);
 	void run_ticks(float seconds);
+	// throws a std::runtime_error if it leads to a different game
+	void resume(const sim::Replay& saved_game);
+	void select_idle_worker();
+	void save_game();
 	void update_instances();
 	void add_ghost();
 	// none if the type looks the same in all of them

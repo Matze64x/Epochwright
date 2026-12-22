@@ -60,6 +60,10 @@ std::vector<std::byte> make_record(std::string_view name, uint32_t id, const Ref
 	append_u32(record, 1145);
 	append_padding(record, 516);
 	append_f32(record, {0.75f});
+	append_padding(record, 568);
+	append_u32(record, id == 7 ? 16 : 0);
+	append_padding(record, 752);
+	append_u32(record, id == 7 ? 4 : 0);
 	append_padding(record, 888);
 	append_u32(record, id + 1000);
 	append_padding(record, 1948);
@@ -78,6 +82,10 @@ TEST_CASE("an object table has the confirmed columns")
 	CHECK(entries[0].name.empty());
 	CHECK(entries[1].name == "Somebody");
 	CHECK(entries[1].id == 7);
+	CHECK_FALSE(entries[0].upgrade_index);
+	CHECK_FALSE(entries[0].area_effect);
+	CHECK(entries[1].upgrade_index == 16);
+	CHECK(entries[1].area_effect == 4);
 	CHECK(entries[1].creation_sound == 12);
 	CHECK(entries[1].order_sounds == std::array<std::optional<uint32_t>, 2>{340, 341});
 	CHECK(entries[1].selection_sounds == std::array<std::optional<uint32_t>, 2>{std::nullopt, 349});

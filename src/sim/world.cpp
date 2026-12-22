@@ -14,6 +14,10 @@ namespace
 constexpr Fixed half = Fixed::from_ratio(1, 2);
 // how often it checks who has lost
 constexpr uint64_t defeat_interval = 20;
+// how often a type can be improved: each stat, and altogether
+constexpr uint32_t max_stat_level = 5;
+constexpr uint32_t max_total_level = 10;
+constexpr uint32_t max_morale = 5;
 
 uint64_t hash_setup(const Setup& setup)
 {
@@ -30,6 +34,15 @@ uint64_t hash_setup(const Setup& setup)
 		for (const uint32_t value : type.armor) hash.add(value);
 		for (const bool value : type.accepts) hash.add(value);
 		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
+		hash.add(type.improvement ? uint64_t(*type.improvement) + 1 : 0);
+		for (const bool value : {type.converts, type.is_house, type.is_wonder}) hash.add(value);
+		for (const Aura& aura : type.auras)
+		{
+			hash.add(uint64_t(aura.kind));
+			hash.add(aura.range);
+			hash.add(aura.amount);
+			hash.add(uint64_t(aura.medium));
+		}
 	}
 	hash.add(setup.rules.techs.size());
 	for (const Tech& tech : setup.rules.techs)
@@ -47,7 +60,12 @@ uint64_t hash_setup(const Setup& setup)
 	{
 		for (const uint32_t percentage : row) hash.add(percentage);
 	}
-	for (const uint32_t value : {setup.rules.max_population, setup.rules.carried_amount, setup.rules.ticks_per_resource}) hash.add(value);
+	for (const Improvement& improvement : setup.rules.improvements)
+	{
+		for (const uint32_t gain : improvement.gains) hash.add(gain);
+		for (const uint32_t cost : improvement.costs) hash.add(cost);
+	}
+	for (const uint32_t value : {setup.rules.max_population, setup.rules.carried_amount, setup.rules.ticks_per_resource, setup.rules.ticks_to_wonder_victory}) hash.add(value);
 	return hash.get();
 }
 
@@ -70,6 +88,10 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 			is_producer[producer] = true;
 		}
 	}
+	for (const EntityType& type : rules.types)
+	{
+		if (type.improvement && *type.improvement >= rules.improvements.size()) throw std::invalid_argument("A type has an unknown improvement");
+	}
 	for (const Setup::Player& player : setup.players) players.push_back({.team = player.team, .epoch = player.epoch, .resources = player.resources});
 	first_in_cell.resize(grid.get_cell_count() + 1);
 	for (const Setup::Entity& entity : setup.entities)
@@ -77,9 +99,11 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		if (entity.type >= rules.types.size()) throw std::invalid_argument("An entity has an unknown type");
 		if (!grid.find_cell(entity.position)) throw std::invalid_argument("An entity is outside of the map");
 		if (entity.player >= players.size()) players.resize(std::size_t(entity.player) + 1);
+		improved_types.resize(players.size());
 		add_entity(entity.type, entity.player, entity.position, entity.facing);
 	}
 	if (players.empty()) players.resize(1);
+	improved_types.resize(players.size());
 	grid.update_areas();
 	has_grid_changed = false;
 	sort_into_cells();
@@ -114,11 +138,17 @@ void World::tick(std::span<const Command> commands)
 	if (has_grid_changed) grid.update_areas();
 	has_grid_changed = false;
 	tick_count++;
-	if (tick_count % defeat_interval == 0) update_defeats();
+	if (tick_count % defeat_interval != 0) return;
+	update_defeats();
+	if (rules.ticks_to_wonder_victory > 0) update_wonders();
 }
 
 std::optional<uint32_t> World::get_winner() const
 {
+	for (const Player& player : players)
+	{
+		if (rules.ticks_to_wonder_victory > 0 && player.wonder_ticks >= rules.ticks_to_wonder_victory) return player.team;
+	}
 	std::optional<uint32_t> winner;
 	bool has_loser = false;
 	for (std::size_t i = 1; i < players.size(); i++)
@@ -130,14 +160,72 @@ std::optional<uint32_t> World::get_winner() const
 	return has_loser ? winner : std::nullopt;
 }
 
+const EntityType& World::get_type(const Entity& entity) const
+{
+	const std::map<uint32_t, EntityType>& improved = improved_types[entity.player];
+	if (improved.empty()) return rules.types[entity.type];
+	const auto type = improved.find(entity.type);
+	return type == improved.end() ? rules.types[entity.type] : type->second;
+}
+
+std::optional<Resources> World::get_improvement_costs(PlayerId player, uint32_t type, std::size_t stat) const
+{
+	if (type >= rules.types.size() || !rules.types[type].improvement) return std::nullopt;
+	const Improvement& improvement = rules.improvements[*rules.types[type].improvement];
+	if (improvement.gains[stat] == 0) return std::nullopt;
+	uint32_t level = 0;
+	const std::map<uint32_t, std::array<uint8_t, stat_count>>& all_levels = players[player].improvement_levels;
+	if (const auto levels = all_levels.find(type); levels != all_levels.end())
+	{
+		level = levels->second[stat];
+		uint32_t total = 0;
+		for (const uint8_t other_level : levels->second) total += other_level;
+		if (level >= max_stat_level || total >= max_total_level) return std::nullopt;
+	}
+	const auto tech = std::ranges::find_if(rules.techs, [&](const Tech& t) { return t.type == type && t.first_epoch <= players[player].epoch; });
+	if (tech == rules.techs.end()) return std::nullopt;
+	Resources costs = tech->costs;
+	for (uint32_t& cost : costs) cost = cost * improvement.costs[stat] * (level + 1) / 100;
+	return costs;
+}
+
+uint32_t World::get_morale(const Entity& entity) const
+{
+	uint32_t best = 0;
+	const auto visit = [&](EntityId id)
+	{
+		const Entity& source = entities[id];
+		if (!source.is_alive || source.ticks_to_build > 0 || players[source.player].team != players[entity.player].team) return;
+		for (const Aura& aura : rules.types[source.type].auras)
+		{
+			const bool is_town = aura.kind == Aura::Kind::TownMorale;
+			if ((!is_town && aura.kind != Aura::Kind::Morale) || get_distance(entity, source) > aura.range) continue;
+			uint32_t level = aura.amount;
+			if (is_town)
+			{
+				level = uint32_t(std::ranges::count_if(buildings, [&](EntityId house_id)
+				{
+					const Entity& house = entities[house_id];
+					return house.is_alive && rules.types[house.type].is_house && house.ticks_to_build == 0 && house.player == source.player && get_distance(house, source) <= aura.range;
+				}));
+			}
+			best = std::max(best, std::min(level, max_morale));
+		}
+	};
+	if (entity.player == 0) return 0;
+	for (const EntityId id : buildings) visit(id);
+	for (const EntityId id : movable_entities) visit(id);
+	return best;
+}
+
 bool World::are_enemies(PlayerId a, PlayerId b) const
 {
 	return a != 0 && b != 0 && players[a].team != players[b].team;
 }
 
-bool World::can_afford(PlayerId player, const Tech& tech) const
+bool World::can_afford(PlayerId player, const Resources& costs) const
 {
-	return std::ranges::equal(tech.costs, players[player].resources, std::less_equal());
+	return std::ranges::equal(costs, players[player].resources, std::less_equal());
 }
 
 bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const
@@ -175,7 +263,7 @@ bool World::can_build_at(const EntityType& type, Vec2 position) const
 	// some are no obstacles, such as farms
 	for (const EntityId id : buildings)
 	{
-		const EntityType& other = rules.types[entities[id].type];
+		const EntityType& other = get_type(entities[id]);
 		const Vec2 other_first = get_first_cell(entities[id].position, other.size);
 		const int64_t x = other_first.x.floor();
 		const int64_t y = other_first.y.floor();
@@ -196,7 +284,7 @@ bool World::can_build_at(const EntityType& type, Vec2 position) const
 Fixed World::get_distance(const Entity& from, const Entity& to) const
 {
 	Vec2 offset = to.position - from.position;
-	const Fixed extent = Fixed::from_ratio(rules.types[to.type].size, 2) + Fixed::from_ratio(rules.types[from.type].size, 2);
+	const Fixed extent = Fixed::from_ratio(get_type(to).size, 2) + Fixed::from_ratio(get_type(from).size, 2);
 	const auto shorten = [&](Fixed value) { return std::max((value < Fixed() ? -value : value) - extent, Fixed()); };
 	offset = {shorten(offset.x), shorten(offset.y)};
 	return get_length(offset);
@@ -209,7 +297,12 @@ uint64_t World::get_hash() const
 	hash.add(tick_count);
 	for (const Player& player : players)
 	{
-		for (const uint32_t value : {player.team, player.epoch, player.population, uint32_t(player.is_defeated)}) hash.add(value);
+		for (const uint32_t value : {player.team, player.epoch, player.population, uint32_t(player.is_defeated), player.wonder_ticks}) hash.add(value);
+		for (const auto& [type, levels] : player.improvement_levels)
+		{
+			hash.add(type);
+			for (const uint8_t level : levels) hash.add(level);
+		}
 		for (const uint32_t amount : player.resources) hash.add(amount);
 	}
 	const auto add_optional = [&](const std::optional<Vec2>& value)
@@ -259,11 +352,11 @@ uint64_t World::get_hash() const
 
 EntityId World::add_entity(uint32_t type_index, PlayerId player, Vec2 position, Vec2 facing)
 {
-	const EntityType& type = rules.types[type_index];
 	const EntityId id = EntityId(entities.size());
 	Entity entity;
 	entity.type = type_index;
 	entity.player = player;
+	const EntityType& type = get_type(entity);
 	entity.position = position;
 	entity.facing = facing;
 	entity.previous_position = position;
@@ -293,7 +386,7 @@ void World::remove_entity(EntityId id)
 	entity.is_moving = false;
 	entity.path.clear();
 	entity.queue.clear();
-	players[entity.player].population -= rules.types[entity.type].population;
+	players[entity.player].population -= get_type(entity).population;
 	update_obstacle(entity, false);
 }
 
@@ -306,7 +399,7 @@ void World::remove_dead()
 
 void World::update_obstacle(const Entity& entity, bool is_added)
 {
-	const EntityType& type = rules.types[entity.type];
+	const EntityType& type = get_type(entity);
 	if (!type.is_obstacle || type.speed > Fixed()) return;
 	const Vec2 first = get_first_cell(entity.position, type.size);
 	if (is_added) grid.add_obstacle(first.x.floor(), first.y.floor(), type.size);
@@ -332,19 +425,29 @@ std::span<const EntityId> World::get_movable_in_cell(CellIndex cell) const
 	return std::span(sorted_entities).subspan(first, end - first);
 }
 
-// Whoever has neither buildings that train units nor units that could build or fight is out.
+// Whoever has neither a wonder, buildings that train units nor units that could build or fight is out.
 void World::update_defeats()
 {
 	std::vector<bool> has_anything(players.size());
 	for (const EntityId id : buildings)
 	{
-		if (is_producer[entities[id].type]) has_anything[entities[id].player] = true;
+		if (is_producer[entities[id].type] || rules.types[entities[id].type].is_wonder) has_anything[entities[id].player] = true;
 	}
 	for (const EntityId id : movable_entities)
 	{
-		const EntityType& type = rules.types[entities[id].type];
+		const EntityType& type = get_type(entities[id]);
 		if (type.is_worker || type.damage > 0) has_anything[entities[id].player] = true;
 	}
 	for (std::size_t i = 1; i < players.size(); i++) players[i].is_defeated = !has_anything[i];
+}
+
+void World::update_wonders()
+{
+	std::vector<bool> has_wonder(players.size());
+	for (const EntityId id : buildings)
+	{
+		if (entities[id].is_alive && entities[id].ticks_to_build == 0 && rules.types[entities[id].type].is_wonder) has_wonder[entities[id].player] = true;
+	}
+	for (std::size_t i = 0; i < players.size(); i++) players[i].wonder_ticks = has_wonder[i] ? players[i].wonder_ticks + uint32_t(defeat_interval) : 0;
 }
 } // namespace sim

@@ -12,10 +12,10 @@ sim::Setup make_setup(const std::vector<std::string_view>& rows);
 // land everywhere
 sim::Setup make_empty_setup(uint32_t size);
 
-constexpr sim::EntityType obstacle_type{.medium = sim::Medium::Land, .speed = {}, .turn_rate = {}, .radius = sim::Fixed::from_ratio(1, 2), .size = 1, .is_obstacle = true};
-constexpr sim::EntityType walker_type{.medium = sim::Medium::Land, .speed = sim::Fixed::from_ratio(1, 10), .turn_rate = sim::Fixed::from_ratio(1, 2), .radius = sim::Fixed::from_ratio(1, 4)};
-constexpr sim::EntityType ship_type{.medium = sim::Medium::Water, .speed = sim::Fixed::from_ratio(1, 10), .turn_rate = sim::Fixed::from_ratio(1, 10), .radius = sim::Fixed::from_ratio(1, 2)};
-constexpr sim::EntityType plane_type{.medium = sim::Medium::Air, .speed = sim::Fixed::from_ratio(1, 2), .turn_rate = sim::Fixed::from_ratio(1, 5), .radius = sim::Fixed::from_ratio(1, 2)};
+const sim::EntityType obstacle_type{.medium = sim::Medium::Land, .speed = {}, .turn_rate = {}, .radius = sim::Fixed::from_ratio(1, 2), .size = 1, .is_obstacle = true};
+const sim::EntityType walker_type{.medium = sim::Medium::Land, .speed = sim::Fixed::from_ratio(1, 10), .turn_rate = sim::Fixed::from_ratio(1, 2), .radius = sim::Fixed::from_ratio(1, 4)};
+const sim::EntityType ship_type{.medium = sim::Medium::Water, .speed = sim::Fixed::from_ratio(1, 10), .turn_rate = sim::Fixed::from_ratio(1, 10), .radius = sim::Fixed::from_ratio(1, 2)};
+const sim::EntityType plane_type{.medium = sim::Medium::Air, .speed = sim::Fixed::from_ratio(1, 2), .turn_rate = sim::Fixed::from_ratio(1, 5), .radius = sim::Fixed::from_ratio(1, 2)};
 // in the setups above
 constexpr uint32_t obstacle = 0;
 constexpr uint32_t walker = 1;

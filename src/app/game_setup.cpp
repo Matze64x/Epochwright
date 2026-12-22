@@ -14,6 +14,9 @@ namespace app
 {
 namespace
 {
+constexpr uint32_t hero_morale = 2;
+constexpr double wonder_victory_seconds = 900.0;
+
 // A float times a power of two is exact, so this is the same on every machine.
 sim::Fixed to_fixed(float value)
 {
@@ -49,6 +52,54 @@ uint32_t to_ticks(double seconds)
 	return uint32_t(std::lround(seconds * double(sim::ticks_per_second)));
 }
 
+std::vector<sim::Aura> make_auras(const formats::ObjectEntry& object, sim::Medium medium, const GameData& data)
+{
+	// where the table leaves it to the game
+	constexpr uint32_t medic_healing = 4;
+	const sim::Fixed medic_range = sim::Fixed::from_int(4);
+	std::vector<sim::Aura> auras;
+	if (object.ai_script_name == "Land Healer Patrolling") auras.push_back({.kind = sim::Aura::Kind::Healing, .range = medic_range, .amount = medic_healing});
+	if (!object.area_effect) return auras;
+	const auto effect = std::ranges::find_if(data.area_effects, [&](const formats::AreaEffectEntry& entry) { return !entry.name.empty() && entry.number == *object.area_effect; });
+	if (effect == data.area_effects.end() || !effect->kind) return auras;
+	sim::Aura aura{.range = to_fixed(effect->range)};
+	switch (*effect->kind)
+	{
+	case formats::AreaEffectKind::Healing:
+		aura.kind = sim::Aura::Kind::Healing;
+		aura.amount = effect->healing;
+		// docks heal ships and airports aircraft
+		aura.medium = object.name.contains("Airport") ? sim::Medium::Air : medium;
+		break;
+	case formats::AreaEffectKind::Morale:
+		aura.kind = sim::Aura::Kind::Morale;
+		aura.amount = hero_morale;
+		break;
+	case formats::AreaEffectKind::TownMorale: aura.kind = sim::Aura::Kind::TownMorale; break;
+	case formats::AreaEffectKind::UniversityProtection: aura.kind = sim::Aura::Kind::Protection; break;
+	// there are no calamities yet
+	case formats::AreaEffectKind::TempleProtection: return auras;
+	}
+	auras.push_back(aura);
+	return auras;
+}
+
+sim::Improvement make_improvement(const formats::UpgradeEntry& upgrade)
+{
+	sim::Improvement improvement;
+	const auto set = [&](std::size_t stat, const formats::UpgradeEntry::Stat& values)
+	{
+		improvement.gains[stat] = uint32_t(std::lround(values.gain * 100.0f));
+		improvement.costs[stat] = uint32_t(std::lround(values.cost * 100.0f));
+	};
+	set(std::size_t(sim::Stat::Damage), upgrade.attack);
+	set(std::size_t(sim::Stat::HitPoints), upgrade.hit_points);
+	set(std::size_t(sim::Stat::Speed), upgrade.speed);
+	set(std::size_t(sim::Stat::Range), upgrade.range);
+	for (std::size_t i = 0; i < upgrade.armor.size(); i++) set(std::size_t(sim::Stat::Armor) + i, upgrade.armor[i]);
+	return improvement;
+}
+
 sim::EntityType make_type(const formats::ObjectEntry& object)
 {
 	constexpr sim::Fixed tick_length = sim::Fixed::from_ratio(1, sim::ticks_per_second);
@@ -77,7 +128,12 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.is_worker = object.ai_script_name == "Citizen" || object.ai_script_name == "Fishing boat",
 		.population = speed > sim::Fixed() ? object.population : 0,
 		// heroes
-		.is_unique = object.name.starts_with("h ")
+		.is_unique = object.name.starts_with("h "),
+		.improvement = object.upgrade_index,
+		.auras = {},
+		.converts = object.ai_script_name == "Land Priest",
+		.is_house = object.name == "b  House",
+		.is_wonder = object.name.starts_with("w ")
 	};
 	if (object.accepts_all_resources) type.accepts.fill(true);
 	else if (object.resource_type)
@@ -131,8 +187,13 @@ GameRules::GameRules(const GameData& data)
 	for (const formats::ObjectEntry& object : data.objects)
 	{
 		types_by_object_id.emplace(object.id, uint32_t(rules.types.size()));
-		rules.types.push_back(make_type(object));
+		sim::EntityType type = make_type(object);
+		type.auras = make_auras(object, type.medium, data);
+		if (type.improvement && *type.improvement >= data.upgrades.size()) type.improvement.reset();
+		rules.types.push_back(std::move(type));
 	}
+	for (const formats::UpgradeEntry& upgrade : data.upgrades) rules.improvements.push_back(make_improvement(upgrade));
+	rules.ticks_to_wonder_victory = to_ticks(wonder_victory_seconds);
 	for (const formats::FamilyEntry& family : data.families) rules.family_percentages.emplace_back(family.damage_percentages.begin(), family.damage_percentages.end());
 	for (std::size_t i = 0; i < std::min(data.weapon_types.size(), rules.weapon_percentages.size()); i++) rules.weapon_percentages[i] = data.weapon_types[i].damage_percentages;
 
@@ -164,8 +225,8 @@ GameRules::GameRules(const GameData& data)
 			const auto type = types_by_object_id.find(*entry.object_id);
 			if (type == types_by_object_id.end()) continue;
 			const sim::EntityType& created = rules.types[type->second];
-			// Priests, transports and the like come once they can do something.
-			if (!created.is_building && !created.is_worker && created.damage == 0) continue;
+			// transports and the like come once they can do something
+			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.auras.empty()) continue;
 			add_tech(entry, type->second, entry.first_epoch, entry.last_epoch);
 		}
 		if (epoch == 0) continue;
@@ -206,7 +267,7 @@ void GameRules::remove_useless_buildings()
 	{
 		if (!tech.type) return true;
 		const sim::EntityType& type = rules.types[*tech.type];
-		if (!type.is_building || type.damage > 0 || type.resource || std::ranges::contains(type.accepts, true)) return true;
+		if (!type.is_building || type.damage > 0 || type.resource || type.is_house || type.is_wonder || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
 		return std::ranges::any_of(rules.techs, [&](const sim::Tech& other) { return std::ranges::contains(other.producers, *tech.type); });
 	};
 	std::vector<sim::Tech> useful_techs;

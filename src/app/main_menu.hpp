@@ -1,6 +1,10 @@
 #pragma once
 
+#include <filesystem>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "app/match.hpp"
 #include "app/ui.hpp"
@@ -12,7 +16,8 @@ namespace app
 class MainMenu : public Viewer
 {
 public:
-	explicit MainMenu(Ui& ui);
+	// where the saved games are
+	MainMenu(Ui& ui, std::filesystem::path save_directory);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -21,6 +26,9 @@ public:
 
 	// what the player wants, once
 	std::optional<SkirmishSettings> take_start();
+	std::optional<std::filesystem::path> take_saved_game();
+	// something that went wrong
+	void show_message(std::string new_message) { message = std::move(new_message); }
 	bool is_done() const override { return is_quitting; }
 
 private:
@@ -28,6 +36,7 @@ private:
 	{
 		Title,
 		Skirmish,
+		Load,
 		// one frame that tells that the map is being made
 		Loading
 	};
@@ -37,8 +46,15 @@ private:
 	SkirmishSettings settings;
 	bool is_loading_shown = false;
 	bool is_quitting = false;
+	std::filesystem::path save_directory;
+	// the newest one first
+	std::vector<std::filesystem::path> saved_games;
+	std::optional<std::filesystem::path> chosen_game;
+	std::string message;
 
 	void draw_title();
 	void draw_skirmish();
+	void find_saved_games();
+	void draw_load();
 };
 } // namespace app

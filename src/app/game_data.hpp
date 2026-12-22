@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "formats/area_effect_table.hpp"
 #include "formats/button_table.hpp"
 #include "formats/color_table.hpp"
 #include "formats/damage_tables.hpp"
@@ -16,6 +17,7 @@
 #include "formats/ssa.hpp"
 #include "formats/tech_tree.hpp"
 #include "formats/terrain_table.hpp"
+#include "formats/upgrade_table.hpp"
 
 namespace app
 {
@@ -36,6 +38,8 @@ struct GameData
 	std::vector<formats::ButtonEntry> buttons;
 	std::vector<formats::ColorEntry> colors;
 	std::vector<formats::SoundEntry> sounds;
+	std::vector<formats::UpgradeEntry> upgrades;
+	std::vector<formats::AreaEffectEntry> area_effects;
 	std::map<uint32_t, std::string> strings;
 
 	std::vector<std::byte> read_file(std::string_view name) const;

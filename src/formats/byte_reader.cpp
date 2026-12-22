@@ -1,16 +1,41 @@
 #include "formats/byte_reader.hpp"
 
+#include <bit>
+#include <cmath>
 #include <format>
 
 #include "formats/error.hpp"
 
 namespace formats
 {
+template<class T>
+T ByteReader::read_integer()
+{
+	const std::span<const std::byte> bytes = read_bytes(sizeof(T));
+	uint32_t value = 0;
+	for (std::size_t i = 0; i < sizeof(T); i++) value |= std::to_integer<uint32_t>(bytes[i]) << (8 * i);
+	return T(value);
+}
+
+uint8_t ByteReader::read_u8()
+{
+	return read_integer<uint8_t>();
+}
+
+uint16_t ByteReader::read_u16()
+{
+	return read_integer<uint16_t>();
+}
+
 uint32_t ByteReader::read_u32()
 {
-	const std::span<const std::byte> bytes = read_bytes(4);
-	uint32_t value = 0;
-	for (std::size_t i = 0; i < 4; i++) value |= std::to_integer<uint32_t>(bytes[i]) << (8 * i);
+	return read_integer<uint32_t>();
+}
+
+float ByteReader::read_f32()
+{
+	const float value = std::bit_cast<float>(read_u32());
+	if (!std::isfinite(value)) throw FormatError(std::format("The number at offset {} is not finite", position - sizeof(float)));
 	return value;
 }
 

@@ -13,7 +13,9 @@
 #include <string_view>
 #include <vector>
 
+#include "formats/cem.hpp"
 #include "formats/ssa.hpp"
+#include "formats/sst.hpp"
 
 namespace
 {
@@ -22,7 +24,7 @@ constexpr std::string_view usage =
 	"  list <archive>                          list the entries with their stored sizes\n"
 	"  info <archive>                          show the archive's properties\n"
 	"  extract <archive> <directory> [prefix]  unpack the entries whose names start with <prefix>\n"
-	"  verify <archive>...                     unpack every entry without writing it\n";
+	"  verify <archive>...                     unpack every entry and parse the known formats\n";
 
 // entry names come from the archive, so they must not lead out of the target directory
 std::filesystem::path to_relative_path(const std::string& name)
@@ -62,7 +64,14 @@ void extract(const formats::SsaArchive& archive, const std::filesystem::path& di
 	std::println("Extracted {} entries", count);
 }
 
-// returns the number of entries that can't be unpacked
+// throws if the data has a known format but isn't valid
+void parse(std::string_view name, std::span<const std::byte> data)
+{
+	if (name.ends_with(".sst")) formats::read_sst(data);
+	else if (name.ends_with(".cem")) formats::read_cem(data);
+}
+
+// returns the number of entries that can't be read
 std::size_t verify(const std::filesystem::path& path)
 {
 	const formats::SsaArchive archive(path);
@@ -72,7 +81,9 @@ std::size_t verify(const std::filesystem::path& path)
 	{
 		try
 		{
-			byte_size += archive.read(entry).size();
+			const std::vector<std::byte> data = archive.read(entry);
+			byte_size += data.size();
+			parse(entry.name, data);
 		}
 		catch (const std::exception& e)
 		{

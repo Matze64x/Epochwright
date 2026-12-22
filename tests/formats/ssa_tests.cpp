@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "formats/byte_writer.hpp"
 #include "formats/error.hpp"
 #include "formats/implode.hpp"
 #include "formats/ssa.hpp"
@@ -21,23 +22,6 @@ struct TestEntry
 	std::string name;
 	std::vector<std::byte> stored;
 };
-
-void append_u32(std::vector<std::byte>& data, std::size_t value)
-{
-	for (int i = 0; i < 4; i++) data.push_back(std::byte((value >> (8 * i)) & 0xff));
-}
-
-void append(std::vector<std::byte>& data, std::span<const std::byte> bytes)
-{
-	data.insert(data.end(), bytes.begin(), bytes.end());
-}
-
-void append_string(std::vector<std::byte>& data, std::string_view text)
-{
-	append_u32(data, text.size() + 1);
-	append(data, std::as_bytes(std::span(text)));
-	data.push_back(std::byte(0));
-}
 
 std::vector<std::byte> make_archive(const std::vector<TestEntry>& entries)
 {

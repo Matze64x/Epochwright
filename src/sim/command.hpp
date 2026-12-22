@@ -8,17 +8,19 @@
 
 namespace sim
 {
-// counts from 0 in the order in which the entities were added
+// counts from 0 in the order in which the entities were added, and is never used again
 using EntityId = uint32_t;
 // 0 is nature
 using PlayerId = uint8_t;
 
-// Everything that players do, humans or not, is a command. Those for entities that the player doesn't own are ignored.
+// Everything that players do, humans or not, is a command. Those that a player isn't allowed to give are ignored.
 struct MoveCommand
 {
 	PlayerId player = 0;
 	std::vector<EntityId> entities;
 	Vec2 target;
+	// attacks enemies on the way
+	bool attacks = false;
 
 	bool operator==(const MoveCommand&) const = default;
 };
@@ -31,5 +33,57 @@ struct StopCommand
 	bool operator==(const StopCommand&) const = default;
 };
 
-using Command = std::variant<MoveCommand, StopCommand>;
+// Whatever makes sense with the target: attack an enemy, gather a resource, or build or repair an own building.
+struct InteractCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	EntityId target = 0;
+
+	bool operator==(const InteractCommand&) const = default;
+};
+
+// starts a building, which is paid for at once
+struct BuildCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	// in Rules::techs
+	uint32_t tech = 0;
+	Vec2 position;
+
+	bool operator==(const BuildCommand&) const = default;
+};
+
+// adds something to the queue of a building
+struct TrainCommand
+{
+	PlayerId player = 0;
+	EntityId building = 0;
+	uint32_t tech = 0;
+
+	bool operator==(const TrainCommand&) const = default;
+};
+
+// takes the last one out of the queue again
+struct CancelCommand
+{
+	PlayerId player = 0;
+	EntityId building = 0;
+
+	bool operator==(const CancelCommand&) const = default;
+};
+
+// where the units of a building go
+struct RallyCommand
+{
+	PlayerId player = 0;
+	EntityId building = 0;
+	Vec2 target;
+
+	bool operator==(const RallyCommand&) const = default;
+};
+
+// replays store the position in this list
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand>;
 } // namespace sim

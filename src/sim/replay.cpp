@@ -1,7 +1,6 @@
 #include "sim/replay.hpp"
 
 #include <stdexcept>
-#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -10,14 +9,8 @@ namespace sim
 namespace
 {
 constexpr uint64_t magic = 0x59414c5045523145; // "E1REPLAY"
-constexpr uint64_t version = 1;
+constexpr uint64_t version = 2;
 constexpr uint64_t checkpoint_interval = 10 * ticks_per_second;
-
-enum class CommandType : uint64_t
-{
-	Move,
-	Stop
-};
 
 class Writer
 {
@@ -35,7 +28,13 @@ public:
 		add(uint64_t(value.x.get_raw()));
 		add(uint64_t(value.y.get_raw()));
 	}
-	void add(const std::vector<EntityId>& ids)
+
+	// the counterparts of those of the reader
+	void visit(uint32_t& value) { add(value); }
+	void visit(PlayerId& value) { add(value); }
+	void visit(bool& value) { add(value); }
+	void visit(Vec2& value) { add(value); }
+	void visit(std::vector<EntityId>& ids)
 	{
 		add(ids.size());
 		for (const EntityId id : ids) add(id);
@@ -73,23 +72,28 @@ public:
 		if (count > data.size()) throw std::runtime_error("The replay ends too early");
 		return std::size_t(count);
 	}
-	PlayerId read_player()
+	void visit(uint32_t& value) { value = read_u32(); }
+	void visit(PlayerId& value)
 	{
 		const uint64_t player = read();
 		if (player > UINT8_MAX) throw std::runtime_error("The replay has an invalid player");
-		return PlayerId(player);
+		value = PlayerId(player);
 	}
-	Vec2 read_vector()
+	void visit(bool& value)
 	{
-		const Fixed x = Fixed::from_raw(int64_t(read()));
-		const Fixed y = Fixed::from_raw(int64_t(read()));
-		return {x, y};
+		const uint64_t number = read();
+		if (number > 1) throw std::runtime_error("The replay has an invalid number");
+		value = number == 1;
 	}
-	std::vector<EntityId> read_entities()
+	void visit(Vec2& value)
 	{
-		std::vector<EntityId> ids(read_count());
+		value.x = Fixed::from_raw(int64_t(read()));
+		value.y = Fixed::from_raw(int64_t(read()));
+	}
+	void visit(std::vector<EntityId>& ids)
+	{
+		ids.resize(read_count());
 		for (EntityId& id : ids) id = read_u32();
-		return ids;
 	}
 	std::string read_name()
 	{
@@ -107,34 +111,87 @@ private:
 	std::span<const std::byte> data;
 };
 
-void write_command(Writer& writer, const Command& command)
+// Each lists what a command consists of, for both directions.
+template<class Archive>
+void visit_fields(Archive& archive, MoveCommand& command)
 {
-	std::visit([&](const auto& c)
+	archive.visit(command.entities);
+	archive.visit(command.target);
+	archive.visit(command.attacks);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, StopCommand& command)
+{
+	archive.visit(command.entities);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, InteractCommand& command)
+{
+	archive.visit(command.entities);
+	archive.visit(command.target);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, BuildCommand& command)
+{
+	archive.visit(command.entities);
+	archive.visit(command.tech);
+	archive.visit(command.position);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, TrainCommand& command)
+{
+	archive.visit(command.building);
+	archive.visit(command.tech);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, CancelCommand& command)
+{
+	archive.visit(command.building);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, RallyCommand& command)
+{
+	archive.visit(command.building);
+	archive.visit(command.target);
+}
+
+template<class Archive>
+void visit_command(Archive& archive, Command& command)
+{
+	std::visit([&](auto& c)
 	{
-		if constexpr (std::is_same_v<std::decay_t<decltype(c)>, MoveCommand>)
-		{
-			writer.add(uint64_t(CommandType::Move));
-			writer.add(c.player);
-			writer.add(c.entities);
-			writer.add(c.target);
-		}
-		else
-		{
-			writer.add(uint64_t(CommandType::Stop));
-			writer.add(c.player);
-			writer.add(c.entities);
-		}
+		archive.visit(c.player);
+		visit_fields(archive, c);
 	}, command);
+}
+
+void write_command(Writer& writer, Command command)
+{
+	writer.add(command.index());
+	visit_command(writer, command);
+}
+
+template<std::size_t... indices>
+Command make_command(std::size_t index, std::index_sequence<indices...>)
+{
+	Command command;
+	((index == indices ? void(command.emplace<indices>()) : void()), ...);
+	return command;
 }
 
 Command read_command(Reader& reader)
 {
-	const CommandType type = CommandType(reader.read());
-	const PlayerId player = reader.read_player();
-	std::vector<EntityId> entities = reader.read_entities();
-	if (type == CommandType::Move) return MoveCommand{.player = player, .entities = std::move(entities), .target = reader.read_vector()};
-	if (type == CommandType::Stop) return StopCommand{.player = player, .entities = std::move(entities)};
-	throw std::runtime_error("The replay has an unknown command");
+	const uint64_t index = reader.read();
+	if (index >= std::variant_size_v<Command>) throw std::runtime_error("The replay has an unknown command");
+	Command command = make_command(std::size_t(index), std::make_index_sequence<std::variant_size_v<Command>>());
+	visit_command(reader, command);
+	return command;
 }
 } // namespace
 

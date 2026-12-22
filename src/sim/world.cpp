@@ -1,13 +1,10 @@
 #include "sim/world.hpp"
 
 #include <algorithm>
-#include <map>
-#include <optional>
+#include <functional>
 #include <stdexcept>
-#include <utility>
 #include <variant>
 
-#include "sim/formation.hpp"
 #include "sim/hash.hpp"
 
 namespace sim
@@ -15,86 +12,77 @@ namespace sim
 namespace
 {
 constexpr Fixed half = Fixed::from_ratio(1, 2);
-constexpr Fixed one = Fixed::from_int(1);
-// between the members of a group, in addition to their size
-constexpr Fixed formation_gap = Fixed::from_ratio(3, 10);
-// how close it has to come to a point on the way
-constexpr Fixed waypoint_radius = Fixed::from_ratio(3, 10);
-// how many cells of its path it looks ahead for a shortcut
-constexpr uint32_t max_look_ahead = 24;
-// within this distance it looks for a straight way to the destination
-constexpr Fixed max_direct_distance = Fixed::from_int(48);
-constexpr uint32_t max_ticks_without_progress = 30;
-constexpr uint32_t max_failed_attempts = 4;
-// so that a crowd spreads out instead of jumping apart
-constexpr Fixed max_push = Fixed::from_ratio(1, 10);
-
-Terrain get_terrain(Medium medium)
-{
-	return medium == Medium::Water ? Terrain::Water : Terrain::Land;
-}
+// how often it checks who has lost
+constexpr uint64_t defeat_interval = 20;
 
 uint64_t hash_setup(const Setup& setup)
 {
 	Hash hash;
 	hash.add(setup.map_size);
 	for (const Terrain terrain : setup.terrain) hash.add(uint64_t(terrain));
-	hash.add(setup.types.size());
-	for (const EntityType& type : setup.types)
+	hash.add(setup.rules.types.size());
+	for (const EntityType& type : setup.rules.types)
 	{
 		hash.add(uint64_t(type.medium));
-		hash.add(type.speed);
-		hash.add(type.turn_rate);
-		hash.add(type.radius);
-		hash.add(type.obstacle_size);
+		for (const Fixed value : {type.speed, type.turn_rate, type.radius, type.attack_range, type.sight_range}) hash.add(value);
+		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population}) hash.add(value);
+		for (const bool value : {type.is_obstacle, type.is_building, type.is_worker}) hash.add(value);
+		for (const uint32_t value : type.armor) hash.add(value);
+		for (const bool value : type.accepts) hash.add(value);
+		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
 	}
+	hash.add(setup.rules.techs.size());
+	for (const Tech& tech : setup.rules.techs)
+	{
+		hash.add(tech.type ? uint64_t(*tech.type) + 1 : 0);
+		for (const uint32_t cost : tech.costs) hash.add(cost);
+		for (const uint32_t value : {tech.ticks, tech.first_epoch, tech.last_epoch}) hash.add(value);
+		for (const uint32_t producer : tech.producers) hash.add(producer);
+	}
+	for (const std::vector<uint32_t>& row : setup.rules.family_percentages)
+	{
+		for (const uint32_t percentage : row) hash.add(percentage);
+	}
+	for (const auto& row : setup.rules.weapon_percentages)
+	{
+		for (const uint32_t percentage : row) hash.add(percentage);
+	}
+	for (const uint32_t value : {setup.rules.max_population, setup.rules.carried_amount, setup.rules.ticks_per_resource}) hash.add(value);
 	return hash.get();
 }
 
-// A step of the given length on the way from one direction to the other. For small steps, that is an angle in radians.
-Vec2 turn(Vec2 facing, Vec2 target, Fixed step)
+// the first cell of what takes up this many cells
+Vec2 get_first_cell(Vec2 position, uint32_t size)
 {
-	const Vec2 difference = target - facing;
-	const Fixed distance = get_length(difference);
-	if (distance <= step) return target;
-	// the straight way to a direction behind it leads through the middle, so it turns sideways first
-	if (dot(facing, target) < Fixed()) return normalize(facing + (cross(facing, target) < Fixed() ? -get_left(facing) : get_left(facing)) * step);
-	return normalize(facing + normalize(difference) * step);
+	const Fixed offset = half - Fixed::from_ratio(size, 2);
+	return {position.x + offset, position.y + offset};
 }
 } // namespace
 
-World::World(const Setup& setup) : setup_hash(hash_setup(setup)), types(setup.types), grid(setup.map_size, setup.terrain)
+World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.rules), grid(setup.map_size, setup.terrain), is_producer(setup.rules.types.size())
 {
+	for (const Tech& tech : rules.techs)
+	{
+		if (tech.type && *tech.type >= rules.types.size()) throw std::invalid_argument("A tech creates an unknown type");
+		for (const uint32_t producer : tech.producers)
+		{
+			if (producer >= rules.types.size()) throw std::invalid_argument("A tech has an unknown producer");
+			is_producer[producer] = true;
+		}
+	}
+	for (const Setup::Player& player : setup.players) players.push_back({.team = player.team, .epoch = player.epoch, .resources = player.resources});
+	first_in_cell.resize(grid.get_cell_count() + 1);
 	for (const Setup::Entity& entity : setup.entities)
 	{
-		if (entity.type >= types.size()) throw std::invalid_argument("An entity has an unknown type");
+		if (entity.type >= rules.types.size()) throw std::invalid_argument("An entity has an unknown type");
 		if (!grid.find_cell(entity.position)) throw std::invalid_argument("An entity is outside of the map");
-		const EntityType& type = types[entity.type];
-		if (type.speed > Fixed())
-		{
-			movable_entities.push_back(EntityId(entities.size()));
-			max_radius = std::max(max_radius, type.radius);
-		}
-		else if (type.obstacle_size > 0)
-		{
-			const Fixed offset = half - Fixed::from_ratio(type.obstacle_size, 2);
-			grid.add_obstacle((entity.position.x + offset).floor(), (entity.position.y + offset).floor(), type.obstacle_size);
-		}
-		entities.push_back(Entity{
-			.type = entity.type,
-			.player = entity.player,
-			.position = entity.position,
-			.facing = entity.facing,
-			.previous_position = entity.position,
-			.previous_facing = entity.facing,
-			.destination = entity.position,
-			.waypoint = entity.position,
-			.path = {}
-		});
+		if (entity.player >= players.size()) players.resize(std::size_t(entity.player) + 1);
+		add_entity(entity.type, entity.player, entity.position, entity.facing);
 	}
+	if (players.empty()) players.resize(1);
 	grid.update_areas();
-	first_in_cell.resize(grid.get_cell_count() + 1);
-	pushes.resize(entities.size());
+	has_grid_changed = false;
+	sort_into_cells();
 }
 
 void World::tick(std::span<const Command> commands)
@@ -105,12 +93,107 @@ void World::tick(std::span<const Command> commands)
 		entities[id].previous_facing = entities[id].facing;
 	}
 	for (const Command& command : commands) std::visit([this](const auto& c) { execute(c); }, command);
-	for (const EntityId id : movable_entities)
+	// those that are added meanwhile start with the next tick
+	const std::size_t movable_count = movable_entities.size();
+	const std::size_t building_count = buildings.size();
+	for (std::size_t i = 0; i < movable_count; i++)
 	{
-		if (entities[id].is_moving) move(entities[id]);
+		if (entities[movable_entities[i]].is_alive) update_unit(movable_entities[i]);
 	}
+	for (std::size_t i = 0; i < building_count; i++)
+	{
+		if (entities[buildings[i]].is_alive) update_building(buildings[i]);
+	}
+	for (std::size_t i = 0; i < movable_count; i++)
+	{
+		Entity& entity = entities[movable_entities[i]];
+		if (entity.is_alive && entity.is_moving) move(entity);
+	}
+	remove_dead();
 	separate_entities();
+	if (has_grid_changed) grid.update_areas();
+	has_grid_changed = false;
 	tick_count++;
+	if (tick_count % defeat_interval == 0) update_defeats();
+}
+
+std::optional<uint32_t> World::get_winner() const
+{
+	std::optional<uint32_t> winner;
+	bool has_loser = false;
+	for (std::size_t i = 1; i < players.size(); i++)
+	{
+		if (players[i].is_defeated) has_loser = true;
+		else if (winner && *winner != players[i].team) return std::nullopt;
+		else winner = players[i].team;
+	}
+	return has_loser ? winner : std::nullopt;
+}
+
+bool World::are_enemies(PlayerId a, PlayerId b) const
+{
+	return a != 0 && b != 0 && players[a].team != players[b].team;
+}
+
+bool World::can_afford(PlayerId player, const Tech& tech) const
+{
+	return std::ranges::equal(tech.costs, players[player].resources, std::less_equal());
+}
+
+bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const
+{
+	const uint32_t epoch = players[player].epoch;
+	return epoch >= tech.first_epoch && epoch <= tech.last_epoch && std::ranges::contains(tech.producers, producer_type);
+}
+
+Vec2 World::align_building(const EntityType& type, Vec2 position)
+{
+	const Vec2 first = get_first_cell(position, type.size);
+	const Fixed offset = Fixed::from_ratio(type.size, 2);
+	return {Fixed::from_int(first.x.floor()) + offset, Fixed::from_int(first.y.floor()) + offset};
+}
+
+bool World::can_build_at(const EntityType& type, Vec2 position) const
+{
+	const Vec2 first = get_first_cell(position, type.size);
+	const int64_t first_x = first.x.floor();
+	const int64_t first_y = first.y.floor();
+	const Terrain kind = type.medium == Medium::Water ? Terrain::Water : Terrain::Land;
+	for (int64_t y = first_y; y < first_y + type.size; y++)
+	{
+		for (int64_t x = first_x; x < first_x + type.size; x++)
+		{
+			if (!grid.is_free(x, y, kind)) return false;
+		}
+	}
+	// some are no obstacles, such as farms
+	for (const EntityId id : buildings)
+	{
+		const EntityType& other = rules.types[entities[id].type];
+		const Vec2 other_first = get_first_cell(entities[id].position, other.size);
+		const int64_t x = other_first.x.floor();
+		const int64_t y = other_first.y.floor();
+		if (entities[id].is_alive && x < first_x + type.size && first_x < x + other.size && y < first_y + type.size && first_y < y + other.size) return false;
+	}
+	if (kind == Terrain::Land) return true;
+	// workers have to reach it from the coast
+	for (int64_t y = first_y - 1; y <= first_y + type.size; y++)
+	{
+		for (int64_t x = first_x - 1; x <= first_x + type.size; x++)
+		{
+			if (grid.is_free(x, y, Terrain::Land)) return true;
+		}
+	}
+	return false;
+}
+
+Fixed World::get_distance(const Entity& from, const Entity& to) const
+{
+	Vec2 offset = to.position - from.position;
+	const Fixed extent = Fixed::from_ratio(rules.types[to.type].size, 2) + Fixed::from_ratio(rules.types[from.type].size, 2);
+	const auto shorten = [&](Fixed value) { return std::max((value < Fixed() ? -value : value) - extent, Fixed()); };
+	offset = {shorten(offset.x), shorten(offset.y)};
+	return get_length(offset);
 }
 
 uint64_t World::get_hash() const
@@ -118,12 +201,42 @@ uint64_t World::get_hash() const
 	Hash hash;
 	hash.add(setup_hash);
 	hash.add(tick_count);
+	for (const Player& player : players)
+	{
+		for (const uint32_t value : {player.team, player.epoch, player.population, uint32_t(player.is_defeated)}) hash.add(value);
+		for (const uint32_t amount : player.resources) hash.add(amount);
+	}
+	const auto add_optional = [&](const std::optional<Vec2>& value)
+	{
+		hash.add(value.has_value());
+		if (value) hash.add(*value);
+	};
 	for (const Entity& entity : entities)
 	{
+		hash.add(entity.is_alive);
+		if (!entity.is_alive) continue;
 		hash.add(entity.type);
 		hash.add(entity.player);
 		hash.add(entity.position);
 		hash.add(entity.facing);
+		hash.add(entity.hit_points);
+		hash.add(uint64_t(entity.order));
+		hash.add(entity.target);
+		hash.add(entity.is_target_automatic);
+		add_optional(entity.attack_move_destination);
+		hash.add(entity.ticks_until_attack);
+		hash.add(entity.next_path_tick);
+		hash.add(entity.approach_attempts);
+		hash.add(entity.carried_resource ? uint64_t(*entity.carried_resource) + 1 : 0);
+		hash.add(entity.carried_amount);
+		hash.add(entity.is_returning);
+		hash.add(entity.work_ticks);
+		hash.add(entity.resource_left);
+		hash.add(entity.ticks_to_build);
+		hash.add(entity.queue.size());
+		for (const uint32_t tech : entity.queue) hash.add(tech);
+		hash.add(entity.queue_ticks);
+		add_optional(entity.rally_point);
 		hash.add(entity.is_moving);
 		if (!entity.is_moving) continue;
 		hash.add(entity.destination);
@@ -138,294 +251,94 @@ uint64_t World::get_hash() const
 	return hash.get();
 }
 
-void World::execute(const MoveCommand& command)
+EntityId World::add_entity(uint32_t type_index, PlayerId player, Vec2 position, Vec2 facing)
 {
-	// what flies has no area, as it can go everywhere
-	std::map<uint32_t, std::vector<EntityId>> groups;
-	const Fixed map_size = Fixed::from_int(grid.get_size());
-	const Fixed smallest = Fixed::from_raw(1);
-	const Vec2 target{std::clamp(command.target.x, Fixed(), map_size - smallest), std::clamp(command.target.y, Fixed(), map_size - smallest)};
-	for (const EntityId id : select_entities(command.player, command.entities))
+	const EntityType& type = rules.types[type_index];
+	const EntityId id = EntityId(entities.size());
+	Entity entity;
+	entity.type = type_index;
+	entity.player = player;
+	entity.position = position;
+	entity.facing = facing;
+	entity.previous_position = position;
+	entity.previous_facing = facing;
+	entity.hit_points = type.hit_points;
+	entity.resource_left = type.resource_amount;
+	entity.destination = position;
+	entity.waypoint = position;
+	entities.push_back(std::move(entity));
+	pushes.resize(entities.size());
+	players[player].population += type.population;
+	if (type.speed > Fixed())
 	{
-		const Entity& entity = entities[id];
-		const EntityType& type = types[entity.type];
-		uint32_t area = NavGrid::no_area;
-		if (type.medium != Medium::Air)
-		{
-			const std::optional<CellIndex> cell = grid.find_closest_of_kind(entity.position, get_terrain(type.medium));
-			if (!cell) continue;
-			area = grid.get_area(*cell);
-		}
-		groups[area].push_back(id);
+		movable_entities.push_back(id);
+		max_radius = std::max(max_radius, type.radius);
 	}
-	for (const auto& [area, group] : groups) move_group(group, area, target);
+	else if (type.is_building) buildings.push_back(id);
+	update_obstacle(entities[id], true);
+	return id;
 }
 
-void World::execute(const StopCommand& command)
+void World::remove_entity(EntityId id)
 {
-	for (const EntityId id : select_entities(command.player, command.entities)) stop(entities[id]);
-}
-
-std::vector<EntityId> World::select_entities(PlayerId player, std::span<const EntityId> ids) const
-{
-	std::vector<EntityId> selected;
-	for (const EntityId id : ids)
-	{
-		if (id < entities.size() && entities[id].player == player && types[entities[id].type].speed > Fixed()) selected.push_back(id);
-	}
-	std::ranges::sort(selected);
-	const auto duplicates = std::ranges::unique(selected);
-	selected.erase(duplicates.begin(), duplicates.end());
-	return selected;
-}
-
-void World::move_group(std::span<const EntityId> group, uint32_t area, Vec2 target)
-{
-	const bool is_flying = area == NavGrid::no_area;
-	CellIndex goal_cell = *grid.find_cell(target);
-	// as close as it gets
-	if (!is_flying && grid.get_area(goal_cell) != area)
-	{
-		goal_cell = *grid.find_closest_in_area(target, area);
-		target = grid.get_center(goal_cell);
-	}
-
-	Vec2 center;
-	Fixed radius;
-	for (const EntityId id : group)
-	{
-		center += entities[id].position;
-		radius = std::max(radius, types[entities[id].type].radius);
-	}
-	const Fixed count = Fixed::from_int(int64_t(group.size()));
-	center = {center.x / count, center.y / count};
-	Vec2 forward = normalize(target - center);
-	if (forward == Vec2()) forward = entities[group[0]].facing;
-	const Fixed spacing = radius * Fixed::from_int(2) + formation_gap;
-
-	std::vector<std::vector<Vec2>> rows;
-	if (group.size() == 1) rows.push_back({target});
-	else if (is_flying)
-	{
-		// nothing is in the way up there
-		const uint32_t column_count = uint32_t(integer_sqrt(group.size() * 2 - 1)) + 1;
-		for (std::size_t i = 0; i < group.size(); i++)
-		{
-			if (i % column_count == 0) rows.emplace_back();
-			const Fixed sideways = spacing * Fixed::from_ratio(int64_t(column_count) - 1 - 2 * int64_t(i % column_count), 2);
-			rows.back().push_back(target - get_left(forward) * sideways - forward * (spacing * Fixed::from_int(int64_t(i / column_count))));
-		}
-	}
-	else rows = make_formation(grid, FormationSettings{.goal = target, .forward = forward, .count = uint32_t(group.size()), .spacing = spacing, .radius = Fixed(), .kind = grid.get_terrain(goal_cell)});
-
-	std::vector<CellIndex> starts(group.size());
-	if (!is_flying)
-	{
-		for (std::size_t i = 0; i < group.size(); i++) starts[i] = *grid.find_closest_in_area(entities[group[i]].position, area);
-		path_search.run(grid, goal_cell, starts);
-	}
-
-	// who is in front goes to the front, and who is on the right to the right, so that they don't cross
-	struct Member
-	{
-		std::size_t index;
-		Fixed ahead;
-		Fixed right;
-	};
-	std::vector<Member> members;
-	for (std::size_t i = 0; i < group.size(); i++)
-	{
-		const Vec2 offset = entities[group[i]].position - center;
-		members.push_back({.index = i, .ahead = dot(offset, forward), .right = -dot(offset, get_left(forward))});
-	}
-	std::ranges::stable_sort(members, std::ranges::greater(), &Member::ahead);
-	std::size_t first = 0;
-	const auto send_member = [&](const Member& member, Vec2 destination)
-	{
-		send(entities[group[member.index]], destination, is_flying ? std::vector<CellIndex>() : path_search.get_path(starts[member.index]));
-	};
-	for (const std::vector<Vec2>& row : rows)
-	{
-		const std::span<Member> row_members = std::span(members).subspan(first, row.size());
-		std::ranges::stable_sort(row_members, std::ranges::greater(), &Member::right);
-		for (std::size_t i = 0; i < row.size(); i++) send_member(row_members[i], row[i]);
-		first += row.size();
-	}
-	// there was no place left for them, so they come as close as the others let them
-	for (; first < members.size(); first++) send_member(members[first], target);
-}
-
-void World::send(Entity& entity, Vec2 destination, std::vector<CellIndex> path)
-{
-	entity.is_moving = true;
-	entity.destination = destination;
-	entity.path = std::move(path);
-	entity.path_position = 0;
-	entity.failed_attempts = 0;
-	choose_waypoint(entity);
-}
-
-void World::stop(Entity& entity)
-{
+	Entity& entity = entities[id];
+	if (!entity.is_alive) return;
+	entity.is_alive = false;
 	entity.is_moving = false;
 	entity.path.clear();
-	entity.path_position = 0;
+	entity.queue.clear();
+	players[entity.player].population -= rules.types[entity.type].population;
+	update_obstacle(entity, false);
 }
 
-void World::choose_waypoint(Entity& entity)
+void World::remove_dead()
 {
-	const EntityType& type = types[entity.type];
-	const Terrain kind = get_terrain(type.medium);
-	const auto is_direct = [&](Vec2 point)
-	{
-		return type.medium == Medium::Air || (get_length(point - entity.position) <= max_direct_distance && grid.has_free_line(entity.position, point, type.radius, kind));
-	};
-	if (entity.path_position >= entity.path.size() || is_direct(entity.destination))
-	{
-		entity.waypoint = entity.destination;
-		entity.path_position = uint32_t(entity.path.size());
-	}
-	else
-	{
-		// the last cell of the path that it can walk to in a straight line
-		uint32_t next = entity.path_position;
-		const uint32_t end = uint32_t(std::min<std::size_t>(entity.path.size(), std::size_t(entity.path_position) + max_look_ahead));
-		for (uint32_t i = next + 1; i < end && is_direct(grid.get_center(entity.path[i])); i++) next = i;
-		entity.waypoint = grid.get_center(entity.path[next]);
-		entity.path_position = next + 1;
-	}
-	entity.closest_distance = get_length(entity.waypoint - entity.position);
-	entity.ticks_since_closest = 0;
+	const auto is_dead = [&](EntityId id) { return !entities[id].is_alive; };
+	std::erase_if(movable_entities, is_dead);
+	std::erase_if(buildings, is_dead);
 }
 
-void World::find_new_path(Entity& entity)
+void World::update_obstacle(const Entity& entity, bool is_added)
 {
-	const EntityType& type = types[entity.type];
-	entity.failed_attempts++;
-	if (type.medium == Medium::Air || entity.failed_attempts > max_failed_attempts)
-	{
-		stop(entity);
-		return;
-	}
-	const std::optional<CellIndex> start = grid.find_closest_of_kind(entity.position, get_terrain(type.medium));
-	const std::optional<CellIndex> goal = grid.find_cell(entity.destination);
-	if (!start || !goal || grid.get_area(*goal) != grid.get_area(*start))
-	{
-		stop(entity);
-		return;
-	}
-	path_search.run(grid, *goal, std::span(&*start, 1));
-	entity.path = path_search.get_path(*start);
-	entity.path_position = 0;
-	choose_waypoint(entity);
+	const EntityType& type = rules.types[entity.type];
+	if (!type.is_obstacle || type.speed > Fixed()) return;
+	const Vec2 first = get_first_cell(entity.position, type.size);
+	if (is_added) grid.add_obstacle(first.x.floor(), first.y.floor(), type.size);
+	else grid.remove_obstacle(first.x.floor(), first.y.floor(), type.size);
+	has_grid_changed = true;
 }
 
-void World::move(Entity& entity)
-{
-	const EntityType& type = types[entity.type];
-	const bool is_last = entity.path_position >= entity.path.size();
-	Vec2 way = entity.waypoint - entity.position;
-	Fixed distance = get_length(way);
-	if (is_last && distance <= type.speed)
-	{
-		if (can_stand_at(type, entity.waypoint)) entity.position = entity.waypoint;
-		stop(entity);
-		return;
-	}
-	if (!is_last && distance <= waypoint_radius)
-	{
-		choose_waypoint(entity);
-		way = entity.waypoint - entity.position;
-		distance = get_length(way);
-	}
-
-	if (distance < entity.closest_distance)
-	{
-		entity.closest_distance = distance;
-		entity.ticks_since_closest = 0;
-	}
-	// slow ones that turn first need more time
-	else if (++entity.ticks_since_closest > max_ticks_without_progress + uint32_t((Fixed::from_int(4) / std::max(type.turn_rate, Fixed::from_ratio(1, 100))).floor()))
-	{
-		find_new_path(entity);
-		return;
-	}
-
-	const Vec2 direction = normalize(way);
-	entity.facing = turn(entity.facing, direction, type.turn_rate);
-	const Fixed step = std::min(distance, type.speed * std::max(dot(entity.facing, direction), Fixed()));
-	const Vec2 position = entity.position + direction * step;
-	if (can_stand_at(type, position)) entity.position = position;
-	// along the obstacle
-	else if (can_stand_at(type, {position.x, entity.position.y})) entity.position.x = position.x;
-	else if (can_stand_at(type, {entity.position.x, position.y})) entity.position.y = position.y;
-}
-
-// Pushes those apart that stand too close, if one of them moves.
-void World::separate_entities()
+void World::sort_into_cells()
 {
 	const auto get_cell = [&](EntityId id) { return *grid.find_cell(entities[id].position); };
 	std::ranges::fill(first_in_cell, 0);
 	for (const EntityId id : movable_entities) first_in_cell[get_cell(id) + 1]++;
 	for (std::size_t i = 1; i < first_in_cell.size(); i++) first_in_cell[i] += first_in_cell[i - 1];
 	sorted_entities.resize(movable_entities.size());
-	// the ends of the ranges become their starts
+	// the ends of the ranges become their starts, so the range of a cell then starts at the entry after its own
 	for (std::size_t i = movable_entities.size(); i-- > 0;) sorted_entities[--first_in_cell[get_cell(movable_entities[i]) + 1]] = movable_entities[i];
-	// now the range of a cell starts at the entry after its own
-	const auto get_range = [&](CellIndex cell)
-	{
-		const uint32_t first = first_in_cell[cell + 1];
-		const uint32_t end = cell + 2 < first_in_cell.size() ? first_in_cell[cell + 2] : uint32_t(sorted_entities.size());
-		return std::span(sorted_entities).subspan(first, end - first);
-	};
-
-	const int64_t reach = (max_radius * Fixed::from_int(2)).floor() + 1;
-	const int64_t last = int64_t(grid.get_size()) - 1;
-	for (const EntityId id : movable_entities)
-	{
-		const Entity& entity = entities[id];
-		const EntityType& type = types[entity.type];
-		Vec2 push;
-		const int64_t cell_x = entity.position.x.floor();
-		const int64_t cell_y = entity.position.y.floor();
-		for (int64_t y = std::max<int64_t>(cell_y - reach, 0); y <= std::min(cell_y + reach, last); y++)
-		{
-			for (int64_t x = std::max<int64_t>(cell_x - reach, 0); x <= std::min(cell_x + reach, last); x++)
-			{
-				for (const EntityId other_id : get_range(grid.get_index(uint32_t(x), uint32_t(y))))
-				{
-					const Entity& other = entities[other_id];
-					const EntityType& other_type = types[other.type];
-					if (other_id == id || other_type.medium != type.medium || (!entity.is_moving && !other.is_moving)) continue;
-					const Vec2 offset = entity.position - other.position;
-					const Fixed overlap = type.radius + other_type.radius - get_length(offset);
-					if (overlap <= Fixed()) continue;
-					Vec2 direction = normalize(offset);
-					// exactly at the same place
-					if (direction == Vec2()) direction = id < other_id ? Vec2{one, Fixed()} : Vec2{-one, Fixed()};
-					// to the side as well, so that two that meet head-on get past each other
-					if (entity.is_moving) direction = normalize(direction - get_left(direction) * half);
-					push += direction * (overlap * half);
-				}
-			}
-		}
-		pushes[id] = push;
-	}
-	for (const EntityId id : movable_entities)
-	{
-		Vec2 push = pushes[id];
-		if (push == Vec2()) continue;
-		if (get_length(push) > max_push) push = normalize(push) * max_push;
-		Entity& entity = entities[id];
-		if (can_stand_at(types[entity.type], entity.position + push)) entity.position += push;
-	}
 }
 
-bool World::can_stand_at(const EntityType& type, Vec2 position) const
+std::span<const EntityId> World::get_movable_in_cell(CellIndex cell) const
 {
-	const std::optional<CellIndex> cell = grid.find_cell(position);
-	if (!cell) return false;
-	if (type.medium == Medium::Air) return true;
-	return grid.is_free(position.x.floor(), position.y.floor(), get_terrain(type.medium));
+	const std::size_t first = first_in_cell[std::size_t(cell) + 1];
+	const std::size_t end = std::size_t(cell) + 2 < first_in_cell.size() ? first_in_cell[std::size_t(cell) + 2] : sorted_entities.size();
+	return std::span(sorted_entities).subspan(first, end - first);
+}
+
+// Whoever has neither buildings that train units nor units that could build or fight is out.
+void World::update_defeats()
+{
+	std::vector<bool> has_anything(players.size());
+	for (const EntityId id : buildings)
+	{
+		if (is_producer[entities[id].type]) has_anything[entities[id].player] = true;
+	}
+	for (const EntityId id : movable_entities)
+	{
+		const EntityType& type = rules.types[entities[id].type];
+		if (type.is_worker || type.damage > 0) has_anything[entities[id].player] = true;
+	}
+	for (std::size_t i = 1; i < players.size(); i++) players[i].is_defeated = !has_anything[i];
 }
 } // namespace sim

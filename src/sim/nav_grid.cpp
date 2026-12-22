@@ -21,11 +21,21 @@ NavGrid::NavGrid(uint32_t size, std::vector<Terrain> terrain) : size(size), terr
 
 void NavGrid::add_obstacle(int64_t first_x, int64_t first_y, uint32_t cell_count)
 {
+	change_obstacles(first_x, first_y, cell_count, 1);
+}
+
+void NavGrid::remove_obstacle(int64_t first_x, int64_t first_y, uint32_t cell_count)
+{
+	change_obstacles(first_x, first_y, cell_count, -1);
+}
+
+void NavGrid::change_obstacles(int64_t first_x, int64_t first_y, uint32_t cell_count, int change)
+{
 	for (int64_t y = first_y; y < first_y + cell_count; y++)
 	{
 		for (int64_t x = first_x; x < first_x + cell_count; x++)
 		{
-			if (is_inside(x, y)) obstacle_counts[get_index(uint32_t(x), uint32_t(y))]++;
+			if (is_inside(x, y)) obstacle_counts[get_index(uint32_t(x), uint32_t(y))] += uint16_t(change);
 		}
 	}
 }

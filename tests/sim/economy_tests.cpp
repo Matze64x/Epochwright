@@ -1,0 +1,180 @@
+#include <algorithm>
+#include <optional>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "sim/test_map.hpp"
+#include "sim/world.hpp"
+
+using sim::Command;
+using sim::EntityId;
+using sim::Fixed;
+using sim::Resource;
+using sim::Tech;
+using sim::World;
+
+namespace
+{
+constexpr uint32_t worker = 4;
+constexpr uint32_t center = 5;
+constexpr uint32_t tree = 6;
+constexpr uint32_t house = 7;
+constexpr uint32_t farm = 8;
+constexpr uint32_t dock = 9;
+
+constexpr uint32_t train_worker = 0;
+constexpr uint32_t build_house = 1;
+constexpr uint32_t advance = 2;
+constexpr uint32_t build_farm = 3;
+constexpr uint32_t build_dock = 4;
+
+sim::EntityType make_building(uint32_t size)
+{
+	return {.size = size, .is_obstacle = true, .hit_points = 100, .is_building = true};
+}
+
+// player 1 has a center at (10, 10)
+sim::Setup make_town(sim::Setup setup = make_empty_setup(30))
+{
+	sim::EntityType worker_type = walker_type;
+	worker_type.is_worker = true;
+	worker_type.hit_points = 20;
+	worker_type.population = 1;
+	sim::EntityType center_type = make_building(2);
+	center_type.accepts = {true, true, true, true, true};
+	sim::EntityType farm_type = make_building(2);
+	farm_type.is_obstacle = false;
+	farm_type.resource = Resource::Food;
+	sim::EntityType dock_type = make_building(2);
+	dock_type.medium = sim::Medium::Water;
+	const sim::EntityType tree_type{.radius = Fixed::from_ratio(1, 2), .size = 1, .is_obstacle = true, .resource = Resource::Wood, .resource_amount = 15};
+	for (const sim::EntityType& type : {worker_type, center_type, tree_type, make_building(1), farm_type, dock_type}) setup.rules.types.push_back(type);
+	setup.rules.techs = {
+		Tech{.type = worker, .costs = {50, 0, 0, 0, 0}, .ticks = 20, .first_epoch = 0, .last_epoch = 9, .producers = {center}},
+		Tech{.type = house, .costs = {0, 30, 0, 0, 0}, .ticks = 40, .first_epoch = 1, .last_epoch = 9, .producers = {worker}},
+		Tech{.type = std::nullopt, .costs = {100, 0, 0, 0, 0}, .ticks = 30, .first_epoch = 0, .last_epoch = 0, .producers = {center}},
+		Tech{.type = farm, .costs = {0, 10, 0, 0, 0}, .ticks = 40, .first_epoch = 0, .last_epoch = 9, .producers = {worker}},
+		Tech{.type = dock, .costs = {0, 10, 0, 0, 0}, .ticks = 40, .first_epoch = 0, .last_epoch = 9, .producers = {worker}}
+	};
+	setup.players = {{}, {.team = 1, .epoch = 0, .resources = {200, 60, 0, 0, 0}}};
+	add_entity(setup, center, {Fixed::from_int(10), Fixed::from_int(10)});
+	return setup;
+}
+
+void run(World& world, const std::vector<Command>& commands, uint32_t tick_count)
+{
+	world.tick(commands);
+	for (uint32_t i = 1; i < tick_count; i++) world.tick({});
+}
+
+uint32_t get_amount(const World& world, Resource resource)
+{
+	return world.get_players()[1].resources[std::size_t(resource)];
+}
+} // namespace
+
+TEST_CASE("workers bring resources to a storage until there is nothing left")
+{
+	sim::Setup setup = make_town();
+	const EntityId tree_id = add_entity(setup, tree, at(16, 10), 0);
+	const EntityId other_tree_id = add_entity(setup, tree, at(17, 14), 0);
+	const EntityId far_tree_id = add_entity(setup, tree, at(28, 29), 0);
+	const EntityId worker_id = add_entity(setup, worker, at(14, 10));
+	World world(setup);
+	run(world, {sim::InteractCommand{.player = 1, .entities = {worker_id}, .target = tree_id}}, 300);
+	CHECK(get_amount(world, Resource::Wood) == 70);
+	run(world, {}, 1700);
+	CHECK(!world.get_entities()[tree_id].is_alive);
+	CHECK(!world.get_entities()[other_tree_id].is_alive);
+	CHECK(world.get_entities()[far_tree_id].resource_left == 15);
+	CHECK(world.get_grid().is_free(16, 10, sim::Terrain::Land));
+	CHECK(get_amount(world, Resource::Wood) == 90);
+	CHECK(world.get_entities()[worker_id].order == sim::Order::Idle);
+}
+
+TEST_CASE("buildings train units in the order they were asked for")
+{
+	const sim::Setup setup = make_town();
+	World world(setup);
+	const Command train = sim::TrainCommand{.player = 1, .building = 0, .tech = train_worker};
+	run(world, {train, train, sim::RallyCommand{.player = 1, .building = 0, .target = at(20, 10)}}, 1);
+	CHECK(get_amount(world, Resource::Food) == 100);
+	CHECK(world.get_entities()[0].queue.size() == 2);
+	run(world, {}, 20);
+	REQUIRE(world.get_entities().size() == 2);
+	CHECK(world.get_entities()[1].type == worker);
+	run(world, {sim::CancelCommand{.player = 1, .building = 0}}, 200);
+	CHECK(get_amount(world, Resource::Food) == 150);
+	CHECK(world.get_entities().size() == 2);
+	CHECK(world.get_entities()[1].position == at(20, 10));
+	CHECK(world.get_players()[1].population == 1);
+	// neither the wrong player nor the wrong building, nor without enough resources
+	run(world, {sim::TrainCommand{.player = 0, .building = 0, .tech = train_worker}, sim::TrainCommand{.player = 1, .building = 0, .tech = build_house}, sim::TrainCommand{.player = 1, .building = 9, .tech = 0}, train, train, train, train}, 1);
+	CHECK(get_amount(world, Resource::Food) == 0);
+	CHECK(world.get_entities()[0].queue.size() == 3);
+}
+
+TEST_CASE("the population limit holds up training")
+{
+	sim::Setup setup = make_town();
+	setup.rules.max_population = 1;
+	add_entity(setup, worker, at(2, 2));
+	World world(setup);
+	run(world, {sim::TrainCommand{.player = 1, .building = 0, .tech = train_worker}}, 100);
+	CHECK(world.get_players()[1].population == 1);
+	CHECK(world.get_entities()[0].queue.size() == 1);
+}
+
+TEST_CASE("the next epoch allows more")
+{
+	sim::Setup setup = make_town();
+	const EntityId worker_id = add_entity(setup, worker, at(14, 10));
+	World world(setup);
+	const Command build = sim::BuildCommand{.player = 1, .entities = {worker_id}, .tech = build_house, .position = at(18, 10)};
+	const Command research = sim::TrainCommand{.player = 1, .building = 0, .tech = advance};
+	run(world, {build, research, research}, 31);
+	CHECK(world.get_entities().size() == 2);
+	CHECK(get_amount(world, Resource::Food) == 100);
+	CHECK(world.get_players()[1].epoch == 1);
+	run(world, {build}, 1);
+	REQUIRE(world.get_entities().size() == 3);
+	CHECK(get_amount(world, Resource::Wood) == 30);
+	CHECK(world.get_entities()[2].hit_points == 1);
+	CHECK(!world.get_grid().is_free(18, 10, sim::Terrain::Land));
+	run(world, {}, 120);
+	CHECK(world.get_entities()[2].ticks_to_build == 0);
+	CHECK(world.get_entities()[2].hit_points == 100);
+	CHECK(world.get_entities()[worker_id].order == sim::Order::Idle);
+	// something is there already
+	run(world, {build}, 1);
+	CHECK(world.get_entities().size() == 3);
+}
+
+TEST_CASE("workers go on with a new farm")
+{
+	sim::Setup setup = make_town();
+	const EntityId worker_id = add_entity(setup, worker, at(14, 10));
+	World world(setup);
+	run(world, {sim::BuildCommand{.player = 1, .entities = {worker_id}, .tech = build_farm, .position = at(15, 10)}}, 1000);
+	CHECK(world.get_entities()[worker_id].order == sim::Order::Gather);
+	CHECK(get_amount(world, Resource::Food) >= 220);
+	CHECK(world.get_grid().is_free(15, 10, sim::Terrain::Land));
+}
+
+TEST_CASE("docks are built on the coast")
+{
+	sim::Setup setup = make_empty_setup(30);
+	for (uint32_t i = 0; i < 900; i++)
+	{
+		if (i % 30 >= 20) setup.terrain[i] = sim::Terrain::Water;
+	}
+	setup = make_town(setup);
+	const EntityId worker_id = add_entity(setup, worker, at(14, 10));
+	World world(setup);
+	const auto build = [&](int64_t x) { return sim::BuildCommand{.player = 1, .entities = {worker_id}, .tech = build_dock, .position = {Fixed::from_int(x), Fixed::from_int(10)}}; };
+	run(world, {build(20), build(25), build(16)}, 1);
+	CHECK(world.get_entities().size() == 2);
+	run(world, {build(21)}, 200);
+	REQUIRE(world.get_entities().size() == 3);
+	CHECK(world.get_entities()[2].ticks_to_build == 0);
+}

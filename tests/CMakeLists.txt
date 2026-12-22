@@ -31,6 +31,8 @@ target_link_libraries(formats_tests PRIVATE formats engine_options Catch2::Catch
 catch_discover_tests(formats_tests)
 
 add_executable(sim_tests
+	sim/combat_tests.cpp
+	sim/economy_tests.cpp
 	sim/fixed_tests.cpp
 	sim/nav_grid_tests.cpp
 	sim/replay_tests.cpp

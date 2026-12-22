@@ -4,7 +4,7 @@ namespace
 {
 sim::Setup make_setup(uint32_t size)
 {
-	return sim::Setup{.map_size = size, .terrain = std::vector<sim::Terrain>(std::size_t(size) * size, sim::Terrain::Land), .types = {obstacle_type, walker_type, ship_type, plane_type}, .entities = {}};
+	return sim::Setup{.map_size = size, .terrain = std::vector<sim::Terrain>(std::size_t(size) * size, sim::Terrain::Land), .rules = {.types = {obstacle_type, walker_type, ship_type, plane_type}}, .players = {}, .entities = {}};
 }
 } // namespace
 

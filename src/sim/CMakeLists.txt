@@ -1,15 +1,19 @@
 add_library(sim STATIC
+	behavior.cpp
 	command.hpp
+	commands.cpp
 	fixed.hpp
 	formation.cpp
 	formation.hpp
 	hash.hpp
+	movement.cpp
 	nav_grid.cpp
 	nav_grid.hpp
 	path_search.cpp
 	path_search.hpp
 	replay.cpp
 	replay.hpp
+	rules.hpp
 	world.cpp
 	world.hpp
 )

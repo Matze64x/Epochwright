@@ -34,6 +34,7 @@ public:
 	std::size_t get_cell_count() const { return terrain.size(); }
 	// a square of cells, whose parts outside of the map are ignored; the areas change with the next update_areas()
 	void add_obstacle(int64_t first_x, int64_t first_y, uint32_t cell_count);
+	void remove_obstacle(int64_t first_x, int64_t first_y, uint32_t cell_count);
 	void update_areas();
 
 	bool is_inside(int64_t x, int64_t y) const { return x >= 0 && y >= 0 && x < int64_t(size) && y < int64_t(size); }
@@ -60,6 +61,7 @@ private:
 	std::vector<uint32_t> areas;
 
 	bool has_free_line(Vec2 from, Vec2 to, Terrain kind) const;
+	void change_obstacles(int64_t first_x, int64_t first_y, uint32_t cell_count, int change);
 	template<class Condition>
 	std::optional<CellIndex> find_closest(Vec2 position, const Condition& condition) const;
 };

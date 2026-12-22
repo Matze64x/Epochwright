@@ -1,0 +1,386 @@
+#include <algorithm>
+#include <optional>
+
+#include "sim/world.hpp"
+
+namespace sim
+{
+namespace
+{
+// how close a worker has to be to what it works on
+constexpr Fixed work_range = Fixed::from_ratio(8, 5);
+// how far it looks for more of the same, or for the next building
+constexpr Fixed search_range = Fixed::from_int(16);
+// looking around is spread over the ticks
+constexpr uint64_t ticks_between_looks = 10;
+constexpr uint64_t ticks_between_paths = 8;
+// until it gives up on something that it can't reach
+constexpr uint32_t max_approach_attempts = 8;
+// how far a target can move until it is worth a new path
+constexpr Fixed chase_tolerance = Fixed::from_int(1);
+// armor never takes away more than this part of the damage
+constexpr uint32_t min_damage_divisor = 5;
+} // namespace
+
+void World::set_order(Entity& entity, Order order, EntityId target)
+{
+	stop(entity);
+	entity.order = order;
+	entity.target = target;
+	entity.is_target_automatic = false;
+	entity.attack_move_destination.reset();
+	entity.work_ticks = 0;
+	entity.next_path_tick = 0;
+	entity.approach_attempts = 0;
+	if (order != Order::Gather) entity.is_returning = false;
+}
+
+void World::update_unit(EntityId id)
+{
+	Entity& entity = entities[id];
+	const EntityType& type = rules.types[entity.type];
+	if (entity.ticks_until_attack > 0) entity.ticks_until_attack--;
+	const bool looks_around = type.damage > 0 && (tick_count + id) % ticks_between_looks == 0;
+	switch (entity.order)
+	{
+	case Order::Idle:
+		// workers mind their own business
+		if (looks_around && !type.is_worker) look_for_enemy(entity, type.sight_range);
+		break;
+	case Order::Move:
+		if (!entity.is_moving) entity.order = Order::Idle;
+		break;
+	case Order::AttackMove:
+		if (!entity.is_moving) set_order(entity, Order::Idle);
+		else if (looks_around) look_for_enemy(entity, type.sight_range);
+		break;
+	case Order::Attack:
+		update_attack(entity);
+		break;
+	case Order::Gather:
+		update_gathering(entity);
+		break;
+	case Order::Build:
+		update_construction(id);
+		break;
+	}
+}
+
+void World::update_attack(Entity& entity)
+{
+	const EntityType& type = rules.types[entity.type];
+	const Entity& target = entities[entity.target];
+	const bool is_lost = entity.is_target_automatic && get_distance(entity, target) > type.sight_range + Fixed::from_int(3);
+	if (!target.is_alive || is_lost)
+	{
+		const std::optional<Vec2> destination = entity.attack_move_destination;
+		if (look_for_enemy(entity, type.sight_range)) return;
+		set_order(entity, Order::Idle);
+		if (!destination) return;
+		entity.order = Order::AttackMove;
+		entity.attack_move_destination = destination;
+		move_to(entity, *destination);
+		return;
+	}
+	if (!approach(entity, target, type.attack_range)) return;
+	const Vec2 direction = normalize(target.position - entity.position);
+	if (direction != Vec2()) entity.facing = direction;
+	if (entity.ticks_until_attack == 0) strike(entity, entity.target);
+}
+
+void World::update_gathering(Entity& entity)
+{
+	const Entity* resource = &entities[entity.target];
+	const Resource kind = *rules.types[resource->type].resource;
+	if (entity.carried_resource != kind)
+	{
+		entity.carried_resource = kind;
+		entity.carried_amount = 0;
+	}
+	if (!resource->is_alive && !entity.is_returning)
+	{
+		if (const std::optional<EntityId> next = find_closest_resource(entity, kind, resource->position))
+		{
+			entity.target = *next;
+			stop(entity);
+			return;
+		}
+		if (entity.carried_amount == 0)
+		{
+			set_order(entity, Order::Idle);
+			return;
+		}
+		entity.is_returning = true;
+	}
+	if (entity.carried_amount >= rules.carried_amount) entity.is_returning = true;
+	if (entity.is_returning)
+	{
+		const std::optional<EntityId> storage = entity.carried_amount > 0 ? find_closest_storage(entity, kind) : std::nullopt;
+		if (entity.carried_amount > 0 && !storage)
+		{
+			// with a full hand, until there is one
+			stop(entity);
+			return;
+		}
+		if (storage && !approach(entity, entities[*storage], work_range)) return;
+		players[entity.player].resources[std::size_t(kind)] += entity.carried_amount;
+		entity.carried_amount = 0;
+		entity.is_returning = false;
+		stop(entity);
+		return;
+	}
+	if (!approach(entity, *resource, work_range)) return;
+	const Vec2 direction = normalize(resource->position - entity.position);
+	if (direction != Vec2()) entity.facing = direction;
+	if (++entity.work_ticks < rules.ticks_per_resource) return;
+	entity.work_ticks = 0;
+	entity.carried_amount++;
+	// animals don't walk away from it
+	Entity& source = entities[entity.target];
+	if (source.is_moving) set_order(source, Order::Idle);
+	if (rules.types[source.type].resource_amount > 0 && --source.resource_left == 0) remove_entity(entity.target);
+}
+
+void World::update_construction(EntityId id)
+{
+	Entity& entity = entities[id];
+	Entity& building = entities[entity.target];
+	const EntityType& type = rules.types[building.type];
+	if (building.is_alive && (building.ticks_to_build > 0 || building.hit_points < type.hit_points))
+	{
+		if (!approach(entity, building, work_range)) return;
+		const Vec2 direction = normalize(building.position - entity.position);
+		if (direction != Vec2()) entity.facing = direction;
+		const uint32_t total = std::max(building.total_ticks_to_build, uint32_t(30 * ticks_per_second));
+		// the parts of a hit point add up over the ticks
+		const auto get_part = [&](uint32_t tick) { return uint32_t(uint64_t(type.hit_points) * tick / total); };
+		if (building.ticks_to_build > 0)
+		{
+			const auto get_built = [&] { return uint32_t(uint64_t(type.hit_points) * (building.total_ticks_to_build - building.ticks_to_build) / building.total_ticks_to_build); };
+			const uint32_t before = get_built();
+			building.ticks_to_build--;
+			building.hit_points = std::min(building.hit_points + get_built() - before, type.hit_points);
+		}
+		else
+		{
+			entity.work_ticks = entity.work_ticks % total + 1;
+			building.hit_points = std::min(building.hit_points + get_part(entity.work_ticks) - get_part(entity.work_ticks - 1), type.hit_points);
+		}
+		return;
+	}
+	// what to do next
+	const bool is_complete = building.is_alive;
+	const Vec2 position = building.position;
+	const EntityId finished = entity.target;
+	std::optional<EntityId> next;
+	Fixed closest = search_range;
+	for (const EntityId other_id : buildings)
+	{
+		const Entity& other = entities[other_id];
+		const Fixed distance = get_length(other.position - position);
+		if (!other.is_alive || other.player != entity.player || other.ticks_to_build == 0 || distance >= closest) continue;
+		next = other_id;
+		closest = distance;
+	}
+	if (next) set_order(entity, Order::Build, *next);
+	else if (is_complete && type.resource) set_order(entity, Order::Gather, finished);
+	else
+	{
+		set_order(entity, Order::Idle);
+		if (!is_complete) return;
+		// next to a new storage there is usually something to bring there
+		for (std::size_t i = 0; i < resource_count; i++)
+		{
+			if (!type.accepts[i]) continue;
+			if (const std::optional<EntityId> resource = find_closest_resource(entity, Resource(i), position))
+			{
+				set_order(entity, Order::Gather, *resource);
+				return;
+			}
+		}
+	}
+}
+
+void World::update_building(EntityId id)
+{
+	// towers
+	{
+		Entity& building = entities[id];
+		const EntityType& type = rules.types[building.type];
+		if (building.ticks_to_build > 0) return;
+		if (building.ticks_until_attack > 0) building.ticks_until_attack--;
+		if (type.damage > 0 && building.ticks_until_attack == 0)
+		{
+			const bool has_target = building.order == Order::Attack && entities[building.target].is_alive && get_distance(building, entities[building.target]) <= type.attack_range;
+			if (has_target) strike(building, building.target);
+			else if ((tick_count + id) % ticks_between_looks == 0 && !look_for_enemy(building, type.attack_range)) building.order = Order::Idle;
+		}
+		if (building.queue.empty()) return;
+	}
+	const Tech& tech = rules.techs[entities[id].queue.front()];
+	const PlayerId player_id = entities[id].player;
+	Player& player = players[player_id];
+	if (entities[id].queue_ticks < tech.ticks) entities[id].queue_ticks++;
+	if (entities[id].queue_ticks < tech.ticks) return;
+	if (!tech.type) player.epoch++;
+	else
+	{
+		const EntityType& type = rules.types[*tech.type];
+		if (player.population + type.population > rules.max_population) return;
+		// next to the building, on the side where they go
+		const Entity& building = entities[id];
+		const Vec2 target = building.rally_point.value_or(building.position - Vec2{Fixed(), Fixed::from_int(rules.types[building.type].size)});
+		const Fixed distance = Fixed::from_ratio(rules.types[building.type].size, 2) + Fixed::from_ratio(1, 2);
+		const Vec2 direction = normalize(target - building.position);
+		Vec2 position = building.position + direction * distance;
+		if (type.medium != Medium::Air)
+		{
+			const std::optional<CellIndex> cell = grid.find_closest_of_kind(position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+			if (!cell) return;
+			position = grid.get_center(*cell);
+		}
+		else if (!grid.find_cell(position)) position = building.position;
+		const std::optional<Vec2> rally_point = building.rally_point;
+		const EntityId unit = add_entity(*tech.type, player_id, position, direction == Vec2() ? Vec2{Fixed::from_int(1), Fixed()} : direction);
+		if (rally_point)
+		{
+			set_order(entities[unit], Order::Move);
+			move_to(entities[unit], *rally_point);
+		}
+	}
+	entities[id].queue.erase(entities[id].queue.begin());
+	entities[id].queue_ticks = 0;
+}
+
+bool World::look_for_enemy(Entity& entity, Fixed range)
+{
+	std::optional<EntityId> best;
+	Fixed closest = range;
+	// units first, as they fight back
+	const auto visit = [&](EntityId id)
+	{
+		const Entity& other = entities[id];
+		if (!other.is_alive || !can_attack(entity, other)) return;
+		const Fixed distance = get_distance(entity, other);
+		if (distance > closest || (best && distance == closest)) return;
+		best = id;
+		closest = distance;
+	};
+	const int64_t reach = range.floor() + 1;
+	const int64_t last = int64_t(grid.get_size()) - 1;
+	const int64_t cell_x = entity.position.x.floor();
+	const int64_t cell_y = entity.position.y.floor();
+	for (int64_t y = std::max<int64_t>(cell_y - reach, 0); y <= std::min(cell_y + reach, last); y++)
+	{
+		for (int64_t x = std::max<int64_t>(cell_x - reach, 0); x <= std::min(cell_x + reach, last); x++)
+		{
+			for (const EntityId id : get_movable_in_cell(grid.get_index(uint32_t(x), uint32_t(y)))) visit(id);
+		}
+	}
+	if (!best)
+	{
+		for (const EntityId id : buildings) visit(id);
+	}
+	if (!best) return false;
+	const std::optional<Vec2> destination = entity.attack_move_destination;
+	set_order(entity, Order::Attack, *best);
+	entity.is_target_automatic = true;
+	entity.attack_move_destination = destination;
+	return true;
+}
+
+bool World::can_attack(const Entity& attacker, const Entity& target) const
+{
+	const EntityType& type = rules.types[attacker.type];
+	const EntityType& target_type = rules.types[target.type];
+	if (type.damage == 0 || target_type.hit_points == 0 || !are_enemies(attacker.player, target.player)) return false;
+	if (target_type.family >= rules.family_percentages.size()) return true;
+	const std::vector<uint32_t>& percentages = rules.family_percentages[target_type.family];
+	return type.attack_class >= percentages.size() || percentages[type.attack_class] > 0;
+}
+
+void World::strike(Entity& attacker, EntityId target_id)
+{
+	const EntityType& type = rules.types[attacker.type];
+	Entity& target = entities[target_id];
+	const EntityType& target_type = rules.types[target.type];
+	uint64_t percentage = 100;
+	if (target_type.family < rules.family_percentages.size() && type.attack_class < rules.family_percentages[target_type.family].size()) percentage = rules.family_percentages[target_type.family][type.attack_class];
+	percentage *= rules.weapon_percentages[target_type.weapon][type.weapon];
+	const uint32_t damage = uint32_t(type.damage * percentage / 10000);
+	const uint32_t armor = std::min(target_type.armor[type.weapon], damage - damage / min_damage_divisor);
+	const uint32_t taken = std::max(damage - armor, 1u);
+	attacker.ticks_until_attack = std::max(type.ticks_between_attacks, 1u);
+	if (target.hit_points <= taken)
+	{
+		target.hit_points = 0;
+		remove_entity(target_id);
+		return;
+	}
+	target.hit_points -= taken;
+	// whoever has nothing better to do defends itself
+	if (target.order == Order::Idle && target_type.speed > Fixed() && can_attack(target, attacker))
+	{
+		set_order(target, Order::Attack, EntityId(&attacker - entities.data()));
+		target.is_target_automatic = true;
+	}
+}
+
+std::optional<EntityId> World::find_closest_storage(const Entity& entity, Resource resource) const
+{
+	std::optional<EntityId> best;
+	Fixed closest;
+	for (const EntityId id : buildings)
+	{
+		const Entity& building = entities[id];
+		if (!building.is_alive || building.player != entity.player || building.ticks_to_build > 0 || !rules.types[building.type].accepts[std::size_t(resource)]) continue;
+		const Fixed distance = get_length(building.position - entity.position);
+		if (best && distance >= closest) continue;
+		best = id;
+		closest = distance;
+	}
+	return best;
+}
+
+std::optional<EntityId> World::find_closest_resource(const Entity& entity, Resource resource, Vec2 around) const
+{
+	std::optional<EntityId> best;
+	Fixed closest = search_range;
+	for (EntityId id = 0; id < entities.size(); id++)
+	{
+		const Entity& other = entities[id];
+		const EntityType& type = rules.types[other.type];
+		if (type.resource != resource || !other.is_alive || other.ticks_to_build > 0 || (other.player != 0 && other.player != entity.player)) continue;
+		// workers on land don't fish, and the other way around
+		if ((type.medium == Medium::Water) != (rules.types[entity.type].medium == Medium::Water)) continue;
+		const Fixed distance = get_length(other.position - around);
+		if (distance >= closest) continue;
+		best = id;
+		closest = distance;
+	}
+	return best;
+}
+
+bool World::approach(Entity& entity, const Entity& target, Fixed range)
+{
+	const EntityType& type = rules.types[entity.type];
+	const EntityType& target_type = rules.types[target.type];
+	const Fixed reach = range + type.radius + (target_type.size > 0 ? Fixed() : target_type.radius);
+	if (get_distance(entity, target) <= reach)
+	{
+		entity.approach_attempts = 0;
+		if (entity.is_moving) stop(entity);
+		return true;
+	}
+	const bool has_moved = get_length(target.position - entity.destination) > chase_tolerance + Fixed::from_int(target_type.size);
+	if (type.speed == Fixed() || (entity.is_moving && !has_moved) || tick_count < entity.next_path_tick) return false;
+	if (!entity.is_moving && ++entity.approach_attempts > max_approach_attempts)
+	{
+		set_order(entity, Order::Idle);
+		return false;
+	}
+	entity.next_path_tick = tick_count + ticks_between_paths;
+	move_to(entity, target.position);
+	return false;
+}
+} // namespace sim

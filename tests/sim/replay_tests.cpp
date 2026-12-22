@@ -65,8 +65,8 @@ TEST_CASE("a replay leads to the same game")
 	CHECK(!sim::find_difference(setup, replay));
 
 	// The same on every machine and with every compiler. This has to be updated whenever the rules of the simulation change.
-	CHECK(replay.checkpoints[0].hash == 0x79c21c76694c0afe);
-	CHECK(replay.checkpoints[5].hash == 0xb9eaced69f3ebcd8);
+	CHECK(replay.checkpoints[0].hash == 0x9cd6a0e7f54cc1a2);
+	CHECK(replay.checkpoints[5].hash == 0x6e37fdf61a325554);
 }
 
 TEST_CASE("a replay notices a different game")
@@ -74,7 +74,7 @@ TEST_CASE("a replay notices a different game")
 	const sim::Setup setup = make_battlefield();
 	sim::Replay replay = play(setup);
 	sim::Setup other_setup = setup;
-	other_setup.types[walker].speed = sim::Fixed::from_ratio(1, 9);
+	other_setup.rules.types[walker].speed = sim::Fixed::from_ratio(1, 9);
 	CHECK(sim::find_difference(other_setup, replay) == replay.checkpoints[0]);
 	std::get<sim::MoveCommand>(replay.ticks[10].commands.at(0)).target = at(1, 1);
 	const std::optional<sim::Replay::Checkpoint> difference = sim::find_difference(setup, replay);
@@ -94,6 +94,10 @@ TEST_CASE("a damaged replay is read or rejected, but nothing else happens")
 {
 	sim::Replay replay{.map_name = "map", .ticks = {}, .checkpoints = {{.tick_count = 0, .hash = 1}, {.tick_count = 300, .hash = UINT64_MAX}}};
 	replay.ticks.push_back({.index = 3, .commands = {sim::MoveCommand{.player = 1, .entities = {1, 2, 300}, .target = at(-5, 7)}, sim::StopCommand{.player = 2, .entities = {5}}}});
+	replay.ticks.push_back({.index = 200, .commands = {
+		sim::InteractCommand{.player = 1, .entities = {7}, .target = 8}, sim::BuildCommand{.player = 1, .entities = {7, 9}, .tech = 3, .position = at(4, 4)},
+		sim::TrainCommand{.player = 3, .building = 70000, .tech = 5}, sim::CancelCommand{.player = 3, .building = 2}, sim::RallyCommand{.player = 3, .building = 2, .target = at(1, 2)}
+	}});
 	const std::vector<std::byte> valid = sim::write_replay(replay);
 	REQUIRE(sim::read_replay(valid) == replay);
 	for (std::size_t size = 0; size < valid.size(); size++) CHECK_THROWS_AS(sim::read_replay(std::span(valid).first(size)), std::runtime_error);

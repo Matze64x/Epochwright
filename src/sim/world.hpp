@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -8,34 +9,27 @@
 #include "sim/fixed.hpp"
 #include "sim/nav_grid.hpp"
 #include "sim/path_search.hpp"
+#include "sim/rules.hpp"
 
 namespace sim
 {
-constexpr int64_t ticks_per_second = 20;
-
-enum class Medium : uint8_t
+enum class Order : uint8_t
 {
-	Land,
-	Water,
-	Air
-};
-
-struct EntityType
-{
-	Medium medium = Medium::Land;
-	// cells per tick; 0 for what never moves
-	Fixed speed;
-	// how far it turns per tick, in radians
-	Fixed turn_rate;
-	Fixed radius;
-	// How many cells in each direction it blocks for others; 0 if they can walk over it. Only for what never moves.
-	uint32_t obstacle_size = 0;
+	Idle,
+	Move,
+	// attacks enemies on the way
+	AttackMove,
+	Attack,
+	Gather,
+	Build
 };
 
 struct Entity
 {
 	uint32_t type = 0;
 	PlayerId player = 0;
+	// The dead stay in the list, so that the ids of the others don't change.
+	bool is_alive = true;
 	// in cells
 	Vec2 position;
 	// of length 1
@@ -43,6 +37,34 @@ struct Entity
 	// of the previous tick, to draw the time between them
 	Vec2 previous_position;
 	Vec2 previous_facing;
+	uint32_t hit_points = 0;
+
+	Order order = Order::Idle;
+	// of Attack, Gather and Build
+	EntityId target = 0;
+	// Attacks because an enemy came close, and goes on with what it did before.
+	bool is_target_automatic = false;
+	std::optional<Vec2> attack_move_destination;
+	uint32_t ticks_until_attack = 0;
+	// on the way to the target
+	uint64_t next_path_tick = 0;
+	uint32_t approach_attempts = 0;
+
+	// for workers
+	std::optional<Resource> carried_resource;
+	uint32_t carried_amount = 0;
+	bool is_returning = false;
+	uint32_t work_ticks = 0;
+	// what workers can still get from it
+	uint32_t resource_left = 0;
+
+	// how many more ticks a worker needs to complete the building
+	uint32_t ticks_to_build = 0;
+	uint32_t total_ticks_to_build = 0;
+	// in Rules::techs, the first one is being worked on
+	std::vector<uint32_t> queue;
+	uint32_t queue_ticks = 0;
+	std::optional<Vec2> rally_point;
 
 	bool is_moving = false;
 	// where it is going in the end, and which point on the way it is heading for
@@ -57,6 +79,17 @@ struct Entity
 	uint32_t failed_attempts = 0;
 };
 
+struct Player
+{
+	// players of the same team don't attack each other
+	uint32_t team = 0;
+	uint32_t epoch = 0;
+	Resources resources{};
+	uint32_t population = 0;
+	// has nothing left that could win the game
+	bool is_defeated = false;
+};
+
 struct Setup
 {
 	struct Entity
@@ -66,10 +99,18 @@ struct Setup
 		Vec2 position;
 		Vec2 facing;
 	};
+	struct Player
+	{
+		uint32_t team = 0;
+		uint32_t epoch = 0;
+		Resources resources{};
+	};
 
 	uint32_t map_size = 0;
 	std::vector<Terrain> terrain;
-	std::vector<EntityType> types;
+	Rules rules;
+	// Starts with nature. There can be entities of players that are not in it, who are all in the team 0.
+	std::vector<Player> players;
 	std::vector<Entity> entities;
 };
 
@@ -83,21 +124,40 @@ public:
 	void tick(std::span<const Command> commands);
 	uint64_t get_tick_count() const { return tick_count; }
 	std::span<const Entity> get_entities() const { return entities; }
-	const EntityType& get_type(const Entity& entity) const { return types[entity.type]; }
+	const EntityType& get_type(const Entity& entity) const { return rules.types[entity.type]; }
+	const Rules& get_rules() const { return rules; }
+	std::span<const Player> get_players() const { return players; }
 	const NavGrid& get_grid() const { return grid; }
+	// the team that has defeated all others, once there is one
+	std::optional<uint32_t> get_winner() const;
+	bool are_enemies(PlayerId a, PlayerId b) const;
+	bool can_afford(PlayerId player, const Tech& tech) const;
+	// that the player's epoch allows it and that this type offers it
+	bool is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const;
+	// whether a building fits there; the position has to be from align_building()
+	bool can_build_at(const EntityType& type, Vec2 position) const;
+	// the closest position that fits the size of the building to the cells
+	static Vec2 align_building(const EntityType& type, Vec2 position);
+	// from the outside of what never moves
+	Fixed get_distance(const Entity& from, const Entity& to) const;
 	// of the whole state including the setup, to compare games
 	uint64_t get_hash() const;
 
 private:
 	uint64_t tick_count = 0;
 	uint64_t setup_hash;
-	std::vector<EntityType> types;
+	Rules rules;
+	std::vector<Player> players;
 	std::vector<Entity> entities;
 	NavGrid grid;
 
 	// the rest can be derived from the above
-	// those that can move
+	// those that can move and the buildings, as long as they live
 	std::vector<EntityId> movable_entities;
+	std::vector<EntityId> buildings;
+	// by type, whether anything can be trained there
+	std::vector<bool> is_producer;
+	bool has_grid_changed = false;
 	Fixed max_radius;
 	PathSearch path_search;
 	// the movable entities per cell, as a range of sorted_entities
@@ -105,11 +165,47 @@ private:
 	std::vector<EntityId> sorted_entities;
 	std::vector<Vec2> pushes;
 
+	// world.cpp
+	EntityId add_entity(uint32_t type, PlayerId player, Vec2 position, Vec2 facing);
+	void remove_entity(EntityId id);
+	void remove_dead();
+	void update_obstacle(const Entity& entity, bool is_added);
+	void sort_into_cells();
+	std::span<const EntityId> get_movable_in_cell(CellIndex cell) const;
+	void update_defeats();
+
+	// commands.cpp
 	void execute(const MoveCommand& command);
 	void execute(const StopCommand& command);
+	void execute(const InteractCommand& command);
+	void execute(const BuildCommand& command);
+	void execute(const TrainCommand& command);
+	void execute(const CancelCommand& command);
+	void execute(const RallyCommand& command);
 	// the movable ones among them that the player owns, each once
 	std::vector<EntityId> select_entities(PlayerId player, std::span<const EntityId> ids) const;
+	// null if the player doesn't own such a building or it isn't complete
+	Entity* find_building(PlayerId player, EntityId id);
+	void pay(PlayerId player, const Tech& tech);
+
+	// behavior.cpp
+	void set_order(Entity& entity, Order order, EntityId target = 0);
+	void update_unit(EntityId id);
+	void update_attack(Entity& entity);
+	void update_gathering(Entity& entity);
+	void update_construction(EntityId id);
+	void update_building(EntityId id);
+	bool look_for_enemy(Entity& entity, Fixed range);
+	bool can_attack(const Entity& attacker, const Entity& target) const;
+	void strike(Entity& attacker, EntityId target);
+	std::optional<EntityId> find_closest_storage(const Entity& entity, Resource resource) const;
+	std::optional<EntityId> find_closest_resource(const Entity& entity, Resource resource, Vec2 around) const;
+	// moves until it is within the range; returns whether it is
+	bool approach(Entity& entity, const Entity& target, Fixed range);
+
+	// movement.cpp
 	void move_group(std::span<const EntityId> group, uint32_t area, Vec2 target);
+	void move_to(Entity& entity, Vec2 target);
 	void send(Entity& entity, Vec2 destination, std::vector<CellIndex> path);
 	void stop(Entity& entity);
 	void choose_waypoint(Entity& entity);

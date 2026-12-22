@@ -1,0 +1,102 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "sim/fixed.hpp"
+
+namespace sim
+{
+constexpr int64_t ticks_per_second = 20;
+
+enum class Medium : uint8_t
+{
+	Land,
+	Water,
+	Air
+};
+
+enum class Resource : uint8_t
+{
+	Food,
+	Wood,
+	Stone,
+	Gold,
+	Iron
+};
+
+constexpr std::size_t resource_count = 5;
+// by Resource
+using Resources = std::array<uint32_t, resource_count>;
+
+constexpr std::size_t weapon_count = 6;
+
+struct EntityType
+{
+	Medium medium = Medium::Land;
+	// cells per tick; 0 for what never moves
+	Fixed speed;
+	// how far it turns per tick, in radians
+	Fixed turn_rate;
+	Fixed radius;
+	// How many cells in each direction it takes up, for what never moves; 0 for a point.
+	uint32_t size = 0;
+	// others can't walk over it
+	bool is_obstacle = false;
+
+	// 0 for what can't be attacked
+	uint32_t hit_points = 0;
+	// 0 for what can't attack
+	uint32_t damage = 0;
+	Fixed attack_range;
+	uint32_t ticks_between_attacks = 0;
+	uint32_t weapon = 0;
+	// against each weapon
+	std::array<uint32_t, weapon_count> armor{};
+	// row and column of the damage percentages, as the one that is attacked and as the attacker
+	uint32_t family = 0;
+	uint32_t attack_class = 0;
+	Fixed sight_range;
+
+	bool is_building = false;
+	// can gather and build
+	bool is_worker = false;
+	// what workers get from it, and how much there is; 0 is endless
+	std::optional<Resource> resource;
+	uint32_t resource_amount = 0;
+	// what workers can bring to it
+	std::array<bool, resource_count> accepts{};
+	uint32_t population = 0;
+};
+
+// what a building trains or a worker builds, or the next epoch
+struct Tech
+{
+	// none advances to the next epoch
+	std::optional<uint32_t> type;
+	Resources costs{};
+	uint32_t ticks = 0;
+	// it is available from the first to the last of these epochs
+	uint32_t first_epoch = 0;
+	uint32_t last_epoch = 0;
+	// the types that offer it
+	std::vector<uint32_t> producers;
+};
+
+struct Rules
+{
+	std::vector<EntityType> types;
+	std::vector<Tech> techs;
+	// by the family of the defender, then by the class of the attacker; whoever is not in it takes all of the damage
+	std::vector<std::vector<uint32_t>> family_percentages;
+	// by the weapon of the defender, then by that of the attacker
+	std::array<std::array<uint32_t, weapon_count>, weapon_count> weapon_percentages{};
+	uint32_t max_population = 200;
+	// how much a worker carries at once, and how long it takes to get one of it
+	uint32_t carried_amount = 10;
+	uint32_t ticks_per_resource = 16;
+};
+} // namespace sim

@@ -72,7 +72,11 @@ To see how the computer plays without watching, let it play against itself; the 
 ```
 
 `--input <file>` plays mouse and keyboard events and takes screenshots at given frames (see `input_script.hpp`), to check the
-interface; add `--mute`, and `--saves <directory>` to stay out of the user's saved games. Run only one window at a time then.
+interface; add `--mute`, and `--user-data <directory>` to stay out of the user's saved games and settings. Run only one window at a time then.
+
+`cmake --workflow --preset package` tests and makes the installer and the zip in `build/release/package` (`cmake/packaging.cmake`). What
+the program needs at runtime has to be installed there, licenses of new libraries included. An installed program finds its shaders
+in `shaders` next to it, one that was only built uses those in the sources. Never change `AppId`, by which updates are recognized.
 
 Always run the app with a timeout (`timeout -k 5 40 ...`). Present with mailbox, not FIFO: on Wayland a FIFO present blocks
 for as long as the window isn't visible, which freezes the whole process.

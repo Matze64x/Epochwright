@@ -22,6 +22,20 @@
 		{ "name": "debug", "configurePreset": "debug", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests", "ai_tests"] },
 		{ "name": "release", "configurePreset": "release", "targets": ["engine", "asset_tool", "formats_tests", "sim_tests", "ai_tests"] }
 	],
+	"packagePresets": [
+		{ "name": "package", "configurePreset": "release" }
+	],
+	"workflowPresets": [
+		{
+			"name": "package",
+			"steps": [
+				{ "type": "configure", "name": "release" },
+				{ "type": "build", "name": "release" },
+				{ "type": "test", "name": "release" },
+				{ "type": "package", "name": "package" }
+			]
+		}
+	],
 	"testPresets": [
 		{ "name": "debug", "configurePreset": "debug", "output": { "outputOnFailure": true }, "execution": { "jobs": 0 } },
 		{ "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true }, "execution": { "jobs": 0 } }

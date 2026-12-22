@@ -1,0 +1,12 @@
+@ENGINE_NAME@ @PROJECT_VERSION@
+@PROJECT_DESCRIPTION@
+
+It is an independent project and contains nothing of the original game. You need your own copy of Empire Earth, installed on this
+computer; the version from GOG works. The first start asks for its folder if it isn't found.
+
+It also needs a graphics card with a driver for Vulkan 1.4 and, on Windows, Windows 10 or later (64 bit).
+
+Settings, saved games and the log are in the user's application data, on Windows in %APPDATA%\@ENGINE_ID@. Removing the program
+doesn't delete them.
+
+The licenses of the libraries that it uses are in the folder "licenses".

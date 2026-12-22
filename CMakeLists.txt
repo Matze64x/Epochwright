@@ -12,6 +12,8 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# making a package shouldn't build the parts of the dependencies that nothing uses
+set(CMAKE_SKIP_INSTALL_ALL_DEPENDENCY ON)
 
 option(ENGINE_SANITIZE "Build the engine's own code with address and undefined behavior sanitizers" OFF)
 
@@ -61,6 +63,7 @@ add_subdirectory(src/ai)
 add_subdirectory(src/render)
 add_subdirectory(src/app)
 add_subdirectory(src/tools)
+include(cmake/packaging.cmake)
 
 option(ENGINE_TESTS "Build the tests" ON)
 if (ENGINE_TESTS)

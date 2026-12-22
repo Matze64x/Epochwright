@@ -14,6 +14,10 @@ add_library(formats STATIC
 	graphics_table.hpp
 	object_table.cpp
 	object_table.hpp
+	packed_block.cpp
+	packed_block.hpp
+	scenario.cpp
+	scenario.hpp
 	ssa.cpp
 	ssa.hpp
 	sst.cpp

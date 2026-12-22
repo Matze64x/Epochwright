@@ -6,8 +6,8 @@
 #include <stdexcept>
 
 #include "formats/byte_reader.hpp"
-#include "formats/dcl.hpp"
 #include "formats/error.hpp"
+#include "formats/packed_block.hpp"
 
 namespace formats
 {
@@ -15,8 +15,6 @@ namespace
 {
 constexpr std::size_t header_byte_size = 16;
 constexpr std::string_view archive_magic = "rass";
-constexpr std::string_view packed_magic = "PK01";
-constexpr std::size_t packed_header_byte_size = 12;
 // far above what the game has, but keeps a damaged size from taking all memory
 constexpr uint64_t max_properties_byte_size = 1 << 20;
 
@@ -100,11 +98,6 @@ const SsaArchive::Entry* SsaArchive::find(std::string_view name) const
 std::vector<std::byte> SsaArchive::read(const Entry& entry) const
 {
 	std::vector<std::byte> data = read_file_range(path, entry.offset, entry.byte_size);
-	if (!has_magic(data, packed_magic)) return data;
-	const std::span<const std::byte> packed(data);
-	ByteReader reader(packed.subspan(packed_magic.size()));
-	const uint32_t unpacked_byte_size = reader.read_u32();
-	if (reader.read_u32() != 0) throw FormatError(std::format("The packed entry \"{}\" has an unknown header", entry.name));
-	return explode(packed.subspan(packed_header_byte_size), unpacked_byte_size);
+	return is_packed_block(data) ? unpack_block(data) : data;
 }
 } // namespace formats

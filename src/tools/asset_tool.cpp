@@ -17,6 +17,7 @@
 #include "formats/damage_tables.hpp"
 #include "formats/graphics_table.hpp"
 #include "formats/object_table.hpp"
+#include "formats/scenario.hpp"
 #include "formats/ssa.hpp"
 #include "formats/sst.hpp"
 #include "formats/tech_tree.hpp"
@@ -74,6 +75,7 @@ void parse(std::string_view name, std::span<const std::byte> data)
 {
 	if (name.ends_with(".sst")) formats::read_sst(data);
 	else if (name.ends_with(".cem")) formats::read_cem(data);
+	else if (name.ends_with(".scn")) formats::read_scenario(data);
 	else if (name.ends_with("/dbgraphics.dat")) formats::read_graphics_table(data);
 	else if (name.ends_with("/dbobjects.dat")) formats::read_object_table(data);
 	else if (name.ends_with("/dbfamily.dat")) formats::read_family_table(data);

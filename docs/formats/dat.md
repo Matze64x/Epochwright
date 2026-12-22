@@ -103,6 +103,8 @@ terminator, and 204 bytes:
 | 100 | terrain number |
 | 104 | the entry's index, or -1 if it is not in use |
 | 112 | its name for the player, a string resource of `Language.dll` |
+| 124, 128 | how many textures there are in each direction |
 
-The textures come in several sizes or variants, whose files have a number after the path: `textures\BaseGrass_1` stands for
-`textures/basegrass_1_1.sst` to `textures/basegrass_1_4.sst`.
+Its textures together make up a larger one that covers a cell with each and repeats. The files have a number after the path, row by
+row from the bottom: `textures\BaseGrass_1` with 2 x 2 stands for `textures/basegrass_1_1.sst` to `textures/basegrass_1_4.sst`.
+The 16 of the ocean are the frames of an animation instead.

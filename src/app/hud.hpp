@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -81,7 +82,19 @@ private:
 	std::optional<UiImage> find_type_icon(uint32_t type, uint32_t epoch);
 	// ButtonEntry::id of what it has in the epoch instead of its usual one
 	std::optional<uint32_t> find_new_button(uint32_t type, uint32_t epoch) const;
-	std::optional<UiImage> find_named_icon(uint32_t type);
+	std::string find_named_icon(uint32_t type) const;
+	// the path of its picture; empty if it has none
+	std::string find_type_picture(uint32_t type, uint32_t epoch) const;
+	std::string find_picture(std::optional<uint32_t> type, uint32_t epoch, std::optional<uint32_t> usual_button) const;
+	// of what a unit becomes, and whether it needs a mark that tells it from the unit itself
+	std::pair<std::optional<UiImage>, bool> find_upgrade_icon(const std::vector<sim::Upgrade>& upgrades, uint32_t epoch);
+	bool is_upgrade(uint32_t tech) const { return !rules.rules.techs[tech].type && !rules.rules.techs[tech].upgrades.empty(); }
+	void draw_stats(const State& state, const sim::Entity& entity, ImVec2 position, float width, bool is_short);
+	// some units drive instead of walking
+	UiImage get_stat_picture(std::size_t stat, const sim::EntityType& type);
+	void draw_stat_icon(ImDrawList* list, const UiImage& image, ImVec2 position, float size) const;
+	// costs, time and what it is good for
+	std::string describe_tech(const State& state, uint32_t tech) const;
 	bool draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled);
 	std::string get_tech_name(uint32_t tech) const;
 	std::string get_type_name(uint32_t type) const;

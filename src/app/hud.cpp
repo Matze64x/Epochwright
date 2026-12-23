@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <map>
 #include <string_view>
 
 #include "app/map_assets.hpp"
+#include "app/unit_stats.hpp"
 #include "formats/sst.hpp"
 
 namespace app
@@ -15,6 +17,11 @@ namespace
 {
 constexpr std::array<const char*, sim::resource_count> resource_names{"food", "wood", "stone", "gold", "iron"};
 // what the game's authors used where an icon was missing
+float to_float(sim::Fixed value)
+{
+	return float(double(value.get_raw()) / double(int64_t(1) << sim::Fixed::fraction_bits));
+}
+
 constexpr std::string_view placeholder_icon = "smileyface";
 constexpr ImU32 text_color = IM_COL32(245, 235, 210, 255);
 constexpr ImU32 dim_text_color = IM_COL32(230, 220, 195, 255);
@@ -22,6 +29,22 @@ constexpr ImU32 disabled_text_color = IM_COL32(190, 178, 155, 255);
 
 constexpr float improvement_icon_size = 66.0f;
 constexpr float stance_icon_size = 50.0f;
+constexpr ImU32 bonus_color = IM_COL32(130, 225, 110, 255);
+
+// where the pictures of the stats are in "unit improvements", as left, top, width and height
+struct PictureArea
+{
+	int page;
+	float x;
+	float y;
+	float width;
+	float height;
+};
+constexpr std::array<PictureArea, sim::stat_count> stat_areas{{
+	{1, 2.0f, 1.0f, 78.0f, 62.0f}, {2, 3.0f, 87.0f, 50.0f, 48.0f}, {1, 82.0f, 3.0f, 76.0f, 56.0f}, {1, 166.0f, 2.0f, 70.0f, 58.0f},
+	{1, 14.0f, 80.0f, 52.0f, 60.0f}, {1, 90.0f, 80.0f, 62.0f, 62.0f}, {1, 162.0f, 79.0f, 78.0f, 62.0f}, {1, 16.0f, 159.0f, 54.0f, 64.0f}, {1, 97.0f, 160.0f, 48.0f, 64.0f}, {1, 160.0f, 166.0f, 80.0f, 52.0f}
+}};
+constexpr PictureArea vehicle_speed_area{2, 2.0f, 143.0f, 58.0f, 62.0f};
 
 uint32_t get_epoch(const Hud::State& state, const sim::Entity& entity)
 {
@@ -86,6 +109,16 @@ formats::PixelImage make_map_image(const formats::TerrainMap& map)
 	return image;
 }
 } // namespace
+
+std::string describe_costs(const sim::Resources& costs)
+{
+	std::string text;
+	for (std::size_t i = 0; i < sim::resource_count; i++)
+	{
+		if (costs[i] > 0) text += std::format("{}{} {}", text.empty() ? "" : ", ", costs[i], resource_names[i]);
+	}
+	return text;
+}
 
 std::string describe_missing(const sim::Resources& available, const sim::Resources& costs)
 {
@@ -314,7 +347,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	const sim::EntityType& type = state.world.get_type(entity);
 	const float big_icon = 96.0f * scale;
 	if (const std::optional<UiImage> icon = find_type_icon(entity.type, get_epoch(state, entity))) list->AddImage(icon->texture, position, ImVec2(position.x + big_icon, position.y + big_icon), icon->first, icon->second);
-	const float x = position.x + big_icon + 18.0f * scale;
+	float x = position.x + big_icon + 18.0f * scale;
 	float y = position.y;
 	const auto add_line = [&](const std::string& text, ImU32 color)
 	{
@@ -328,11 +361,15 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	if (type.hit_points > 0)
 	{
 		draw_bar(list, ImVec2(x, y), ImVec2(220.0f * scale, 14.0f * scale), float(entity.hit_points) / float(type.hit_points), IM_COL32(70, 200, 60, 255));
-		y += 20.0f * scale;
+		y += 18.0f * scale;
 		add_line(std::format("{} / {}", entity.hit_points, type.hit_points), dim_text_color);
+		// the rows would be where what is inside or in the queue is
+		draw_stats(state, entity, ImVec2(x, y), position.x + size.x - x, !entity.queue.empty() || !entity.passengers.empty());
 	}
+	// the rest is beside it
+	x += 250.0f * scale;
+	y = position.y;
 	if (const uint32_t morale = type.speed > sim::Fixed() ? state.world.get_morale(entity) : 0; morale > 0) add_line(std::format("Morale +{}", morale), dim_text_color);
-	if (type.damage > 0) add_line(std::format("Attack {}", type.damage), dim_text_color);
 	if (type.ammunition > 0) add_line(std::format("Bombs {} / {}{}", entity.attacks_left, type.ammunition, entity.is_going_home ? ", going home" : ""), dim_text_color);
 	if (type.is_plane && entity.player == state.player)
 	{
@@ -410,14 +447,21 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	{
 		const sim::Tech& tech = rules.rules.techs[techs[i]];
 		const sim::Resources costs = state.world.get_costs(state.player, tech);
-		std::string text = get_tech_name(techs[i]);
-		for (std::size_t j = 0; j < sim::resource_count; j++)
+		const ImVec2 corner(position.x + float(i % std::size_t(columns)) * step, position.y + float(i / std::size_t(columns)) * step);
+		ImGui::SetCursorScreenPos(corner);
+		const bool is_pressed = draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i], get_epoch(state, first)), get_tech_name(techs[i]), icon_size, state.world.can_afford(state.player, costs));
+		if (is_upgrade(techs[i]) && find_upgrade_icon(tech.upgrades, get_epoch(state, first)).second)
 		{
-			if (costs[j] > 0) text += std::format("\n{} {}", costs[j], resource_names[j]);
+			// an arrow in the corner
+			const float arrow = icon_size * 0.17f;
+			const ImVec2 center(corner.x + icon_size - arrow * 1.6f, corner.y + arrow * 1.7f);
+			ImDrawList* const list = ImGui::GetWindowDrawList();
+			list->AddCircleFilled(center, arrow * 1.35f, IM_COL32(20, 15, 10, 220));
+			list->AddTriangleFilled(ImVec2(center.x - arrow * 0.85f, center.y + arrow * 0.05f), ImVec2(center.x, center.y - arrow), ImVec2(center.x + arrow * 0.85f, center.y + arrow * 0.05f), bonus_color);
+			list->AddRectFilled(ImVec2(center.x - arrow * 0.35f, center.y), ImVec2(center.x + arrow * 0.35f, center.y + arrow * 0.85f), bonus_color);
 		}
-		text += std::format("\n{} seconds", state.world.get_ticks(state.player, tech) / uint32_t(sim::ticks_per_second));
-		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % std::size_t(columns)) * step, position.y + float(i / std::size_t(columns)) * step));
-		if (!draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i], get_epoch(state, first)), text, icon_size, state.world.can_afford(state.player, costs)))
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", describe_tech(state, techs[i]).c_str());
+		if (!is_pressed)
 		{
 			if (ImGui::IsItemClicked() && !state.world.can_afford(state.player, costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, costs);
 			continue;
@@ -484,7 +528,6 @@ void Hud::draw_stances(const State& state, ImVec2 position, Actions& actions)
 
 void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions)
 {
-	constexpr std::array<const char*, sim::stat_count> names{"Attack", "Health", "Speed", "Range", "Shock armor", "Arrow armor", "Pierce armor", "Gun armor", "Laser armor", "Missile armor"};
 	const std::optional<uint32_t>& improvement = rules.rules.types[type].improvement;
 	if (!improvement) return;
 	const float scale = Ui::get_scale();
@@ -499,21 +542,114 @@ void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, 
 		const uint32_t gain = rules.rules.improvements[*improvement].gains[stat];
 		if (gain == 0) continue;
 		const std::optional<sim::Resources> costs = state.world.get_improvement_costs(state.player, type, stat);
-		std::string text = std::format("{}\n+{} %", names[stat], gain * (levels == all_levels.end() ? 0u : levels->second[stat]));
+		const sim::EntityType& current = state.world.get_type(state.player, type);
+		const uint32_t gained = gain * (levels == all_levels.end() ? 0u : levels->second[stat]);
+		std::string text = std::format("{}: {}{}", stat_names[stat], format_stat(current, stat), gained > 0 ? std::format(" (improved by {} %)", gained) : "");
 		if (costs)
 		{
-			text += std::format("\nImprove by {} %:", gain);
-			for (std::size_t i = 0; i < sim::resource_count; i++)
-			{
-				if ((*costs)[i] > 0) text += std::format("\n{} {}", (*costs)[i], resource_names[i]);
-			}
+			text += std::format("\nImprove by {} % for {}", gain, describe_costs(*costs));
 		}
 		else text += "\nCan't be improved further";
-		ImGui::SetCursorScreenPos(ImVec2(position.x + float(index % columns) * step, position.y + float(index / columns) * step));
+		const ImVec2 corner(position.x + float(index % columns) * step, position.y + float(index / columns) * step);
+		ImGui::SetCursorScreenPos(corner);
 		index++;
-		if (draw_icon_button(std::format("stat{}", stat).c_str(), std::nullopt, text, icon_size, costs && state.world.can_afford(state.player, *costs))) actions.commands.push_back(sim::ImproveCommand{.player = state.player, .type = type, .stat = uint32_t(stat)});
-		else if (costs && ImGui::IsItemClicked() && !state.world.can_afford(state.player, *costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, *costs);
+		const bool is_enabled = costs && state.world.can_afford(state.player, *costs);
+		// its picture is drawn on top, with its shape kept
+		const bool is_pressed = draw_icon_button(std::format("stat{}", stat).c_str(), UiImage(), text, icon_size, is_enabled);
+		const bool is_clicked = ImGui::IsItemClicked();
+		ImDrawList* const list = ImGui::GetWindowDrawList();
+		draw_stat_icon(list, get_stat_picture(stat, current), ImVec2(corner.x + 5.0f * scale, corner.y + 3.0f * scale), icon_size - 10.0f * scale);
+		if (!is_enabled) list->AddRectFilled(ImVec2(corner.x + 2.0f, corner.y + 2.0f), ImVec2(corner.x + icon_size - 2.0f, corner.y + icon_size - 2.0f), IM_COL32(20, 15, 10, 130), 4.0f);
+		if (gained > 0)
+		{
+			const std::string gained_text = std::format("+{} %", gained);
+			const ImVec2 text_size = ImGui::CalcTextSize(gained_text.c_str());
+			const ImVec2 place(corner.x + icon_size - text_size.x - 4.0f * scale, corner.y + icon_size - text_size.y - 1.0f * scale);
+			list->AddRectFilled(ImVec2(place.x - 3.0f, place.y), ImVec2(place.x + text_size.x + 2.0f, place.y + text_size.y), IM_COL32(20, 15, 10, 200), 3.0f);
+			list->AddText(place, bonus_color, gained_text.c_str());
+		}
+		if (is_pressed) actions.commands.push_back(sim::ImproveCommand{.player = state.player, .type = type, .stat = uint32_t(stat)});
+		else if (costs && is_clicked && !state.world.can_afford(state.player, *costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, *costs);
 	}
+}
+
+UiImage Hud::get_stat_picture(std::size_t stat, const sim::EntityType& type)
+{
+	const bool drives = type.fires_on_the_move || type.is_plane || type.medium != sim::Medium::Land;
+	const PictureArea& area = sim::Stat(stat) == sim::Stat::Speed && drives ? vehicle_speed_area : stat_areas[stat];
+	constexpr float page_size = 256.0f;
+	const std::optional<UiImage> page = ui.find_image(std::format("textures/unit improvements_{:02}", area.page));
+	if (!page) return {};
+	return {.texture = page->texture, .first = ImVec2(area.x / page_size, area.y / page_size), .second = ImVec2((area.x + area.width) / page_size, (area.y + area.height) / page_size)};
+}
+
+// as large as it fits, without stretching it
+void Hud::draw_stat_icon(ImDrawList* list, const UiImage& image, ImVec2 position, float size) const
+{
+	if (image.texture == 0) return;
+	const float width = image.second.x - image.first.x;
+	const float height = image.second.y - image.first.y;
+	const float factor = size / std::max(width, height);
+	const ImVec2 first(position.x + (size - width * factor) / 2.0f, position.y + (size - height * factor) / 2.0f);
+	list->AddImage(image.texture, first, ImVec2(first.x + width * factor, first.y + height * factor), image.first, image.second);
+}
+
+void Hud::draw_stats(const State& state, const sim::Entity& entity, ImVec2 position, float width, bool is_short)
+{
+	const sim::EntityType& type = state.world.get_type(entity);
+	const sim::EntityType& usual_type = rules.rules.types[entity.type];
+	const float scale = Ui::get_scale();
+	const float icon = 27.0f * scale;
+	const float row_height = 32.0f * scale;
+	ImDrawList* const list = ImGui::GetWindowDrawList();
+	const float start = position.x;
+	const auto draw = [&](std::size_t stat, const std::string& note)
+	{
+		const std::string value = format_stat(type, stat);
+		const std::string usual_value = format_stat(usual_type, stat);
+		const float gain = std::strtof(value.c_str(), nullptr) - std::strtof(usual_value.c_str(), nullptr);
+		std::string bonus;
+		if (gain > 0.04f)
+		{
+			bonus = std::format(" (+{:.1f}", gain);
+			if (bonus.ends_with(".0")) bonus.resize(bonus.size() - 2);
+			bonus += ")";
+		}
+		const float value_width = ImGui::CalcTextSize(value.c_str()).x;
+		const float end = position.x + icon + 5.0f * scale + value_width + ImGui::CalcTextSize(bonus.c_str()).x;
+		draw_stat_icon(list, get_stat_picture(stat, type), position, icon);
+		const float text_y = position.y + (icon - ImGui::GetTextLineHeight()) / 2.0f;
+		list->AddText(ImVec2(position.x + icon + 5.0f * scale, text_y), text_color, value.c_str());
+		list->AddText(ImVec2(position.x + icon + 5.0f * scale + value_width, text_y), bonus_color, bonus.c_str());
+		if (ImGui::IsMouseHoveringRect(position, ImVec2(end, position.y + icon))) ImGui::SetTooltip("%s: %s%s%s", stat_names[stat], value.c_str(), bonus.c_str(), note.c_str());
+		position.x = std::max(end + 14.0f * scale, position.x + 78.0f * scale);
+	};
+	const bool attacks = type.damage > 0;
+	if (attacks)
+	{
+		std::string note = std::format("\nEvery {:.1f} seconds", float(type.ticks_between_attacks) / float(sim::ticks_per_second));
+		if (type.splash_radius > sim::Fixed()) note += "\nHits everybody around its target, but can be dodged";
+		draw(std::size_t(sim::Stat::Damage), note);
+	}
+	if (attacks || type.converts) draw(std::size_t(sim::Stat::Range), std::format("\nSees {:.0f} cells far", to_float(type.sight_range)));
+	if (type.speed > sim::Fixed()) draw(std::size_t(sim::Stat::Speed), " cells per second");
+	const auto has_armor = [&](std::size_t weapon) { return type.armor[weapon] > 0; };
+	// in the same row if there is nothing else
+	if (position.x > start && !is_short)
+	{
+		position.x = start;
+		position.y += row_height;
+	}
+	for (std::size_t weapon = 0; weapon < sim::weapon_count; weapon++)
+	{
+		if (has_armor(weapon) && position.x + 70.0f * scale < start + width) draw(std::size_t(sim::Stat::Armor) + weapon, "\nTakes that much of each hit away");
+	}
+	if (is_short) return;
+	position = ImVec2(start, position.y + row_height);
+	const Matchups matchups = find_matchups(ui.get_data(), rules, entity.type, get_epoch(state, entity));
+	list->PushClipRect(position, ImVec2(start + width - 8.0f * scale, position.y + 60.0f * scale), true);
+	list->AddText(position, dim_text_color, describe_matchups(matchups).c_str());
+	list->PopClipRect();
 }
 
 float Hud::get_improvements_height(uint32_t type, ImVec2 size) const
@@ -541,27 +677,49 @@ bool Hud::draw_text_button(const char* label, ImVec2 position, const char* descr
 std::optional<UiImage> Hud::find_icon(uint32_t tech, uint32_t epoch)
 {
 	const std::optional<uint32_t>& type = rules.rules.techs[tech].type;
-	// gates have the button of the wall
-	if (type && rules.rules.types[*type].is_gate) return ui.find_image("textures/but_gate");
-	const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;
-	const std::optional<uint32_t> new_button = type ? find_new_button(*type, epoch) : std::nullopt;
-	const auto button = std::ranges::find(buttons, new_button.value_or(rules.techs[tech]->button_id), &formats::ButtonEntry::id);
-	if (button != buttons.end() && !button->texture_path.empty() && !button->texture_path.contains(placeholder_icon)) return ui.find_image(button->texture_path);
-	const std::vector<sim::Upgrade>& upgrades = rules.rules.techs[tech].upgrades;
-	return type ? find_named_icon(*type) : upgrades.empty() ? std::nullopt : find_named_icon(upgrades[0].new_type);
+	if (is_upgrade(tech))
+	{
+		if (const std::optional<UiImage> image = find_upgrade_icon(rules.rules.techs[tech].upgrades, epoch).first) return image;
+	}
+	return ui.find_image(find_picture(type, epoch, rules.techs[tech]->button_id));
+}
+
+std::pair<std::optional<UiImage>, bool> Hud::find_upgrade_icon(const std::vector<sim::Upgrade>& upgrades, uint32_t epoch)
+{
+	// that of walls, towers and gates has its own
+	if (upgrades.size() != 1) return {std::nullopt, false};
+	const std::string picture = find_type_picture(upgrades[0].new_type, epoch);
+	// such as "but_knightupgrade_06T" for "but_knight_06T"
+	if (const std::size_t end = picture.rfind('_'); end != std::string::npos)
+	{
+		if (const std::optional<UiImage> image = ui.find_image(picture.substr(0, end) + "upgrade" + picture.substr(end))) return {image, false};
+	}
+	return {ui.find_image(picture), true};
 }
 
 std::optional<UiImage> Hud::find_type_icon(uint32_t type, uint32_t epoch)
 {
+	return ui.find_image(find_type_picture(type, epoch));
+}
+
+std::string Hud::find_type_picture(uint32_t type, uint32_t epoch) const
+{
 	const auto tech = std::ranges::find(rules.rules.techs, std::optional(type), &sim::Tech::type);
-	if (tech == rules.rules.techs.end())
+	return find_picture(type, epoch, tech == rules.rules.techs.end() ? std::nullopt : std::optional(rules.techs[std::size_t(tech - rules.rules.techs.begin())]->button_id));
+}
+
+std::string Hud::find_picture(std::optional<uint32_t> type, uint32_t epoch, std::optional<uint32_t> usual_button) const
+{
+	// gates have the button of the wall
+	if (type && rules.rules.types[*type].is_gate) return "textures/but_gate";
+	const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;
+	const std::optional<uint32_t> new_button = type ? find_new_button(*type, epoch) : std::nullopt;
+	if (const std::optional<uint32_t> id = new_button ? new_button : usual_button)
 	{
-		const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;
-		const std::optional<uint32_t> new_button = find_new_button(type, epoch);
-		const auto button = new_button ? std::ranges::find(buttons, *new_button, &formats::ButtonEntry::id) : buttons.end();
-		return button != buttons.end() ? ui.find_image(button->texture_path) : find_named_icon(type);
+		const auto button = std::ranges::find(buttons, *id, &formats::ButtonEntry::id);
+		if (button != buttons.end() && !button->texture_path.empty() && !button->texture_path.contains(placeholder_icon)) return button->texture_path;
 	}
-	return find_icon(uint32_t(tech - rules.rules.techs.begin()), epoch);
+	return type ? find_named_icon(*type) : std::string();
 }
 
 std::optional<uint32_t> Hud::find_new_button(uint32_t type, uint32_t epoch) const
@@ -572,18 +730,18 @@ std::optional<uint32_t> Hud::find_new_button(uint32_t type, uint32_t epoch) cons
 }
 
 // Some buildings only have theirs in a button that is named after them.
-std::optional<UiImage> Hud::find_named_icon(uint32_t type)
+std::string Hud::find_named_icon(uint32_t type) const
 {
 	const std::vector<formats::ObjectEntry>& objects = ui.get_data().objects;
-	if (type >= objects.size()) return std::nullopt;
+	if (type >= objects.size()) return {};
 	std::string_view name = objects[type].name;
 	if (name.starts_with("b ")) name.remove_prefix(std::min(name.find_first_not_of(' ', 1), name.size()));
 	for (const formats::ButtonEntry& button : ui.get_data().buttons)
 	{
 		if (button.name != "z" + std::string(name) && button.name != std::string(name) + " - Paleo") continue;
-		if (!button.texture_path.contains(placeholder_icon)) return ui.find_image(button.texture_path);
+		if (!button.texture_path.contains(placeholder_icon)) return button.texture_path;
 	}
-	return std::nullopt;
+	return {};
 }
 
 bool Hud::draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled)
@@ -596,8 +754,9 @@ bool Hud::draw_icon_button(const char* id, const std::optional<UiImage>& image, 
 	list->AddRectFilled(position, end, IM_COL32(35, 28, 20, 255), 4.0f);
 	const float inset = ImGui::IsItemActive() ? 4.0f : 2.0f;
 	const ImU32 tint = is_enabled ? IM_COL32(255, 255, 255, 255) : IM_COL32(110, 100, 100, 255);
-	if (image) list->AddImage(image->texture, ImVec2(position.x + inset, position.y + inset), ImVec2(end.x - inset, end.y - inset), image->first, image->second, tint);
-	else
+	// one without a texture is drawn by the caller
+	if (image && image->texture != 0) list->AddImage(image->texture, ImVec2(position.x + inset, position.y + inset), ImVec2(end.x - inset, end.y - inset), image->first, image->second, tint);
+	else if (!image)
 	{
 		list->PushClipRect(position, end, true);
 		// the rest is in the tooltip
@@ -608,6 +767,32 @@ bool Hud::draw_icon_button(const char* id, const std::optional<UiImage>& image, 
 	list->AddRect(position, end, is_hovered ? IM_COL32(255, 220, 130, 255) : IM_COL32(120, 95, 60, 255), 4.0f, 0, 2.0f);
 	if (is_hovered) ImGui::SetTooltip("%s", name.c_str());
 	return is_pressed && is_enabled;
+}
+
+std::string Hud::describe_tech(const State& state, uint32_t tech_index) const
+{
+	const sim::Tech& tech = rules.rules.techs[tech_index];
+	const uint32_t epoch = state.world.get_players()[state.player].epoch;
+	std::string text = get_tech_name(tech_index);
+	const std::string costs = describe_costs(state.world.get_costs(state.player, tech));
+	text += std::format("\n{}{}{} seconds", costs, costs.empty() ? "" : ", ", state.world.get_ticks(state.player, tech) / uint32_t(sim::ticks_per_second));
+	const auto add = [&](const std::string& part) { text += part.empty() ? "" : "\n\n" + part; };
+	if (tech.type)
+	{
+		const sim::EntityType& type = state.world.get_type(state.player, *tech.type);
+		// how strong a building is matters less
+		if (type.speed > sim::Fixed() || type.damage > 0)
+		{
+			add(describe_stats(type, nullptr));
+			add(describe_matchups(find_matchups(ui.get_data(), rules, *tech.type, epoch)));
+		}
+	}
+	for (const sim::Upgrade& upgrade : tech.upgrades)
+	{
+		const std::string title = tech.upgrades.size() > 1 ? get_type_name(upgrade.new_type) + "\n" : "";
+		add(title + describe_stats(state.world.get_type(state.player, upgrade.new_type), &state.world.get_type(state.player, upgrade.old_type)));
+	}
+	return text;
 }
 
 std::string Hud::get_tech_name(uint32_t tech) const

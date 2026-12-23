@@ -266,6 +266,8 @@ public:
 	bool can_reach(const Entity& entity, Vec2 position, uint32_t size) const;
 	// The points that a moving unit still goes to, in straight lines; the last one is its destination. Others may push it aside.
 	std::vector<Vec2> get_way(const Entity& entity) const;
+	// how a plane in the air will fly to where it is going; empty if it isn't going anywhere
+	std::vector<Vec2> get_flight_path(const Entity& plane) const;
 	// of the whole state including the setup, to compare games
 	uint64_t get_hash() const;
 
@@ -396,10 +398,14 @@ private:
 	void consider_going_home(EntityId id);
 	void attack_from_air(Entity& plane);
 	void drop_bombs(Entity& plane);
-	void take_off(Entity& plane);
-	void fly_to(Entity& plane, Vec2 target);
+	// these three only change the plane
+	void take_off(Entity& plane) const;
+	void fly_to(Entity& plane, Vec2 target) const;
 	void fly_home(EntityId id);
-	void fly_ahead(Entity& plane, Fixed speed_factor);
+	void fly_ahead(Entity& plane, Fixed speed_factor) const;
+	// where a plane begins to land, and how close to that it has to come
+	Vec2 get_landing_start(const Entity& hangar) const;
+	Fixed get_landing_reach(const EntityType& plane_type, const Entity& hangar) const;
 	void park(EntityId plane_id, EntityId hangar_id);
 	bool is_hangar_for(const Entity& plane, EntityId id) const;
 	std::optional<EntityId> find_hangar(const Entity& plane) const;

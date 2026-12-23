@@ -50,7 +50,7 @@ float get_height(const sim::EntityType& type)
 }
 } // namespace
 
-BattleEffects::BattleEffects(const GameData& data, ModelLibrary& models, render::Renderer& renderer, const sim::World& world) : data(data), models(models), particles(data, renderer)
+BattleEffects::BattleEffects(const GameData& data, ModelLibrary& models, render::Renderer& renderer, const sim::World& world) : data(data), models(models), renderer(renderer), particles(data, renderer)
 {
 	skip_to(world);
 }
@@ -76,7 +76,7 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 	{
 		if (shot.ticks_left < shot.total_ticks) continue;
 		shooters.insert(shot.attacker);
-		if (was_drawn(shot.attacker) && was_drawn(shot.target) && projectiles.size() < max_effect_count) add_projectile(shot, world, drawn_entities[shot.attacker]->instance.transform, drawn_entities[shot.target]->instance.transform);
+		if (was_drawn(shot.attacker) && was_drawn(shot.target) && projectiles.size() < max_effect_count) add_projectile(shot, world, *drawn_entities[shot.attacker], drawn_entities[shot.target]->instance.transform);
 	}
 	for (std::size_t i = 0; i < known.size(); i++)
 	{
@@ -176,6 +176,16 @@ void BattleEffects::show_hit(const Hit& hit, glm::vec3 position)
 	}
 }
 
+std::optional<render::Muzzle> BattleEffects::find_muzzle(const sim::EntityType& type, const DrawnEntity& drawn)
+{
+	// soldiers move theirs with their animations
+	const bool is_soldier = drawn.graphics->animations[std::size_t(Animator::Action::Death)].seconds_per_frame > 0.0f;
+	if (is_soldier || type.speed == sim::Fixed()) return std::nullopt;
+	const std::vector<render::Muzzle> muzzles = renderer.find_muzzles(drawn.instance);
+	if (muzzles.empty()) return std::nullopt;
+	return muzzles[std::min(std::size_t(particles.get_random() * float(muzzles.size())), muzzles.size() - 1)];
+}
+
 void BattleEffects::show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position)
 {
 	const sim::EntityType& type = world.get_type(attacker);
@@ -190,6 +200,12 @@ void BattleEffects::show_shot(const sim::Entity& attacker, const sim::World& wor
 	// bombs only fall
 	if (type.ammunition > 0) return;
 	const float size = (is_soldier ? 0.16f : 0.34f) * (type.splash_radius > sim::Fixed() ? 1.4f : 1.0f);
+	if (const std::optional<render::Muzzle> muzzle = find_muzzle(type, drawn))
+	{
+		if (is_laser) particles.add_laser_flash(muzzle->position, size);
+		else particles.add_muzzle_flash(muzzle->position, muzzle->direction, size);
+		return;
+	}
 	const float reach = type.size > 0 ? float(type.size) * 0.3f : to_float(type.radius) * 0.9f;
 	if (is_laser) particles.add_laser_flash(position + direction * reach, size);
 	else particles.add_muzzle_flash(position + direction * reach, direction, size);
@@ -216,7 +232,7 @@ void BattleEffects::show_damage(const sim::Entity& entity, const sim::EntityType
 	if (particles.get_random() < 0.1f + 0.15f * strength) particles.add_smoke(position + glm::vec3(0.0f, 0.0f, unit_height), 0.18f);
 }
 
-void BattleEffects::add_projectile(const sim::Shot& shot, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform)
+void BattleEffects::add_projectile(const sim::Shot& shot, const sim::World& world, const DrawnEntity& attacker_drawn, const glm::mat4& target_transform)
 {
 	const sim::Entity& attacker = world.get_entities()[shot.attacker];
 	const sim::EntityType& type = world.get_type(attacker);
@@ -224,10 +240,11 @@ void BattleEffects::add_projectile(const sim::Shot& shot, const sim::World& worl
 	if (attacker.type >= data.objects.size() || !data.objects[attacker.type].projectile_id) return;
 	const auto object = std::ranges::find(data.objects, *data.objects[attacker.type].projectile_id, &formats::ObjectEntry::id);
 	if (object == data.objects.end()) return;
+	const std::optional<render::Muzzle> muzzle = shot.start ? std::nullopt : find_muzzle(type, attacker_drawn);
 	Projectile projectile{
 		.model = models.find(uint32_t(object - data.objects.begin()), UINT32_MAX),
 		.target = shot.hits_place ? std::nullopt : std::optional(shot.target),
-		.start = glm::vec3(attacker_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(type)),
+		.start = muzzle ? muzzle->position : glm::vec3(attacker_drawn.instance.transform[3]) + glm::vec3(0.0f, 0.0f, get_height(type)),
 		.end = glm::vec3(target_transform[3]) + glm::vec3(0.0f, 0.0f, get_height(target_type) * 0.6f),
 		.arc = 0.0f,
 		.duration = float(shot.total_ticks) / float(sim::ticks_per_second),

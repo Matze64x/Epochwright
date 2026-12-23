@@ -53,6 +53,8 @@ public:
 	bool draw_frame(const View& view, const std::function<void()>& draw_ui, bool show_debug_window);
 	// returns what ModelInstance::model_index refers to
 	uint32_t add_model(const ModelAsset& asset);
+	// where the guns of a model shoot from; empty if it doesn't tell
+	std::vector<Muzzle> find_muzzles(const ModelInstance& instance) const { return model_renderer.find_muzzles(instance); }
 	void clear_models();
 	// returns what Particle::image refers to
 	uint32_t add_particle_image(const formats::PixelImage& image);

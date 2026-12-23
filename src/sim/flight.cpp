@@ -124,7 +124,7 @@ void World::update_hangar(EntityId id)
 	if (!std::ranges::contains(movable_entities, *next)) movable_entities.push_back(*next);
 }
 
-void World::fly_ahead(Entity& plane, Fixed speed_factor)
+void World::fly_ahead(Entity& plane, Fixed speed_factor) const
 {
 	const Vec2 position = plane.position + plane.facing * (get_type(plane).speed * speed_factor);
 	const Fixed largest = Fixed::from_int(grid.get_size()) - Fixed::from_raw(1);
@@ -134,7 +134,7 @@ void World::fly_ahead(Entity& plane, Fixed speed_factor)
 }
 
 // over it and back again, for as long as this is called
-void World::fly_to(Entity& plane, Vec2 target)
+void World::fly_to(Entity& plane, Vec2 target) const
 {
 	const EntityType& type = get_type(plane);
 	const Vec2 offset = target - plane.position;
@@ -149,13 +149,58 @@ void World::fly_to(Entity& plane, Vec2 target)
 	fly_ahead(plane, one);
 }
 
-void World::take_off(Entity& plane)
+void World::take_off(Entity& plane) const
 {
 	const Fixed factor = std::min(slowest + plane.phase_distance / roll_distance * (one - slowest), one);
 	plane.phase_distance += get_type(plane).speed * factor;
 	plane.altitude = clamp_to_unit((plane.phase_distance - roll_distance) / climb_distance);
 	fly_ahead(plane, factor);
 	if (plane.altitude >= one) plane.flight_phase = FlightPhase::Flying;
+}
+
+Vec2 World::get_landing_start(const Entity& hangar) const
+{
+	const EntityType& type = get_type(hangar);
+	if (type.runway_length == 0) return hangar.position;
+	const Fixed largest = Fixed::from_int(grid.get_size()) - half;
+	const Vec2 start = hangar.position + get_runway_direction(hangar.facing) * (Fixed::from_ratio(type.size, 2) + Fixed::from_int(type.runway_length) + approach_distance);
+	return {std::clamp(start.x, half, largest), std::clamp(start.y, half, largest)};
+}
+
+Fixed World::get_landing_reach(const EntityType& plane_type, const Entity& hangar) const
+{
+	return get_type(hangar).runway_length > 0 ? std::max(one, get_turn_radius(plane_type) * Fixed::from_ratio(7, 10)) : carrier_approach_distance;
+}
+
+// by flying there with a copy
+std::vector<Vec2> World::get_flight_path(const Entity& entity) const
+{
+	constexpr uint32_t max_ticks = 90 * ticks_per_second;
+	constexpr uint32_t ticks_between_points = 4;
+	if (!entity.is_on_map()) return {};
+	const bool is_landing = entity.is_going_home && entity.home;
+	Vec2 goal;
+	Fixed reach = one;
+	if (is_landing)
+	{
+		goal = get_landing_start(entities[*entity.home]);
+		reach = get_landing_reach(get_type(entity), entities[*entity.home]);
+	}
+	else if (entity.order == Order::Attack) goal = entities[entity.target].position;
+	else if (entity.order == Order::Move) goal = entity.destination;
+	// it only waits there after it has arrived
+	else if (entity.order == Order::AttackMove && entity.is_moving) goal = entity.attack_move_destination.value_or(entity.destination);
+	else return {};
+	std::vector<Vec2> path;
+	Entity plane = entity;
+	for (uint32_t i = 0; i < max_ticks && plane.flight_phase != FlightPhase::Landing && get_length(goal - plane.position) > reach; i++)
+	{
+		if (plane.flight_phase == FlightPhase::TakingOff) take_off(plane);
+		else fly_to(plane, goal);
+		if (i % ticks_between_points == 0) path.push_back(plane.position);
+	}
+	path.push_back(is_landing ? entities[*entity.home].position : goal);
+	return path;
 }
 
 void World::fly_home(EntityId id)
@@ -172,16 +217,9 @@ void World::fly_home(EntityId id)
 	const Fixed length = has_runway ? extent + runway_length : carrier_approach_distance;
 	if (plane.flight_phase != FlightPhase::Landing)
 	{
-		Vec2 entrance = hangar.position;
-		if (has_runway)
-		{
-			const Fixed largest = Fixed::from_int(grid.get_size()) - half;
-			entrance = entrance + runway * (length + approach_distance);
-			entrance = {std::clamp(entrance.x, half, largest), std::clamp(entrance.y, half, largest)};
-		}
-		fly_to(plane, entrance);
-		const Fixed reach = has_runway ? std::max(one, turn_radius * Fixed::from_ratio(7, 10)) : carrier_approach_distance;
-		if (get_length(entrance - plane.position) <= reach) plane.flight_phase = FlightPhase::Landing;
+		const Vec2 start = get_landing_start(hangar);
+		fly_to(plane, start);
+		if (get_length(start - plane.position) <= get_landing_reach(type, hangar)) plane.flight_phase = FlightPhase::Landing;
 		return;
 	}
 	// along the middle of the runway, and down on its first half

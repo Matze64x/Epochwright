@@ -66,6 +66,43 @@ std::optional<render::ModelAsset> load_look(const formats::SsaArchive& archive, 
 }
 } // namespace
 
+std::optional<render::ModelAsset> make_crops(const GameData& data)
+{
+	// as in the soil's texture
+	constexpr int row_count = 8;
+	constexpr float height = 0.13f;
+	const formats::SsaArchive::Entry* const texture = data.archive.find("textures/Stalk01.sst");
+	if (!texture) return std::nullopt;
+	render::ModelAsset crops{.model = {}, .texture = formats::read_sst(data.archive.read(*texture))};
+	formats::CemFrame frame{};
+	std::vector<uint32_t> indices;
+	const auto add_wall = [&](glm::vec2 start, glm::vec2 end, float texture_start, float texture_end)
+	{
+		const uint32_t first = uint32_t(frame.vertices.size());
+		for (const float part : {0.0f, 1.0f})
+		{
+			for (const float up : {0.0f, 1.0f})
+			{
+				const glm::vec2 place = glm::mix(start, end, part);
+				frame.vertices.push_back({.position = {place.x, place.y, up * height}, .normal = {0.0f, 0.0f, 1.0f}, .texture_coordinates = {glm::mix(texture_start, texture_end, part), 1.0f - up}});
+			}
+		}
+		indices.insert(indices.end(), {first, first + 2, first + 3, first, first + 3, first + 1});
+	};
+	for (int row = 0; row < row_count; row++)
+	{
+		const float y = (float(row) + 0.5f) / float(row_count) - 0.5f;
+		const float shift = 0.37f * float(row);
+		// two that cross, so that it looks thick from every side
+		for (const float lean : {-0.025f, 0.025f}) add_wall({-0.48f, y - lean}, {0.48f, y + lean}, shift + lean * 10.0f, shift + lean * 10.0f + 2.0f);
+	}
+	const uint32_t vertex_count = uint32_t(frame.vertices.size());
+	crops.model.materials.push_back({.name = {}, .texture_index = 0, .ranges = {{.first = 0, .count = uint32_t(indices.size() / 3)}}, .first_vertex = 0, .vertex_count = vertex_count, .texture_name = {}});
+	crops.model.levels.push_back(std::move(indices));
+	crops.model.frames.push_back(std::move(frame));
+	return crops;
+}
+
 render::TerrainAsset load_terrain(const GameData& data, formats::TerrainMap map)
 {
 	render::TerrainAsset asset;

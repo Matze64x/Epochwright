@@ -225,6 +225,26 @@ TEST_CASE("planes use the runway of an airport that was turned")
 	}
 }
 
+TEST_CASE("the flight path of a plane is what it really flies")
+{
+	sim::Setup setup = make_airfield();
+	const EntityId aircraft = add_entity(setup, bomber, at(30, 30));
+	const EntityId target = add_entity(setup, house, {Fixed::from_int(28), Fixed::from_int(26)}, 2);
+	World world(setup);
+	CHECK(world.get_flight_path(get(world, aircraft)).empty());
+	// it is close and not ahead, so the plane has to fly a curve
+	run(world, {sim::InteractCommand{.player = 1, .entities = {aircraft}, .target = target}}, 1);
+	const std::vector<sim::Vec2> path = world.get_flight_path(get(world, aircraft));
+	REQUIRE(path.size() > 20);
+	CHECK(path.back() == get(world, target).position);
+	world.tick({});
+	for (std::size_t i = 0; i + 2 < path.size(); i++)
+	{
+		REQUIRE(get(world, aircraft).position == path[i]);
+		for (int j = 0; j < 4; j++) world.tick({});
+	}
+}
+
 TEST_CASE("fighters shoot down what comes close to where they are sent")
 {
 	sim::Setup setup = make_airfield();

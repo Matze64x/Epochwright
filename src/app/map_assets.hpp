@@ -13,6 +13,8 @@
 
 namespace app
 {
+// The wheat on a farm, which has no model: rows of it on a field from -0.5 to 0.5. None if its texture is missing.
+std::optional<render::ModelAsset> make_crops(const GameData& data);
 render::TerrainAsset load_terrain(const GameData& data, formats::TerrainMap map);
 
 // where the scenario puts its model

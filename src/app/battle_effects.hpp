@@ -24,6 +24,8 @@ struct DrawnEntity
 	float height;
 	// the model that it has when it does nothing special
 	uint32_t usual_model;
+	// a finished farm
+	bool has_crops = false;
 };
 
 // What fighting looks like: shots, projectiles in the air, explosions, units that fall over and buildings that burn and collapse. The simulation only knows
@@ -113,6 +115,7 @@ private:
 
 	const GameData& data;
 	ModelLibrary& models;
+	const render::Renderer& renderer;
 	ParticleEffects particles;
 	std::vector<Known> known;
 	std::vector<Projectile> projectiles;
@@ -124,9 +127,11 @@ private:
 	void remove_rubble(const sim::World& world);
 	Hit find_hit(const sim::EntityType& attacker_type, const sim::EntityType& target_type) const;
 	void show_hit(const Hit& hit, glm::vec3 position);
+	// where a vehicle shoots from, one of them if it has several guns
+	std::optional<render::Muzzle> find_muzzle(const sim::EntityType& type, const DrawnEntity& drawn);
 	void show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position);
 	// what is badly damaged
 	void show_damage(const sim::Entity& entity, const sim::EntityType& type, glm::vec3 position);
-	void add_projectile(const sim::Shot& shot, const sim::World& world, const glm::mat4& attacker_transform, const glm::mat4& target_transform);
+	void add_projectile(const sim::Shot& shot, const sim::World& world, const DrawnEntity& attacker_drawn, const glm::mat4& target_transform);
 };
 } // namespace app

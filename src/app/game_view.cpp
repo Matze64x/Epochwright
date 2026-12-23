@@ -174,6 +174,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	saved_games(ui, start.save_directory),
 	selection_model_index(renderer.add_model(make_ring()))
 {
+	if (const std::optional<render::ModelAsset> crops = make_crops(ui.get_data())) crops_model_index = renderer.add_model(*crops);
 	if (start.saved_game) resume(*start.saved_game);
 	renderer.set_terrain(load_terrain(ui.get_data(), terrain));
 	camera.show_all();
@@ -931,6 +932,14 @@ float GameView::turn_turret(const sim::Entity& entity, std::size_t id, float sec
 	return angle;
 }
 
+void GameView::add_crops(const DrawnEntity& farm)
+{
+	if (!crops_model_index) return;
+	render::ModelInstance crops = farm.instance;
+	crops.model_index = *crops_model_index;
+	instances.push_back(crops);
+}
+
 void GameView::update_instances(float seconds)
 {
 	instances.clear();
@@ -953,6 +962,7 @@ void GameView::update_instances(float seconds)
 			drawn_entities[i] = remembered_entities[i];
 			drawn_entities[i]->instance.brightness = fog.get_brightness(entity.position);
 			instances.push_back(drawn_entities[i]->instance);
+			if (drawn_entities[i]->has_crops) add_crops(*drawn_entities[i]);
 			continue;
 		}
 		if (is_remembered) remembered_entities[i].reset();
@@ -1004,12 +1014,11 @@ void GameView::update_instances(float seconds)
 		}
 		if (type.is_gate && entity.is_gate_tower)
 		{
-			constexpr float open_depth = 0.75f;
-			constexpr float depth_per_second = 1.2f;
-			float& depth = door_depths[i];
-			const float goal = world.is_gate_open(entity) ? open_depth : 0.0f;
-			depth += std::clamp(goal - depth, -depth_per_second * seconds, depth_per_second * seconds);
-			instance.door_depth = depth;
+			constexpr float seconds_to_open = 0.8f;
+			float& opening = door_openings[i];
+			const float goal = world.is_gate_open(entity) ? 1.0f : 0.0f;
+			opening += std::clamp(goal - opening, -seconds / seconds_to_open, seconds / seconds_to_open);
+			instance.door_opening = opening;
 		}
 		if (type.speed == sim::Fixed())
 		{
@@ -1026,7 +1035,7 @@ void GameView::update_instances(float seconds)
 			{
 				instance.model_index = *foundation;
 				instance.layer = render::ModelLayer::Normal;
-				instance.door_depth = 0.0f;
+				instance.door_opening = 0.0f;
 				// it covers two cells, but that of the airport one
 				instance.transform = glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(instance.transform[3])), get_angle(entity.facing), glm::vec3(0.0f, 0.0f, 1.0f));
 				instance.transform = glm::scale(instance.transform, glm::vec3(float(type.size) * (type.runway_length > 0 ? 1.0f : 0.5f)));
@@ -1039,7 +1048,8 @@ void GameView::update_instances(float seconds)
 		}
 		animate(entity, i, *graphics, activity.action, seconds, instance);
 		instances.push_back(instance);
-		drawn_entities[i] = DrawnEntity{.instance = instance, .graphics = graphics, .height = type.medium == sim::Medium::Air ? get_elevation(entity.type) * to_float(entity.altitude) : 0.0f, .usual_model = look == activity.look && look != UINT32_MAX && type.is_worker ? models.find(entity.type, UINT32_MAX, epoch).value_or(*model) : *model};
+		drawn_entities[i] = DrawnEntity{.instance = instance, .graphics = graphics, .height = type.medium == sim::Medium::Air ? get_elevation(entity.type) * to_float(entity.altitude) : 0.0f, .usual_model = look == activity.look && look != UINT32_MAX && type.is_worker ? models.find(entity.type, UINT32_MAX, epoch).value_or(*model) : *model, .has_crops = type.is_building && type.resource && entity.ticks_to_build == 0};
+		if (drawn_entities[i]->has_crops) add_crops(*drawn_entities[i]);
 		if (is_remembered) remembered_entities[i] = drawn_entities[i];
 	}
 	effects.draw(seconds, instances);
@@ -1144,9 +1154,18 @@ void GameView::draw_ways()
 		list->AddPolyline(points.data(), int(points.size()), IM_COL32(int(light.r), int(light.g), int(light.b), 200), 0, 1.4f * scale);
 		points.clear();
 	};
-	const auto draw_way = [&](glm::vec2 start, std::span<const sim::Vec2> way, glm::vec3 color, float extra_height, bool goes_down = false)
+	const auto draw_way = [&](glm::vec2 start, std::span<const sim::Vec2> way, glm::vec3 color, float extra_height, bool goes_down = false, float start_height = 0.0f)
 	{
 		points.clear();
+		// up and down within these many cells
+		constexpr float climb_length = 4.0f;
+		float length_left = 0.0f;
+		for (glm::vec2 last = start; const sim::Vec2 point : way)
+		{
+			length_left += glm::length(to_vec2(point) - last);
+			last = to_vec2(point);
+		}
+		float length_done = 0.0f;
 		const auto add_line = [&](glm::vec2 end)
 		{
 			// in small steps, to follow the ground
@@ -1155,7 +1174,8 @@ void GameView::draw_ways()
 			{
 				const float part = float(i) / float(step_count);
 				const glm::vec2 position = glm::mix(start, end, part);
-				const float height = goes_down ? extra_height * (1.0f - part) : extra_height;
+				const float done = length_done + part * glm::length(end - start);
+				const float height = goes_down ? glm::mix(start_height, extra_height, std::min(done / climb_length, 1.0f)) * std::clamp((length_left - done) / climb_length, 0.0f, 1.0f) : extra_height;
 				const glm::vec4 clip = view_projection * glm::vec4(position, std::max(get_height(position), 0.0f) + 0.08f + height, 1.0f);
 				// behind the camera
 				if (clip.w <= 0.1f)
@@ -1167,12 +1187,13 @@ void GameView::draw_ways()
 				const glm::vec2 point = glm::vec2(clip.x / clip.w + 1.0f, 1.0f - clip.y / clip.w) / 2.0f * get_window_size();
 				points.emplace_back(point.x, point.y);
 			}
+			length_done += glm::length(end - start);
 			start = end;
 		};
 		for (const sim::Vec2 point : way)
 		{
 			// its bends would tell what is where nobody has been yet
-			if (!fog.is_explored(uint32_t(point.x.floor()), uint32_t(point.y.floor())))
+			if (!goes_down && !fog.is_explored(uint32_t(point.x.floor()), uint32_t(point.y.floor())))
 			{
 				add_line(to_vec2(way.back()));
 				break;
@@ -1195,18 +1216,10 @@ void GameView::draw_ways()
 		}
 		if (world.get_type(entity).is_plane && entity.is_on_map())
 		{
-			// straight to where it is going
-			std::optional<sim::Vec2> goal;
-			Pointer kind = get_pointer(entity.order);
-			if (entity.is_going_home && entity.home)
-			{
-				goal = entities[*entity.home].position;
-				kind = Pointer::Board;
-			}
-			else if (entity.order == sim::Order::Attack) goal = entities[entity.target].position;
-			else if (entity.order == sim::Order::AttackMove) goal = entity.attack_move_destination.value_or(entity.destination);
-			else if (entity.order == sim::Order::Move) goal = entity.destination;
-			if (goal) draw_way(glm::vec2(get_position(entity)), std::span(&*goal, 1), get_order_color(kind), get_elevation(entity.type) * to_float(entity.altitude), true);
+			const auto [path, is_new] = ways.try_emplace(id);
+			if (is_new) path->second = world.get_flight_path(entity);
+			const float height = get_elevation(entity.type);
+			if (!path->second.empty()) draw_way(glm::vec2(get_position(entity)), path->second, get_order_color(entity.is_going_home ? Pointer::Board : get_pointer(entity.order)), height, true, height * to_float(entity.altitude));
 			continue;
 		}
 		if (!entity.is_moving) continue;

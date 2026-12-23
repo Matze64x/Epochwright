@@ -53,7 +53,7 @@ struct GpuInstance
 	float brightness;
 	glm::vec3 tint;
 	float turret_angle;
-	float door_depth;
+	float door_opening;
 };
 static_assert(sizeof(GpuInstance) == 96);
 static_assert(sizeof(formats::CemVertex) == 32);
@@ -72,6 +72,19 @@ float get_turn_speed(std::string_view name)
 	int degrees = 0;
 	std::from_chars(name.data(), name.data() + name.size(), degrees);
 	return glm::radians(float(is_clockwise ? -degrees : degrees));
+}
+// Each tower of a gate has a door that reaches beyond the middle of the passage. So a closed one is moved back to there, and an open one into its tower.
+formats::CemVector get_door_movement(const formats::CemModel& door, const glm::mat4& transform)
+{
+	// from the middle of a tower
+	constexpr float straight_middle = 1.5f;
+	constexpr float diagonal_middle = 2.12f;
+	constexpr float longest_straight = 2.3f;
+	constexpr float tower_edge = 0.4f;
+	constexpr float hidden_edge = -0.35f;
+	float end = 0.0f;
+	for (const formats::CemVertex& vertex : door.frames[0].vertices) end = std::max(end, (transform * glm::vec4(glm::make_vec3(vertex.position.data()), 1.0f)).y);
+	return {std::max(end - (end > longest_straight ? diagonal_middle : straight_middle), 0.0f), end - tower_edge, hidden_edge};
 }
 } // namespace
 
@@ -109,6 +122,24 @@ void ModelRenderer::destruct(vkte::MemoryManager& memory_manager)
 		if (buffer.handle.valid()) memory_manager.destroy(buffer.handle);
 	}
 	memory_manager.destroy(fallback_texture);
+}
+
+std::vector<Muzzle> ModelRenderer::find_muzzles(const ModelInstance& instance) const
+{
+	std::vector<Muzzle> muzzles;
+	for (const Model::Muzzle& muzzle : models[instance.model_index].muzzles)
+	{
+		glm::vec3 position = muzzle.position;
+		glm::vec3 direction(0.0f, 1.0f, 0.0f);
+		if (muzzle.turret_position)
+		{
+			const glm::mat3 rotation(glm::rotate(glm::mat4(1.0f), instance.turret_angle, glm::vec3(0.0f, 0.0f, 1.0f)));
+			position = *muzzle.turret_position + rotation * (position - *muzzle.turret_position);
+			direction = rotation * direction;
+		}
+		muzzles.push_back({.position = glm::vec3(instance.transform * glm::vec4(position, 1.0f)), .direction = glm::normalize(glm::mat3(instance.transform) * direction)});
+	}
+	return muzzles;
 }
 
 uint32_t ModelRenderer::add_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset)
@@ -181,7 +212,7 @@ void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryMan
 			.brightness = instance.brightness,
 			.tint = instance.tint,
 			.turret_angle = instance.turret_angle,
-			.door_depth = instance.door_depth
+			.door_opening = instance.door_opening
 		};
 	}
 	memory_manager.get_buffer(instance_buffers[engine.get_current_frame()].handle).update_data(instances);
@@ -283,6 +314,13 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 		transforms.push_back(parent_transforms.empty() ? glm::mat4(1.0f) : parent_transforms[i % parent_transforms.size()] * glm::transpose(glm::make_mat4(part.frames[i].transform.data())));
 	}
 	const auto to_array = [](glm::vec3 v) { return formats::CemVector{v.x, v.y, v.z}; };
+	const bool is_on_turret = turret || part.name.starts_with("turret");
+	for (std::size_t i = 0; i < part.attachment_point_names.size() && !transforms.empty(); i++)
+	{
+		if (!part.attachment_point_names[i].starts_with("weapon_mount")) continue;
+		model.muzzles.push_back({.position = glm::vec3(transforms[0] * glm::vec4(glm::make_vec3(part.frames[0].attachment_points[i].data()), 1.0f)), .turret_position = std::nullopt});
+		if (is_on_turret) model.muzzles.back().turret_position = turret ? glm::make_vec3(turret->position.data()) : glm::vec3(transforms[0][3]);
+	}
 	if (!turret && part.name.starts_with("turret") && !transforms.empty()) turret = formats::CemVertex{.position = to_array(glm::vec3(transforms[0][3])), .normal = {0.0f, 0.0f, 1.0f}, .texture_coordinates = {0.0f, 1.0f}};
 	if (!part.levels.empty() && !part.frames.empty())
 	{
@@ -290,7 +328,7 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 		geometry.indices.insert(geometry.indices.end(), part.levels[0].begin(), part.levels[0].end());
 		// around its own third axis
 		const glm::vec3 axis(transforms[0][2]);
-		if (part.name == "gate") geometry.vertices.push_back({.position = {}, .normal = {0.0f, 0.0f, 1.0f}, .texture_coordinates = {0.0f, -1.0f}});
+		if (part.name == "gate") geometry.vertices.push_back({.position = get_door_movement(part, transforms[0]), .normal = {0.0f, 0.0f, 1.0f}, .texture_coordinates = {0.0f, -1.0f}});
 		else if (turret) geometry.vertices.push_back(*turret);
 		else geometry.vertices.push_back({.position = to_array(glm::vec3(transforms[0][3])), .normal = to_array(axis / std::max(glm::length(axis), 1e-6f)), .texture_coordinates = {get_turn_speed(part.name), 0.0f}});
 		const uint32_t first_vertex = uint32_t(geometry.vertices.size());

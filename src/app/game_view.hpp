@@ -143,13 +143,16 @@ private:
 	float elapsed_seconds = 0.0f;
 	Animator animator;
 	uint32_t selection_model_index;
+	// the wheat on farms
+	std::optional<uint32_t> crops_model_index;
+	void add_crops(const DrawnEntity& farm);
 	std::vector<render::ModelInstance> instances;
 	// how far each plane leans forwards and sideways, which changes slowly
 	std::map<std::size_t, glm::vec2> plane_angles;
 	// and how far turrets are turned
 	std::map<std::size_t, float> turret_angles;
 	// and gates are opened
-	std::map<std::size_t, float> door_depths;
+	std::map<std::size_t, float> door_openings;
 	// how long animals have been dead
 	std::map<std::size_t, float> carcass_ages;
 	// per cell, whether a wall, gate or tower is there

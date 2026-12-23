@@ -60,8 +60,15 @@ struct ModelInstance
 	ModelLayer layer = ModelLayer::Normal;
 	// how far its turrets are turned, in radians
 	float turret_angle = 0.0f;
-	// how far the doors of gates are lowered
-	float door_depth = 0.0f;
+	// how far the doors of gates are open, from 0 to 1
+	float door_opening = 0.0f;
+};
+
+// where a gun shoots from, in the world
+struct Muzzle
+{
+	glm::vec3 position;
+	glm::vec3 direction;
 };
 
 struct ModelView
@@ -85,6 +92,8 @@ public:
 
 	// returns what ModelInstance::model_index refers to
 	uint32_t add_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset);
+	// in the first pose; empty if the model doesn't tell
+	std::vector<Muzzle> find_muzzles(const ModelInstance& instance) const;
 	// their resources live on until no frame uses them
 	void clear_models(vkte::MemoryManager& memory_manager);
 	// makes room for the instances; has to come before the engine begins the frame
@@ -129,11 +138,18 @@ private:
 
 	struct Model
 	{
+		struct Muzzle
+		{
+			glm::vec3 position;
+			// if it is on one, around which it turns
+			std::optional<glm::vec3> turret_position;
+		};
 		vkte::BufferHandle vertex_buffer;
 		vkte::BufferHandle index_buffer;
 		// the images of its texture
 		std::vector<vkte::ImageHandle> textures;
 		std::vector<Draw> draws;
+		std::vector<Muzzle> muzzles;
 		bool casts_shadow = true;
 	};
 	struct InstanceBuffer

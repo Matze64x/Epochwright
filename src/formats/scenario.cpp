@@ -22,6 +22,7 @@ constexpr std::size_t chunk_header_byte_size = 16;
 constexpr uint32_t first_chunk_type = 1;
 constexpr uint32_t terrain_chunk_type = 4;
 constexpr uint32_t player_chunk_type = 5;
+constexpr uint32_t script_chunk_type = 6;
 // the largest maps of the game have less than 200
 constexpr uint32_t max_side_length = 1024;
 
@@ -196,7 +197,7 @@ std::optional<FoundObject> find_object(std::span<const std::byte> data, const Te
 	const uint32_t instance_id = reader.read_u32();
 	if (reader.read_u16() != 0 || reader.read_u8() > 1 || reader.read_u32() > max_kind || reader.read_u32() != one_as_float) return std::nullopt;
 
-	FoundObject found{.object = {.object_id = object_id, .owner = instance_id >> 24, .cell_x = cell_x, .cell_y = cell_y, .transform = std::nullopt, .look_index = 0}, .byte_size = object_header_byte_size, .is_on_map = is_on_map};
+	FoundObject found{.object = {.object_id = object_id, .owner = instance_id >> 24, .cell_x = cell_x, .cell_y = cell_y, .transform = std::nullopt, .look_index = 0, .instance_id = instance_id}, .byte_size = object_header_byte_size, .is_on_map = is_on_map};
 	if (const std::optional<Placement> placement = find_placement(data))
 	{
 		found.object.transform = placement->transform;
@@ -237,6 +238,116 @@ std::vector<MapObject> read_objects(std::span<const std::byte> data, const Terra
 	if (found_nature_count < nature_count) throw FormatError(std::format("The scenario has {} of its {} natural objects", found_nature_count, nature_count));
 	return objects;
 }
+// nature and 16 others
+constexpr std::size_t player_count = 17;
+
+struct PlayerStart
+{
+	std::size_t offset;
+	std::size_t contents_offset;
+	ScenarioPlayer player;
+};
+
+uint32_t peek_u32(std::span<const std::byte> data, std::size_t offset)
+{
+	return ByteReader(data.subspan(offset)).read_u32();
+}
+
+// The parts of the players follow each other: a number, a color and a name, and then much that isn't known.
+std::optional<PlayerStart> find_player(std::span<const std::byte> data, std::size_t offset, uint32_t number)
+{
+	constexpr std::size_t header_byte_size = 5 * sizeof(uint32_t);
+	constexpr uint32_t max_name_size = 60;
+	for (; offset + header_byte_size <= data.size(); offset++)
+	{
+		if (data[offset] != std::byte(number) || peek_u32(data, offset) != number) continue;
+		const uint32_t name_size = peek_u32(data, offset + 4 * sizeof(uint32_t));
+		if (name_size < 2 || name_size > max_name_size || data.size() - offset - header_byte_size < name_size) continue;
+		const std::span<const std::byte> name = data.subspan(offset + header_byte_size, name_size);
+		if (name.back() != std::byte(0) || !std::ranges::all_of(name.first(name_size - 1), [](std::byte character) { return character >= std::byte(' '); })) continue;
+		PlayerStart start{.offset = offset, .contents_offset = offset + header_byte_size + name_size, .player = {}};
+		std::memcpy(start.player.color.data(), data.data() + offset + sizeof(uint32_t), sizeof(start.player.color));
+		// what isn't a color is mostly a very small number
+		if (!std::ranges::all_of(start.player.color, [](float value) { return value == 0.0f || (value > 0.001f && value <= 1.0f); })) continue;
+		start.player.name = to_utf8(name.first(name_size - 1));
+		return start;
+	}
+	return std::nullopt;
+}
+
+// by player, an ally (0) or an enemy (1), each followed by a flag that is always set; it is an ally of itself
+std::optional<std::size_t> find_relations(std::span<const std::byte> data, std::size_t number)
+{
+	constexpr std::size_t entry_byte_size = 5;
+	for (std::size_t offset = 0; offset + player_count * entry_byte_size <= data.size(); offset++)
+	{
+		const auto get_relation = [&](std::size_t i) { return peek_u32(data, offset + i * entry_byte_size); };
+		const auto is_entry = [&](std::size_t i) { return data[offset + i * entry_byte_size + 4] == std::byte(1) && get_relation(i) <= 3; };
+		std::size_t i = 0;
+		while (i < player_count && is_entry(i)) i++;
+		if (i == player_count && get_relation(number) == 0) return offset;
+	}
+	return std::nullopt;
+}
+
+void read_player_state(std::span<const std::byte> data, std::size_t number, ScenarioPlayer& player)
+{
+	constexpr std::size_t relation_byte_size = 5;
+	const std::optional<std::size_t> relations = find_relations(data, number);
+	if (!relations) return;
+	for (std::size_t i = 0; i < player_count; i++) player.enemies.push_back(peek_u32(data, *relations + i * relation_byte_size) != 0);
+
+	// the technologies: a flag, the number of epochs, something else, and their count
+	constexpr std::size_t list_offset = 13;
+	constexpr std::size_t tech_byte_size = 7;
+	constexpr uint32_t max_tech_count = 1000;
+	for (std::size_t offset = *relations; offset-- > 0;)
+	{
+		if (data[offset] != std::byte(1) || *relations - offset < list_offset) continue;
+		const uint32_t epoch_count = peek_u32(data, offset + 1);
+		if (epoch_count != 14 && epoch_count != 15) continue;
+		const uint32_t tech_count = peek_u32(data, offset + 9);
+		if (tech_count == 0 || tech_count > max_tech_count) continue;
+		// what follows it differs between the two games
+		const std::size_t end = offset + list_offset + tech_count * tech_byte_size;
+		const std::size_t resources = end + (epoch_count == 14 ? 72 : 76);
+		constexpr uint32_t resource_count = 7;
+		if (resources + (1 + resource_count) * sizeof(uint32_t) > *relations || peek_u32(data, resources) != resource_count) continue;
+		ByteReader reader(data.subspan(offset + list_offset));
+		for (uint32_t i = 0; i < tech_count; i++)
+		{
+			ScenarioPlayer::Tech tech{.number = int32_t(reader.read_u32())};
+			tech.is_done = reader.read_u8() != 0;
+			reader.read_u8(); // that it is outdated
+			tech.is_forbidden = reader.read_u8() != 0;
+			player.techs.push_back(tech);
+		}
+		ByteReader amounts(data.subspan(resources + 3 * sizeof(uint32_t)));
+		for (uint32_t* const amount : {&player.food, &player.wood, &player.stone, &player.gold, &player.iron}) *amount = amounts.read_u32();
+		return;
+	}
+}
+
+std::vector<ScenarioPlayer> read_players(std::span<const std::byte> data)
+{
+	std::vector<PlayerStart> starts;
+	std::size_t offset = 0;
+	for (uint32_t i = 0; i < player_count; i++)
+	{
+		std::optional<PlayerStart> start = find_player(data, offset, i);
+		if (!start) break;
+		offset = start->contents_offset;
+		starts.push_back(std::move(*start));
+	}
+	std::vector<ScenarioPlayer> players;
+	for (std::size_t i = 0; i < starts.size(); i++)
+	{
+		const std::size_t end = i + 1 < starts.size() ? starts[i + 1].offset : data.size();
+		if (i > 0) read_player_state(data.subspan(starts[i].contents_offset, end - starts[i].contents_offset), i, starts[i].player);
+		players.push_back(std::move(starts[i].player));
+	}
+	return players;
+}
 } // namespace
 
 TerrainMap make_flat_terrain(uint32_t width, uint32_t height, uint8_t terrain_index)
@@ -259,8 +370,12 @@ Scenario read_scenario(std::span<const std::byte> data)
 	if (terrain_chunk == chunks.end()) throw FormatError("The scenario has no terrain");
 	const auto player_chunk = std::ranges::find(chunks, player_chunk_type, &Chunk::type);
 	if (player_chunk == chunks.end()) throw FormatError("The scenario has no players");
-	Scenario scenario{.terrain = read_terrain(unpack_block(terrain_chunk->data)), .objects = {}};
-	scenario.objects = read_objects(unpack_block(player_chunk->data), scenario.terrain);
+	Scenario scenario{.terrain = read_terrain(unpack_block(terrain_chunk->data)), .objects = {}, .players = {}, .script = std::nullopt};
+	const std::vector<std::byte> players = unpack_block(player_chunk->data);
+	scenario.objects = read_objects(players, scenario.terrain);
+	scenario.players = read_players(players);
+	const auto script_chunk = std::ranges::find(chunks, script_chunk_type, &Chunk::type);
+	if (script_chunk != chunks.end()) scenario.script = read_scenario_script(unpack_block(script_chunk->data));
 	return scenario;
 }
 } // namespace formats

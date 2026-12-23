@@ -112,7 +112,7 @@ public:
 		for (uint32_t i = 0; i < towns.size(); i++) add_town(i);
 		add_wilderness();
 		if (!has_islands()) clear_ways();
-		return formats::Scenario{.terrain = std::move(map), .objects = std::move(objects)};
+		return formats::Scenario{.terrain = std::move(map), .objects = std::move(objects), .players = {}, .script = std::nullopt};
 	}
 
 private:

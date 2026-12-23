@@ -132,6 +132,34 @@ std::vector<std::byte> make_scenario(const TestMap& settings, uint32_t version =
 	return data;
 }
 
+// the part of a player who is an enemy of the one after it; the technologies are its epoch and one that it can't have
+std::vector<std::byte> make_player(uint32_t number, std::string_view name)
+{
+	std::vector<std::byte> data;
+	append_u32(data, number);
+	append_f32(data, {1.0f, 0.5f, 0.0f});
+	append_string(data, name);
+	append_u32(data, 0);
+	append_u32(data, 0);
+	for (int i = 0; i < 40; i++) append_u8(data, 0);
+	append_u8(data, 1);
+	for (const uint32_t value : {14, 2, 2}) append_u32(data, value);
+	append_u32(data, 6008);
+	for (const uint32_t flag : {1, 0, 0}) append_u8(data, flag);
+	append_u32(data, 1036);
+	for (const uint32_t flag : {0, 0, 1}) append_u8(data, flag);
+	for (int i = 0; i < 72; i++) append_u8(data, 0);
+	for (const uint32_t value : {7, 0, 0, 400, 300, 200, 100, 50}) append_u32(data, value);
+	for (int i = 0; i < 100; i++) append_u8(data, 0xff);
+	for (uint32_t i = 0; i < 17; i++)
+	{
+		append_u32(data, i == number + 1 ? 1 : 0);
+		append_u8(data, 1);
+	}
+	for (int i = 0; i < 100; i++) append_u8(data, 0xff);
+	return data;
+}
+
 std::vector<formats::MapObject> read_objects(uint32_t nature_count, const std::vector<TestObject>& objects)
 {
 	return formats::read_scenario(make_scenario({}, 231, make_objects(nature_count, objects))).objects;
@@ -305,4 +333,36 @@ TEST_CASE("a damaged scenario is read or rejected, but nothing else happens")
 		}
 	};
 	for (int i = 0; i < 5000; i++) CHECK_NOTHROW(read_damaged());
+}
+
+TEST_CASE("a scenario tells what its players start with")
+{
+	std::vector<std::byte> data;
+	append_u32(data, 0);
+	append_f32(data, {1.0f, 1.0f, 1.0f});
+	append(data, make_objects(0, {}));
+	// the helper has something before the name of nature
+	data.erase(data.begin() + 16, data.begin() + 16 + 19);
+	append(data, make_player(1, "Anatolians"));
+	append(data, make_player(2, "Troas"));
+	const std::vector<formats::ScenarioPlayer> players = formats::read_scenario(make_scenario({}, 231, data)).players;
+	REQUIRE(players.size() == 3);
+	CHECK(players[0].name == "World");
+	CHECK(players[1].name == "Anatolians");
+	CHECK(players[2].name == "Troas");
+	CHECK(players[1].color == std::array<float, 3>{1.0f, 0.5f, 0.0f});
+	CHECK(players[1].food == 400);
+	CHECK(players[1].wood == 300);
+	CHECK(players[1].stone == 200);
+	CHECK(players[1].gold == 100);
+	CHECK(players[1].iron == 50);
+	REQUIRE(players[1].techs.size() == 2);
+	CHECK(players[1].techs[0].number == 6008);
+	CHECK(players[1].techs[0].is_done);
+	CHECK(!players[1].techs[0].is_forbidden);
+	CHECK(!players[1].techs[1].is_done);
+	CHECK(players[1].techs[1].is_forbidden);
+	REQUIRE(players[2].enemies.size() == 17);
+	CHECK(players[2].enemies[3]);
+	CHECK(!players[2].enemies[1]);
 }

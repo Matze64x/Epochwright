@@ -5,7 +5,10 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
+
+#include "formats/scenario_script.hpp"
 
 namespace formats
 {
@@ -49,13 +52,42 @@ struct MapObject
 	// Which of GraphicsEntry::alternative_looks it has, if there is a model for it; otherwise it looks as usual. Walls and gates
 	// use this for their corners and diagonals.
 	uint32_t look_index;
+	// what the script calls it, with its owner in the highest byte
+	uint32_t instance_id = 0;
 };
 
-// A map with everything on it (see docs/formats/scn.md). The players, the triggers and the texts are not read yet.
+// what a player starts with
+struct ScenarioPlayer
+{
+	struct Tech
+	{
+		int32_t number = 0;
+		bool is_done = false;
+		// the player can't have it
+		bool is_forbidden = false;
+	};
+
+	std::string name;
+	std::array<float, 3> color{};
+	// without those that are as usual
+	std::vector<Tech> techs;
+	uint32_t food = 0;
+	uint32_t wood = 0;
+	uint32_t stone = 0;
+	uint32_t gold = 0;
+	uint32_t iron = 0;
+	// by player, whom it sees as an enemy
+	std::vector<bool> enemies;
+};
+
+// A map with everything on it (see docs/formats/scn.md).
 struct Scenario
 {
 	TerrainMap terrain;
 	std::vector<MapObject> objects;
+	// Starts with nature. Empty if this isn't from a campaign.
+	std::vector<ScenarioPlayer> players;
+	std::optional<ScenarioScript> script;
 };
 
 Scenario read_scenario(std::span<const std::byte> data);

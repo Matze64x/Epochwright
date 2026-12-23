@@ -26,6 +26,7 @@ add_executable(formats_tests
 	formats/music_files.hpp
 	formats/music_tests.cpp
 	formats/object_table_tests.cpp
+	formats/scenario_script_tests.cpp
 	formats/scenario_tests.cpp
 	formats/sound_table_tests.cpp
 	formats/ssa_tests.cpp

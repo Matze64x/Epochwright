@@ -35,6 +35,8 @@ add_library(formats STATIC
 	riff.hpp
 	scenario.cpp
 	scenario.hpp
+	scenario_script.cpp
+	scenario_script.hpp
 	sound_table.cpp
 	sound_table.hpp
 	ssa.cpp

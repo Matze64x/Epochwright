@@ -68,10 +68,16 @@ uint32_t get_land_area(const World& world, Vec2 position)
 	return cell ? world.get_grid().get_area(*cell) : sim::NavGrid::no_area;
 }
 
+// such as swordsmen among tanks, which are only there for whoever wants them
+bool is_outdated(const World& world, sim::PlayerId player, const Tech& tech)
+{
+	return world.get_players()[player].epoch > tech.last_epoch;
+}
+
 bool trains_soldiers(const World& world, uint32_t type, sim::PlayerId player)
 {
 	const std::vector<Tech>& techs = world.get_rules().techs;
-	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.type && is_soldier(world.get_rules().types[*tech.type]) && world.get_rules().types[*tech.type].medium == sim::Medium::Land && world.is_available(player, tech, type); });
+	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.type && !is_outdated(world, player, tech) && is_soldier(world.get_rules().types[*tech.type]) && world.get_rules().types[*tech.type].medium == sim::Medium::Land && world.is_available(player, tech, type); });
 }
 
 bool offers_research(const World& world, uint32_t type, sim::PlayerId player)
@@ -313,7 +319,7 @@ void ComputerPlayer::upgrade(const World& world, const Overview& overview, std::
 		if (!entities[id].queue.empty()) continue;
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
-			if (!is_upgrade(i) || !world.is_available(player, techs[i], entities[id].type) || !can_pay(world, techs[i])) continue;
+			if (!is_upgrade(i) || is_outdated(world, player, techs[i]) || !world.is_available(player, techs[i], entities[id].type) || !can_pay(world, techs[i])) continue;
 			if (techs[i].research ? !is_useful_research(*techs[i].research) : std::ranges::none_of(techs[i].upgrades, is_useful)) continue;
 			commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
 			pay(world, techs[i]);
@@ -575,7 +581,7 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 		std::vector<uint32_t> choices;
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
-			if (techs[i].type && is_soldier(types[*techs[i].type]) && types[*techs[i].type].medium == sim::Medium::Land && world.is_available(player, techs[i], building.type) && can_pay(world, techs[i])) choices.push_back(i);
+			if (techs[i].type && !is_outdated(world, player, techs[i]) && is_soldier(types[*techs[i].type]) && types[*techs[i].type].medium == sim::Medium::Land && world.is_available(player, techs[i], building.type) && can_pay(world, techs[i])) choices.push_back(i);
 		}
 		// those against aircraft only if there are some
 		std::vector<uint32_t> anti_air;

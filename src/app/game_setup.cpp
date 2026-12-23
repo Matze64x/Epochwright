@@ -399,7 +399,7 @@ void GameRules::add_upgrades(const GameData& data)
 	}
 }
 
-// For what is replaced without an upgrade: only the newest one can be built.
+// For what is replaced without an upgrade: only the newest building can be built, and units get one.
 void GameRules::replace_old_versions(const GameData& data)
 {
 	const auto replace = [&](std::size_t old_tech, std::size_t new_tech)
@@ -415,6 +415,10 @@ void GameRules::replace_old_versions(const GameData& data)
 		const auto tech = std::ranges::find(rules.techs, std::optional(type->second), &sim::Tech::type);
 		return tech == rules.techs.end() ? std::nullopt : std::optional(std::size_t(tech - rules.techs.begin()));
 	};
+	for (const sim::Tech& tech : rules.techs)
+	{
+		for (const sim::Upgrade& upgrade : tech.upgrades) predecessors.emplace(upgrade.new_type, upgrade.old_type);
+	}
 	for (const formats::EffectEntry& effect : data.effects)
 	{
 		if (effect.kind != formats::EffectKind::Replacement) continue;
@@ -422,8 +426,40 @@ void GameRules::replace_old_versions(const GameData& data)
 		const std::optional<std::size_t> new_tech = find_tech(effect.value);
 		const auto is_upgrade = [&](const sim::Upgrade& upgrade) { return new_tech && upgrade.new_type == rules.techs[*new_tech].type; };
 		if (std::ranges::any_of(rules.techs, [&](const sim::Tech& tech) { return std::ranges::any_of(tech.upgrades, is_upgrade); })) continue;
-		if (old_tech && new_tech) replace(*old_tech, *new_tech);
+		if (!old_tech || !new_tech) continue;
+		const uint32_t old_type = *rules.techs[*old_tech].type;
+		const uint32_t new_type = *rules.techs[*new_tech].type;
+		if (!predecessors.emplace(new_type, old_type).second) continue;
+		if (rules.types[new_type].is_building)
+		{
+			replace(*old_tech, *new_tech);
+			continue;
+		}
+		// about what the others cost
+		constexpr double seconds_to_upgrade = 60.0;
+		sim::Tech upgrade = rules.techs[*new_tech];
+		upgrade.type.reset();
+		upgrade.ticks = to_ticks(seconds_to_upgrade);
+		upgrade.upgrades = {{.old_type = old_type, .new_type = new_type}};
+		rules.techs.push_back(std::move(upgrade));
+		techs.push_back(techs[*new_tech]);
 	}
+	// they are only upgraded by the player, however late
+	for (sim::Tech& tech : rules.techs)
+	{
+		const auto is_in_line = [&](uint32_t type) { return !rules.types[type].is_building && (predecessors.contains(type) || std::ranges::contains(predecessors, type, &std::pair<const uint32_t, uint32_t>::second)); };
+		tech.is_kept = tech.type ? is_in_line(*tech.type) : std::ranges::any_of(tech.upgrades, [&](const sim::Upgrade& upgrade) { return is_in_line(upgrade.new_type); });
+	}
+}
+
+std::size_t GameRules::get_place(uint32_t tech) const
+{
+	if (!rules.techs[tech].type) return tech;
+	uint32_t type = *rules.techs[tech].type;
+	std::set<uint32_t> visited;
+	for (auto previous = predecessors.find(type); previous != predecessors.end() && visited.insert(type).second; previous = predecessors.find(type)) type = previous->second;
+	const auto first = std::ranges::find(rules.techs, std::optional(type), &sim::Tech::type);
+	return first == rules.techs.end() ? tech : std::size_t(first - rules.techs.begin());
 }
 
 // The original makes them out of walls, so they aren't in the tech tree. Here, they are built like the walls of their epoch.

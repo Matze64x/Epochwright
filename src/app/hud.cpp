@@ -465,6 +465,7 @@ void Hud::draw_production(const State& state, Actions& actions)
 		if (tech.type) columns.push_back({.tech = i, .upgrade = std::nullopt});
 		else others.push_back(i);
 	}
+	std::ranges::stable_sort(columns, {}, [&](const Column& column) { return rules.get_place(column.tech); });
 	for (const uint32_t tech : others)
 	{
 		const auto column = std::ranges::find_if(columns, [&](const Column& c)
@@ -523,7 +524,7 @@ void Hud::draw_tech_button(const State& state, uint32_t tech_index, ImVec2 corne
 	const bool is_pressed = draw_icon_button(std::format("tech{}", tech_index).c_str(), find_icon(tech_index, epoch), get_tech_name(tech_index), size, is_affordable);
 	const bool is_hovered = ImGui::IsItemHovered();
 	const bool is_clicked = ImGui::IsItemClicked();
-	if (is_upgrade(tech_index) && find_upgrade_icon(tech.upgrades, epoch).second)
+	if (is_upgrade(tech_index))
 	{
 		// an arrow in the corner
 		const float arrow = size * 0.17f;
@@ -766,22 +767,11 @@ std::optional<UiImage> Hud::find_icon(uint32_t tech, uint32_t epoch)
 	const std::optional<uint32_t>& type = rules.rules.techs[tech].type;
 	if (is_upgrade(tech))
 	{
-		if (const std::optional<UiImage> image = find_upgrade_icon(rules.rules.techs[tech].upgrades, epoch).first) return image;
+		// that of walls, towers and gates has its own
+		const std::vector<sim::Upgrade>& upgrades = rules.rules.techs[tech].upgrades;
+		if (const std::optional<UiImage> image = upgrades.size() == 1 ? find_type_icon(upgrades[0].new_type, epoch) : std::nullopt) return image;
 	}
 	return ui.find_image(find_picture(type, epoch, rules.techs[tech]->button_id));
-}
-
-std::pair<std::optional<UiImage>, bool> Hud::find_upgrade_icon(const std::vector<sim::Upgrade>& upgrades, uint32_t epoch)
-{
-	// that of walls, towers and gates has its own
-	if (upgrades.size() != 1) return {std::nullopt, false};
-	const std::string picture = find_type_picture(upgrades[0].new_type, epoch);
-	// such as "but_knightupgrade_06T" for "but_knight_06T"
-	if (const std::size_t end = picture.rfind('_'); end != std::string::npos)
-	{
-		if (const std::optional<UiImage> image = ui.find_image(picture.substr(0, end) + "upgrade" + picture.substr(end))) return {image, false};
-	}
-	return {ui.find_image(picture), true};
 }
 
 std::optional<UiImage> Hud::find_type_icon(uint32_t type, uint32_t epoch)

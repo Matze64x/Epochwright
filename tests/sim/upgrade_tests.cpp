@@ -119,6 +119,35 @@ TEST_CASE("upgrades have to be done one after the other")
 	CHECK(find_available(world, 1) == std::vector<uint32_t>{train_maceman, upgrade_to_swordsman});
 }
 
+TEST_CASE("units stay at their level until they are upgraded, however late")
+{
+	for (const uint32_t first_epoch : {0u, 3u})
+	{
+		sim::Setup setup = make_game(first_epoch);
+		setup.rules.techs.push_back({.type = std::nullopt, .costs = {}, .ticks = 1, .first_epoch = 0, .last_epoch = 8, .producers = {barracks}});
+		for (sim::Tech& tech : setup.rules.techs)
+		{
+			if (tech.advances_epoch()) continue;
+			// all of them are out of date from epoch 3 on
+			tech.last_epoch = 2;
+			tech.is_kept = true;
+		}
+		const EntityId building = add_entity(setup, barracks, at(10, 10), 1);
+		World world(setup);
+		while (world.get_players()[1].epoch < 5) run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = advance}}, 3);
+		if (first_epoch == 3)
+		{
+			// nobody had them in this game
+			CHECK(find_available(world, 1) == std::vector<uint32_t>{advance});
+			continue;
+		}
+		CHECK(find_available(world, 1) == std::vector<uint32_t>{train_clubman, upgrade_to_maceman, advance});
+		run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = upgrade_to_maceman}}, 42);
+		run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = upgrade_to_swordsman}}, 42);
+		CHECK(find_available(world, 1) == std::vector<uint32_t>{train_swordsman, advance});
+	}
+}
+
 TEST_CASE("upgraded units stay hurt and improved")
 {
 	sim::Setup setup = make_advanced_game();

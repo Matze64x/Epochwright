@@ -24,7 +24,13 @@ struct GameRules
 	std::map<uint32_t, uint32_t> types_by_object_id;
 	std::vector<GameCivilization> civilizations;
 
+	// For sorting techs in Rules::techs. What takes the place of another unit or building, by an upgrade or in a later epoch, has the same one.
+	std::size_t get_place(uint32_t tech) const;
+
 private:
+	// by type, what it takes the place of
+	std::map<uint32_t, uint32_t> predecessors;
+
 	void replace_old_versions(const GameData& data);
 	void add_gates(const GameData& data);
 	void add_upgrades(const GameData& data);

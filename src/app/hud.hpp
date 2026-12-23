@@ -95,8 +95,6 @@ private:
 	// the path of its picture; empty if it has none
 	std::string find_type_picture(uint32_t type, uint32_t epoch) const;
 	std::string find_picture(std::optional<uint32_t> type, uint32_t epoch, std::optional<uint32_t> usual_button) const;
-	// of what a unit becomes, and whether it needs a mark that tells it from the unit itself
-	std::pair<std::optional<UiImage>, bool> find_upgrade_icon(const std::vector<sim::Upgrade>& upgrades, uint32_t epoch);
 	bool is_upgrade(uint32_t tech) const { return !rules.rules.techs[tech].type && !rules.rules.techs[tech].upgrades.empty(); }
 	void draw_stats(const State& state, const sim::Entity& entity, ImVec2 position, float width, bool is_short);
 	// some units drive instead of walking

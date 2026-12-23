@@ -166,6 +166,8 @@ struct Player
 	std::map<uint32_t, std::array<uint8_t, stat_count>> improvement_levels;
 	// what its types were upgraded to
 	std::map<uint32_t, uint32_t> upgraded_types;
+	// the one that it started in
+	uint32_t first_epoch = 0;
 	// in Rules::research
 	std::set<uint32_t> research;
 };

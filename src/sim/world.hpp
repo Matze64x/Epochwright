@@ -32,7 +32,24 @@ enum class Order : uint8_t
 	Build,
 	// on the way to a transport
 	Board,
-	Unload
+	Unload,
+	// on the way to where it uses one of its powers
+	UsePower
+};
+
+// a calamity that stays for a while
+struct Disaster
+{
+	// in Rules::powers
+	uint32_t power = 0;
+	PlayerId player = 0;
+	Vec2 position;
+	Vec2 previous_position;
+	// where it goes, of length 1 or 0
+	Vec2 heading;
+	uint32_t ticks_left = 0;
+	// different for each
+	uint64_t seed = 0;
 };
 
 // something in the air that does its damage when it arrives
@@ -146,6 +163,20 @@ struct Entity
 	// for buildings
 	uint32_t burning_ticks = 0;
 	uint32_t disabled_ticks = 0;
+	// what is left for its powers, in thousandths
+	uint32_t energy = 0;
+	// with Order::UsePower
+	uint32_t used_power = 0;
+	Vec2 power_target;
+	// The disease that it has or had, in Rules::powers, who is to blame, how long it still has it, and until when it can't get it again.
+	std::optional<uint32_t> disease;
+	PlayerId disease_player = 0;
+	uint32_t disease_ticks = 0;
+	uint64_t disease_end = 0;
+	// what the powers of others do to it: fights worse, takes less damage, or can neither do anything nor be hurt
+	uint32_t fear_ticks = 0;
+	uint32_t shield_ticks = 0;
+	uint32_t warp_ticks = 0;
 	// how long it hasn't done anything, for those that hide then
 	uint32_t quiet_ticks = 0;
 	// from enemies, who can't attack it
@@ -198,6 +229,8 @@ struct Player
 	// In Rules::techs, what it can't have. What it is allowed to have doesn't need an epoch.
 	std::set<uint32_t> forbidden_techs;
 	std::set<uint32_t> allowed_techs;
+	// in Rules::powers
+	std::set<uint32_t> forbidden_powers;
 	// by type, what a script has added to each unit
 	struct Change
 	{
@@ -231,6 +264,7 @@ struct Setup
 		std::vector<bool> enemies{};
 		std::set<uint32_t> forbidden_techs{};
 		std::set<uint32_t> allowed_techs{};
+		std::set<uint32_t> forbidden_powers{};
 		// what it has done already, besides everything of the earlier epochs
 		std::vector<uint32_t> done_techs{};
 	};
@@ -327,6 +361,18 @@ public:
 	// whether one more could work there, or this one does already
 	bool has_room_for_worker(EntityId target, EntityId worker) const;
 	uint32_t count_workers(EntityId target) const;
+	// whether it has the power and enough energy for it
+	bool can_use_power(const Entity& entity, uint32_t power) const;
+	// whether it can happen there
+	bool can_use_power_at(PlayerId player, uint32_t power, Vec2 target) const;
+	std::span<const Disaster> get_disasters() const { return disasters; }
+	// Where it hits something, and how large that is. Only in the ticks in which it does.
+	struct Strike
+	{
+		Vec2 position;
+		Fixed radius;
+	};
+	std::optional<Strike> find_strike(const Disaster& disaster) const;
 	// whether an AbilityCommand would do something now
 	bool can_use_ability(const Entity& entity) const;
 	// all of it, and what is missing for it
@@ -361,6 +407,8 @@ private:
 	// those that can move and the buildings, as long as they live
 	std::vector<EntityId> movable_entities;
 	std::vector<EntityId> buildings;
+	std::vector<Disaster> disasters;
+	uint64_t disaster_count = 0;
 	std::vector<Shot> shots;
 	// Those who changed sides in this tick instead of dying. They come at its end, so that no reference to an entity gets lost
 	// meanwhile.
@@ -437,6 +485,21 @@ private:
 
 	bool builds_capitol(PlayerId player, const Tech& tech) const;
 
+	// powers.cpp
+	void execute(const PowerCommand& command);
+	void update_powers();
+	void update_disasters();
+	void update_power_use(EntityId id);
+	void use_power(EntityId id, uint32_t power, Vec2 target);
+	void strike(Disaster& disaster);
+	void find_heading(Disaster& disaster);
+	bool is_victim(const Power& power, PlayerId player, const Entity& entity) const;
+	std::vector<EntityId> find_victims(const Power& power, PlayerId player, Vec2 position, Fixed radius) const;
+	void infect(EntityId id, uint32_t power, PlayerId player, uint64_t end);
+	void harm(EntityId id, uint32_t damage);
+	// of the enemies of the first one
+	bool is_in_sanctuary(PlayerId player, Vec2 position) const;
+
 	// commands.cpp
 	void execute(const TributeCommand& command);
 	void execute(const SelectCommand& command);
@@ -488,7 +551,7 @@ private:
 	bool burn(EntityId building);
 	void drop_troops(EntityId plane);
 	// returns whether anybody was sent
-	bool teleport(EntityId building, Vec2 target);
+	bool teleport(EntityId user, Vec2 target, Fixed range, uint32_t max_count);
 	void land(const Shot& shot);
 	// or on another one of the same kind close to it if there is no room; returns whether it found a place
 	bool start_gathering(EntityId worker, EntityId target);

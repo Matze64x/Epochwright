@@ -173,6 +173,19 @@ struct AbilityCommand
 	bool operator==(const AbilityCommand&) const = default;
 };
 
+// one of EntityType::powers, by the one among them that is closest to the target and can do it
+struct PowerCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	// in Rules::powers
+	uint32_t power = 0;
+	// only for some
+	Vec2 target;
+
+	bool operator==(const PowerCommand&) const = default;
+};
+
 enum class Cheat : uint32_t
 {
 	// adds the value to every resource
@@ -221,5 +234,5 @@ struct SelectCommand
 };
 
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand, AbilityCommand, TributeCommand, SelectCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand, AbilityCommand, TributeCommand, SelectCommand, PowerCommand>;
 } // namespace sim

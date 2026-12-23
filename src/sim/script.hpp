@@ -253,6 +253,8 @@ struct Script
 		Fixed distance{};
 		// in Rules::techs
 		std::vector<uint32_t> techs{};
+		// in Rules::powers
+		std::vector<uint32_t> powers{};
 		uint32_t trigger = 0;
 	};
 

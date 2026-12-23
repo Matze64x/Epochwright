@@ -38,6 +38,10 @@ void append_tech(std::vector<std::byte>& data, std::string_view name, uint32_t i
 	append_u32(record, 249);
 	append_padding(record, 184);
 	append_u32(record, 29000);
+	// something that a unit does with its energy
+	append_u32(record, id == 1071 ? 5 : 1);
+	append_padding(record, 204);
+	append_u32(record, 7);
 	append_padding(record, byte_size);
 	append_u32(record, producer_ids.size());
 	for (const uint32_t producer_id : producer_ids) append_u32(record, producer_id);
@@ -85,6 +89,8 @@ TEST_CASE("a tech tree has the techs of every epoch")
 	CHECK(tech.object_id == 34);
 	CHECK(!epochs[1].advance.object_id);
 	CHECK(tech.button_id == 249);
+	CHECK(tech.power == 7);
+	CHECK(!epochs[1].advance.power);
 	CHECK(tech.producer_ids == std::vector<uint32_t>{32, 480});
 }
 

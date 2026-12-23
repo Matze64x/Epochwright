@@ -101,6 +101,7 @@ void World::start_script()
 		case Script::Effect::Kind::AllowTech:
 		case Script::Effect::Kind::ForbidTech:
 			for (const uint32_t tech : effect.techs) check_index(tech, rules.techs.size());
+			for (const uint32_t power : effect.powers) check_index(power, rules.powers.size());
 			break;
 		default: break;
 		}
@@ -154,7 +155,9 @@ uint32_t World::get_unit_value(EntityId id, Script::UnitValue value) const
 		return uint32_t(entity.passengers.size()) + (residents == script->residents.end() || entity.ticks_to_build > 0 ? 0 : residents->second);
 	}
 	case Script::UnitValue::Size: return entity.size_percentage;
-	case Script::UnitValue::Power: return entity.ability_ticks == 0 ? 100 : 0;
+	case Script::UnitValue::Power:
+		if (const uint32_t max_energy = get_type(entity).max_energy; max_energy > 0) return entity.energy / (max_energy * (energy_unit / 100));
+		return entity.ability_ticks == 0 ? 100 : 0;
 	case Script::UnitValue::IsComplete: return entity.ticks_to_build == 0 ? 1 : 0;
 	case Script::UnitValue::Damage: return type.damage;
 	case Script::UnitValue::Altitude: return type.is_plane ? uint32_t((entity.altitude * Fixed::from_int(100)).floor()) : type.medium == Medium::Air ? 100 : 0;
@@ -538,6 +541,7 @@ void World::set_unit_value(const Script::Effect& effect, EntityId id)
 	case Script::UnitValue::Size: entity.size_percentage = change_part(entity.size_percentage, entity.size_percentage == 0 ? 100 : entity.size_percentage); return;
 	case Script::UnitValue::Power:
 		if (effect.value > 0) entity.ability_ticks = 0;
+		entity.energy = std::min(change_part(entity.energy, type.max_energy * energy_unit), type.max_energy * energy_unit);
 		return;
 	default: break;
 	}
@@ -719,6 +723,7 @@ void World::apply(uint32_t index)
 				players[player].forbidden_techs.erase(tech);
 				players[player].allowed_techs.insert(tech);
 			}
+			for (const uint32_t power : effect.powers) players[player].forbidden_powers.erase(power);
 		});
 		break;
 	case Kind::ForbidTech:
@@ -729,6 +734,7 @@ void World::apply(uint32_t index)
 				players[player].forbidden_techs.insert(tech);
 				players[player].allowed_techs.erase(tech);
 			}
+			for (const uint32_t power : effect.powers) players[player].forbidden_powers.insert(power);
 		});
 		break;
 	case Kind::TurnOn: script_state.triggers[effect.trigger].is_on = true; break;

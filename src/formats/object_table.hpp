@@ -85,6 +85,9 @@ struct ObjectEntry
 	std::optional<uint32_t> upgrade_index;
 	// AreaEffectEntry::number
 	std::optional<uint32_t> area_effect;
+	// for TechEntry::power, and how much comes back in a second; 0 for most
+	uint32_t max_energy;
+	float energy_per_second;
 	// its entry in the tech tree
 	uint32_t tech_id;
 };

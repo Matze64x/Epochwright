@@ -89,6 +89,9 @@ private:
 	Overview look_around(const sim::World& world) const;
 	void train_workers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void use_abilities(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	// calamities and the like, where they do enough harm
+	void use_powers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	std::optional<sim::Vec2> find_power_target(const sim::World& world, const Overview& overview, sim::EntityId user, uint32_t power) const;
 	void trade(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	// moves somebody to what is missing most
 	void rebalance(const sim::World& world, Overview& overview);
@@ -97,6 +100,8 @@ private:
 	bool build_storage(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
 	void advance(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void train_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	// prophets
+	void train_casters(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void improve_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void fight(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	// takes soldiers across the water to the target

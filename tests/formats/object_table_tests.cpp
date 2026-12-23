@@ -66,10 +66,14 @@ std::vector<std::byte> make_record(std::string_view name, uint32_t id, const Ref
 	append_f32(record, {0.75f});
 	append_padding(record, 568);
 	append_u32(record, id == 7 ? 16 : 0);
+	append_padding(record, 576);
+	append_f32(record, {0.8f});
 	append_padding(record, 752);
 	append_u32(record, id == 7 ? 4 : 0);
 	append_padding(record, 888);
 	append_u32(record, id + 1000);
+	append_padding(record, 904);
+	append_u32(record, 100);
 	append_padding(record, 1948);
 	return record;
 }
@@ -122,6 +126,8 @@ TEST_CASE("an object table has the confirmed columns")
 	CHECK(entries[1].name_string_id == 1145);
 	CHECK(entries[1].collision_radius == 0.75f);
 	CHECK(entries[1].tech_id == 1007);
+	CHECK(entries[1].max_energy == 100);
+	CHECK(entries[1].energy_per_second == 0.8f);
 }
 
 TEST_CASE("an object of the expansion has a longer record")

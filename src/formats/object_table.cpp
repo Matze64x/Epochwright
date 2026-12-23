@@ -44,6 +44,8 @@ constexpr std::size_t elevation_offset = 468;
 constexpr std::size_t name_string_id_offset = 472;
 constexpr std::size_t collision_radius_offset = 516;
 constexpr std::size_t tech_id_offset = 888;
+constexpr std::size_t energy_rate_offset = 576;
+constexpr std::size_t max_energy_offset = 904;
 
 constexpr uint32_t no_reference = 0xffffffff;
 // marks the buildings that accept every resource, in the column of the resource type
@@ -115,6 +117,8 @@ std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data, Game
 		// both have an unused first entry
 		if (const uint32_t upgrade = read_at(upgrade_index_offset).read_u32(); upgrade != 0) entry.upgrade_index = to_reference(upgrade);
 		if (const uint32_t effect = read_at(area_effect_offset).read_u32(); effect != 0) entry.area_effect = to_reference(effect);
+		entry.max_energy = read_at(max_energy_offset).read_u32();
+		entry.energy_per_second = read_at(energy_rate_offset).read_f32();
 		entry.tech_id = read_at(tech_id_offset).read_u32();
 		entries.push_back(std::move(entry));
 	}

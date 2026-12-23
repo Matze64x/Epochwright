@@ -34,6 +34,8 @@ public:
 	// By the position in the object table and what MapObject::look_index means. Some look differently in an epoch, if one is
 	// given. None for what can't be seen.
 	std::optional<uint32_t> find(uint32_t object, uint32_t look_index, std::optional<uint32_t> epoch = std::nullopt);
+	// one that no object of the game refers to; loaded each time
+	std::optional<uint32_t> load(const formats::GraphicsEntry::Look& look);
 	// the entry that find() uses, null if there is none
 	const formats::GraphicsEntry* find_graphics(uint32_t object, std::optional<uint32_t> epoch = std::nullopt) const;
 

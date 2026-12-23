@@ -13,6 +13,7 @@ add_library(sim STATIC
 	nav_grid.hpp
 	path_search.cpp
 	path_search.hpp
+	powers.cpp
 	replay.cpp
 	replay.hpp
 	rules.hpp

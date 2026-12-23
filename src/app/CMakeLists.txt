@@ -60,6 +60,8 @@ add_executable(engine
 	orbit_camera.hpp
 	particle_effects.cpp
 	particle_effects.hpp
+	power_effects.cpp
+	power_effects.hpp
 	random_map.cpp
 	random_map.hpp
 	replay_file.cpp

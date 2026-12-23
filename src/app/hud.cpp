@@ -404,6 +404,15 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	if (const uint32_t morale = type.speed > sim::Fixed() ? state.world.get_morale(entity) : 0; morale > 0) add_line(std::format("Morale +{}", morale), dim_text_color);
 	if (type.ticks_per_food > 0) add_line(std::format("{} food per minute, without workers", 60 * uint32_t(sim::ticks_per_second) / type.ticks_per_food), dim_text_color);
 	if (entity.is_hidden) add_line("Hidden from enemies", dim_text_color);
+	if (type.max_energy > 0) add_line(std::format("Energy {} / {}", entity.energy / sim::energy_unit, type.max_energy), dim_text_color);
+	const auto add_effect = [&](uint32_t ticks, const char* text)
+	{
+		if (ticks > 0) add_line(std::format("{} for {} seconds", text, ticks / uint32_t(sim::ticks_per_second) + 1), dim_text_color);
+	};
+	add_effect(entity.disease_ticks, "Ill");
+	add_effect(entity.fear_ticks, "Afraid");
+	add_effect(entity.shield_ticks, "Shielded");
+	add_effect(entity.warp_ticks, "Out of time");
 	if (entity.disabled_ticks > 0) add_line("Disabled by a cyber ninja", dim_text_color);
 	if (entity.effect_ticks > 0) add_line(std::format("{} for {} seconds", type.skills.ability == sim::Ability::Cloak ? "Cloaks the buildings around" : "Fanatic", entity.effect_ticks / uint32_t(sim::ticks_per_second) + 1), dim_text_color);
 	if (type.skills.ability == sim::Ability::DropTroops) add_line(std::format("{} of {} paratroopers aboard", entity.attacks_left, type.ammunition), dim_text_color);
@@ -475,6 +484,7 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	}
 	else if (state.world.get_type(first).is_market) draw_market(state, right, position.y, actions);
 	draw_ability(state, position, actions);
+	draw_powers(state, position, actions);
 	const float first_row = behavior_size + 6.0f * scale;
 	draw_improvements(state, ImVec2(position.x, position.y + first_row), ImVec2(size.x, size.y - first_row - inset), actions);
 }
@@ -513,6 +523,47 @@ void Hud::draw_ability(const State& state, ImVec2 position, Actions& actions)
 	if (!draw_icon_button("ability", ui.find_image(info.picture), description, size, can_use)) return;
 	if (sim::has_target(skills.ability)) actions.wants_ability_target = true;
 	else actions.commands.push_back(sim::AbilityCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .target = first.position});
+}
+
+// what prophets, heroes and cybers can do with their energy
+void Hud::draw_powers(const State& state, ImVec2 position, Actions& actions)
+{
+	// by sim::Power::Kind
+	constexpr std::array<const char*, 13> descriptions{
+		"Makes people ill, who give it to others that come close",
+		"Damages machines, which give it to others that come close",
+		"A swarm that hurts everybody who stays there",
+		"Sets buildings on fire",
+		"Damages all buildings there",
+		"A storm that goes over the water to ships and docks",
+		"A storm that goes to units on land",
+		"Throws rocks at units and buildings around it",
+		"Meteors hit units and buildings",
+		"For a while, the enemies around do less damage and take more",
+		"For a while, the units around take only half of the damage",
+		"For a while, the units there can't do anything, but can't be hurt either",
+		"Sends the units around to another place"
+	};
+	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
+	const sim::EntityType& type = state.world.get_type(first);
+	const float size = stance_icon_size * Ui::get_scale();
+	float x = position.x;
+	for (const uint32_t power : type.powers)
+	{
+		if (state.world.get_players()[state.player].forbidden_powers.contains(power)) continue;
+		const sim::Power& rule = rules.rules.powers[power];
+		const formats::TechEntry& entry = *rules.powers[power];
+		std::string description = std::format("{}\n{}\nNeeds {} energy", ui.get_data().get_text(entry.description_string_id, entry.name), descriptions[std::size_t(rule.kind)], rule.energy);
+		const bool can_use = std::ranges::any_of(state.selection, [&](sim::EntityId id) { return state.world.can_use_power(state.world.get_entities()[id], power); });
+		if (!can_use && type.energy_per_tick > 0 && first.energy < rule.energy * sim::energy_unit) description += std::format("\nReady in {} seconds", (rule.energy * sim::energy_unit - first.energy) / (type.energy_per_tick * uint32_t(sim::ticks_per_second)) + 1);
+		else if (sim::has_target(rule.kind)) description += "\nThen click on the place";
+		const auto button = std::ranges::find(ui.get_data().buttons, entry.button_id, &formats::ButtonEntry::id);
+		ImGui::SetCursorScreenPos(ImVec2(x, position.y));
+		x += size + 4.0f * Ui::get_scale();
+		if (!draw_icon_button(std::format("power{}", power).c_str(), button == ui.get_data().buttons.end() ? std::nullopt : ui.find_image(button->texture_path), description, size, can_use)) continue;
+		if (sim::has_target(rule.kind)) actions.wanted_power = power;
+		else actions.commands.push_back(sim::PowerCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .power = power, .target = first.position});
+	}
 }
 
 void Hud::draw_market(const State& state, float right, float y, Actions& actions)

@@ -102,9 +102,12 @@ are confirmed: by the logs of the developers' own converter, which are in the ar
 | 472 | its name for the player, a string resource of `Language.dll` |
 | 516 | radius for collisions, a float |
 | 568 | index in dbupgrade; 0 for none |
+| 576 | how much energy comes back in a second, a float |
 | 752 | number of its effect in dbareaeffect; 0 for none |
 | 880 | sum of the costs in the tech tree |
 | 888 | number in the tech tree |
+| 904 | how much energy it has for its powers, see dbcalamity; 0 for most |
+| 1148 | numbers in the tech tree of what it offers, such as its powers |
 
 Offset 108 is a class such as "archer" or "bomber", and 112 roughly the epoch, counted from 1; it differs from the tech tree's
 for some objects.
@@ -144,6 +147,8 @@ fields, then a count and as many object numbers:
 | 172 | object number of what it creates, if it creates something |
 | 176 | number of the button in dbbuttons, which has it at offset 204 |
 | 184 | what it does in the player's language, a string resource of `Language.dll`, for research |
+| 188 | kind; 5 is a power that units have, which are its producers then |
+| 204 | for powers, their number in dbcalamity |
 | 264 | count and object numbers of those that offer it, such as the barracks for its soldiers |
 
 The name, tech number, epochs, button and producers of all 652 techs in the converter's log agree with this.
@@ -174,6 +179,27 @@ an order that is only assumed: food, wood, gold, stone and iron. "Standard - Low
 How units can be improved: records of 240 bytes with the name in 100 bytes and two rows of 32 bit floats, at 100 and 156. The first
 has what a level adds, as a part of the original value, and the second what it costs, as a multiple of the unit's costs. Both are in
 the order attack, hit points, speed, range and the armor against each weapon type; what follows isn't known yet.
+
+## dbcalamity
+
+What prophets, heroes and some of the late machines do with their energy: records of 236 bytes. Many of them aren't used, and what the numbers
+from 148 to 200 mean differs between them.
+
+| Offset | Contents |
+|---|---|
+| 0 | name, 100 bytes with a terminating zero |
+| 100 | radius in map tiles, a float |
+| 104 | how likely a disease goes on to others, a float from 0 to 1 |
+| 120 | how far away its victims are, a float, for what happens around whoever does it |
+| 128 | its number |
+| 140 | how long it lasts, in milliseconds |
+| 176 | object that appears, such as the storm |
+| 212 | number in dbsounds; -1 for none |
+| 220 | the energy that it needs |
+| 224 | whom it is for, the number of a set in dbunitset |
+| 228 | its name, a string resource of `Language.dll` |
+
+The volcano's object has a placeholder as its model; the real one is `models/sfx_volcano_00`, to which nothing refers.
 
 ## dbareaeffect
 

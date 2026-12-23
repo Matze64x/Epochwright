@@ -166,6 +166,17 @@ void ParticleEffects::add_smoke(glm::vec3 position, float size)
 	add({.sprite = Sprite::Smoke, .position = position, .velocity = glm::vec3(get_random(0.05f, 0.25f), get_random(-0.05f, 0.15f), get_random(0.5f, 0.8f)), .duration = get_random(1.6f, 2.6f), .radius = {size * 0.4f, size * 1.3f}, .color = {glm::vec3(dark_smoke), 0.5f}, .last_color = {0.45f, 0.45f, 0.45f, 0.0f}, .rotation = get_random(0.0f, full_turn), .spin = get_random(-0.4f, 0.4f)});
 }
 
+void ParticleEffects::add_puff(glm::vec3 position, float size, glm::vec3 color, bool is_glowing)
+{
+	const glm::vec4 first(color, is_glowing ? 0.6f : 0.5f);
+	add({.sprite = is_glowing ? Sprite::Glow : Sprite::Smoke, .position = position, .velocity = glm::vec3(get_random(-0.15f, 0.15f), get_random(-0.15f, 0.15f), get_random(0.05f, 0.25f)), .duration = get_random(0.7f, 1.4f), .radius = {size * 0.5f, size}, .color = first, .last_color = fade(first), .rotation = get_random(0.0f, full_turn), .spin = get_random(-0.5f, 0.5f), .is_glowing = is_glowing});
+}
+
+void ParticleEffects::add_wave(glm::vec3 position, float radius, glm::vec3 color)
+{
+	for (int i = 0; i < 3; i++) add({.sprite = Sprite::Shockwave, .position = position, .delay = float(i) * 0.15f, .duration = 0.9f, .radius = {radius * 0.1f, radius}, .color = glm::vec4(color, 1.0f), .last_color = glm::vec4(color, 0.0f), .facing = render::Particle::Facing::Ground, .is_glowing = true});
+}
+
 void ParticleEffects::add_trail(glm::vec3 position)
 {
 	const glm::vec4 smoke(0.8f, 0.79f, 0.77f, 0.5f);

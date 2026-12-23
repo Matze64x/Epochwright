@@ -213,6 +213,14 @@ void visit_fields(Archive& archive, AbilityCommand& command)
 }
 
 template<class Archive>
+void visit_fields(Archive& archive, PowerCommand& command)
+{
+	archive.visit(command.entities);
+	archive.visit(command.power);
+	archive.visit(command.target);
+}
+
+template<class Archive>
 void visit_fields(Archive& archive, TributeCommand& command)
 {
 	uint32_t receiver = command.receiver;

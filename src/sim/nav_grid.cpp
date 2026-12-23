@@ -179,4 +179,10 @@ bool NavGrid::has_free_line(Vec2 from, Vec2 to, Terrain kind) const
 	}
 	return true;
 }
+
+Vec2 clamp_to_map(const NavGrid& grid, Vec2 position)
+{
+	const Fixed largest = Fixed::from_int(grid.get_size()) - Fixed::from_raw(1);
+	return {std::clamp(position.x, Fixed(), largest), std::clamp(position.y, Fixed(), largest)};
+}
 } // namespace sim

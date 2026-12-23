@@ -44,6 +44,8 @@ struct TechEntry
 	uint32_t description_string_id;
 	// its entry in the button table
 	uint32_t button_id;
+	// The CalamityEntry::number of something that a unit does with its energy. Then the producers are the units that can do it.
+	std::optional<uint32_t> power;
 	// only there for scenarios; the original doesn't tell
 	bool is_for_scenarios = false;
 	// the ObjectEntry::id of those that offer it, such as the barracks for its soldiers

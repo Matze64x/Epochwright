@@ -13,6 +13,6 @@ namespace app
 using AuraMaker = std::function<std::vector<sim::Aura>(uint32_t, uint32_t)>;
 
 // What an event of the game changes for a player, by the position of the objects in their table. None if that is nothing, or only something
-// that doesn't exist here, such as prophets, calamities and tributes.
+// that doesn't exist here, such as the losses of tributes.
 std::optional<sim::Research> make_research(const GameData& data, const sim::Rules& rules, const formats::EventEntry& event, const AuraMaker& make_auras);
 } // namespace app

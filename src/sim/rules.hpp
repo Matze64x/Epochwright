@@ -169,6 +169,71 @@ struct Civilization
 	bool swaps_gold_and_iron = false;
 };
 
+// EntityType::max_energy is in points, but it comes back in smaller parts
+constexpr uint32_t energy_unit = 1000;
+
+// What some units do with their energy. Unlike an Ability, a unit can have several.
+struct Power
+{
+	enum class Kind : uint8_t
+	{
+		// go from one to another
+		Plague,
+		NanoVirus,
+		// hurt everybody at a place for a while
+		Malaria,
+		Firestorm,
+		Earthquake,
+		// as well, but they go to where the victims are
+		Hurricane,
+		AntiMatterStorm,
+		// hit one place after another in an area
+		Volcano,
+		MeteorStorm,
+		// the enemies around fight worse
+		BattleCry,
+		// friends around take less damage
+		Shield,
+		// takes enemies out of the game for a while
+		TimeWarp,
+		// sends the units around to another place
+		Teleport
+	};
+	Kind kind = Kind::Plague;
+	// what it needs
+	uint32_t energy = 100;
+	// how far away the target can be
+	Fixed range;
+	Fixed radius;
+	// how long it, or its effect on each of them, lasts
+	uint32_t ticks = 0;
+	// between the times that it hurts somebody, and how many hit points it takes then
+	uint32_t interval = 20;
+	uint32_t damage = 0;
+	// for diseases: how close others have to be, and how likely it is each time, in percent
+	Fixed spread_radius;
+	uint32_t spread_chance = 0;
+	// of those that move, in cells per tick
+	Fixed speed;
+	// by type, whom it is for; empty for all units
+	std::vector<bool> victims;
+};
+
+// in percent of the usual damage: of those who are afraid, and against those behind a shield
+constexpr uint32_t fear_damage = 75;
+constexpr uint32_t shield_damage = 50;
+
+// whether somebody has to choose a place for it
+constexpr bool has_target(Power::Kind kind)
+{
+	return kind != Power::Kind::BattleCry && kind != Power::Kind::Shield;
+}
+
+constexpr bool is_disease(Power::Kind kind)
+{
+	return kind == Power::Kind::Plague || kind == Power::Kind::NanoVirus;
+}
+
 // what something does to those around it
 struct Aura
 {
@@ -181,7 +246,9 @@ struct Aura
 		// as well, but as many as there are houses around
 		TownMorale,
 		// nobody can be converted
-		Protection
+		Protection,
+		// calamities can't start there and don't do anything to friends
+		Sanctuary
 	};
 	Kind kind = Kind::Healing;
 	Fixed range;
@@ -255,6 +322,10 @@ struct EntityType
 	// in Rules::improvements
 	std::optional<uint32_t> improvement;
 	std::vector<Aura> auras;
+	// in Rules::powers, for which it needs energy; what comes back in a tick is in thousandths
+	std::vector<uint32_t> powers;
+	uint32_t max_energy = 0;
+	uint32_t energy_per_tick = 0;
 	// attacks by making others change sides
 	bool converts = false;
 	// what it usually can't
@@ -369,5 +440,7 @@ struct Rules
 		Resources costs{};
 	};
 	std::optional<Capitol> capitol{};
+	// see EntityType::powers
+	std::vector<Power> powers{};
 };
 } // namespace sim

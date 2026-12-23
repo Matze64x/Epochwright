@@ -191,6 +191,11 @@ std::optional<uint32_t> ModelLibrary::load(uint32_t entry, uint32_t look_index)
 	}
 	// farms have theirs only there
 	if (look.texture_path.empty()) look.texture_path = graphics.alternative_looks[0].texture_path;
+	return load(look);
+}
+
+std::optional<uint32_t> ModelLibrary::load(const formats::GraphicsEntry::Look& look)
+{
 	const std::optional<render::ModelAsset> asset = load_look(data.archive, look);
 	return asset ? std::optional(renderer.add_model(*asset)) : std::nullopt;
 }

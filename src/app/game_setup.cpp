@@ -99,8 +99,7 @@ std::vector<sim::Aura> make_auras(const formats::ObjectEntry& object, std::optio
 		break;
 	case formats::AreaEffectKind::TownMorale: aura.kind = sim::Aura::Kind::TownMorale; break;
 	case formats::AreaEffectKind::UniversityProtection: aura.kind = sim::Aura::Kind::Protection; break;
-	// there are no calamities yet
-	case formats::AreaEffectKind::TempleProtection: return auras;
+	case formats::AreaEffectKind::TempleProtection: aura.kind = sim::Aura::Kind::Sanctuary; break;
 	}
 	auras.push_back(aura);
 	return auras;
@@ -289,6 +288,7 @@ GameRules::GameRules(const GameData& data, bool is_for_missions)
 		rules.types[i].shot_speed = std::max(to_fixed(data.objects[projectile->second].speed), sim::Fixed::from_ratio(1, 2)) * cells_per_tick;
 	}
 	set_skills(data);
+	set_unit_powers(data, is_for_missions);
 	for (const formats::UpgradeEntry& upgrade : data.upgrades) rules.improvements.push_back(make_improvement(upgrade));
 	rules.ticks_to_wonder_victory = to_ticks(wonder_victory_seconds);
 	for (const formats::FamilyEntry& family : data.families) rules.family_percentages.emplace_back(family.damage_percentages.begin(), family.damage_percentages.end());
@@ -325,7 +325,7 @@ GameRules::GameRules(const GameData& data, bool is_for_missions)
 			// add_gates() makes those
 			if (created.is_gate) continue;
 			// what can't do anything yet
-			if (!is_for_missions && !created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.hangar_capacity == 0 && created.auras.empty() && created.skills.ability == sim::Ability::None) continue;
+			if (!is_for_missions && !created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.hangar_capacity == 0 && created.auras.empty() && created.powers.empty() && created.skills.ability == sim::Ability::None) continue;
 			add_tech(entry, type->second, entry.first_epoch, entry.last_epoch);
 		}
 		if (epoch == 0) continue;
@@ -361,6 +361,139 @@ GameRules::GameRules(const GameData& data, bool is_for_missions)
 		const bool is_gate = rules.techs[i].type && rules.types[*rules.techs[i].type].is_gate;
 		const bool is_for_script = rules.techs[i].research && script_research.contains(*rules.techs[i].research);
 		if (is_for_script || !is_useful(i) || (!is_gate && !is_usable(*techs[i], false) && techs[i]->object_id)) mission_techs.insert(i);
+	}
+}
+
+namespace
+{
+// Energy, duration, victims and most distances are those of the game's table. How much harm is done and how often is our own choice, close to what the table seems to say.
+std::optional<sim::Power> make_power(const formats::CalamityEntry& entry, const GameData& data)
+{
+	using Kind = sim::Power::Kind;
+	constexpr sim::Fixed tick_length = sim::Fixed::from_ratio(1, sim::ticks_per_second);
+	sim::Power power{
+		.energy = entry.energy,
+		.radius = to_fixed(entry.radius),
+		.ticks = to_ticks(double(entry.duration_ms) / 1000.0)
+	};
+	const auto set_victims = [&]
+	{
+		power.victims.assign(data.objects.size(), false);
+		for (const uint32_t type : find_types_in_set(data, entry.victims)) power.victims[type] = true;
+	};
+	const auto set_harm = [&](Kind kind, double seconds, uint32_t damage)
+	{
+		power.kind = kind;
+		power.interval = to_ticks(seconds);
+		power.damage = damage;
+	};
+	switch (entry.number)
+	{
+	case 3:
+		set_harm(Kind::Earthquake, 0.7, 30);
+		power.radius = sim::Fixed::from_int(5);
+		power.ticks = to_ticks(20.0);
+		set_victims();
+		return power;
+	case 4:
+		set_harm(Kind::Hurricane, 1.0, 60);
+		power.radius = sim::Fixed::from_int(3);
+		power.speed = sim::Fixed::from_ratio(1, 2) * tick_length;
+		set_victims();
+		return power;
+	case 7:
+		set_harm(Kind::Plague, 3.0, 6);
+		power.radius = sim::Fixed::from_int(2);
+		power.ticks = to_ticks(60.0);
+		power.spread_radius = to_fixed(entry.radius) + sim::Fixed::from_ratio(1, 2);
+		power.spread_chance = uint32_t(std::lround(entry.spread_chance * 100.0f));
+		set_victims();
+		return power;
+	case 8:
+		set_harm(Kind::Malaria, 1.0, 8);
+		power.radius = sim::Fixed::from_ratio(5, 2);
+		power.ticks = to_ticks(20.0);
+		set_victims();
+		return power;
+	case 9:
+		set_harm(Kind::Volcano, 0.4, 60);
+		power.radius = sim::Fixed::from_int(6);
+		power.ticks = to_ticks(20.0);
+		power.victims.assign(data.objects.size(), true);
+		return power;
+	case 10:
+		set_harm(Kind::Firestorm, 4.0, 50);
+		set_victims();
+		return power;
+	case 13:
+		power.kind = Kind::Shield;
+		power.radius = to_fixed(entry.range);
+		return power;
+	case 15:
+		power.kind = Kind::TimeWarp;
+		power.radius = sim::Fixed::from_int(4);
+		power.ticks = to_ticks(20.0);
+		return power;
+	case 16:
+		power.kind = Kind::Teleport;
+		power.range = to_fixed(entry.range);
+		return power;
+	case 18:
+		set_harm(Kind::AntiMatterStorm, 1.0, 60);
+		power.radius = sim::Fixed::from_int(3);
+		power.ticks = to_ticks(30.0);
+		power.speed = tick_length;
+		set_victims();
+		return power;
+	case 19:
+		set_harm(Kind::NanoVirus, 3.0, 60);
+		power.radius = sim::Fixed::from_int(2);
+		power.ticks = to_ticks(21.0);
+		power.spread_radius = to_fixed(entry.radius) + sim::Fixed::from_ratio(1, 2);
+		power.spread_chance = uint32_t(std::lround(entry.spread_chance * 100.0f));
+		set_victims();
+		return power;
+	case 20:
+	case 21:
+	case 22:
+	case 34:
+		power.kind = Kind::BattleCry;
+		power.radius = to_fixed(entry.range);
+		return power;
+	case 32:
+		set_harm(Kind::MeteorStorm, 0.7, 60);
+		power.victims.assign(data.objects.size(), true);
+		return power;
+	default: return std::nullopt;
+	}
+}
+} // namespace
+
+void GameRules::set_unit_powers(const GameData& data, bool is_for_missions)
+{
+	// how far those go that only fight hand to hand
+	constexpr sim::Fixed min_range = sim::Fixed::from_int(6);
+	for (const formats::TechEpoch& epoch : data.epochs)
+	{
+		for (const formats::TechEntry& entry : epoch.techs)
+		{
+			if (!entry.power || (entry.is_for_scenarios && !is_for_missions)) continue;
+			const auto calamity = std::ranges::find_if(data.calamities, [&](const formats::CalamityEntry& other) { return !other.name.empty() && other.number == *entry.power; });
+			if (calamity == data.calamities.end()) continue;
+			std::optional<sim::Power> power = make_power(*calamity, data);
+			if (!power) continue;
+			if (power->range == sim::Fixed()) power->range = min_range;
+			for (std::size_t i = 0; i < data.objects.size(); i++)
+			{
+				if (!std::ranges::contains(entry.producer_ids, data.objects[i].id) || data.objects[i].name.empty() || data.objects[i].max_energy == 0) continue;
+				sim::EntityType& type = rules.types[i];
+				type.powers.push_back(uint32_t(rules.powers.size()));
+				type.max_energy = data.objects[i].max_energy;
+				type.energy_per_tick = uint32_t(std::lround(data.objects[i].energy_per_second * float(sim::energy_unit) / float(sim::ticks_per_second)));
+			}
+			rules.powers.push_back(std::move(*power));
+			powers.push_back(&entry);
+		}
 	}
 }
 

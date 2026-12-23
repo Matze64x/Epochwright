@@ -34,6 +34,10 @@ public:
 	// for every so often as it burns
 	void add_fire(glm::vec3 position, float size);
 	void add_smoke(glm::vec3 position, float size);
+	// a small cloud that drifts away
+	void add_puff(glm::vec3 position, float size, glm::vec3 color, bool is_glowing);
+	// a ring that spreads on the ground
+	void add_wave(glm::vec3 position, float radius, glm::vec3 color);
 	// behind a missile
 	void add_trail(glm::vec3 position);
 

@@ -23,6 +23,8 @@ struct GameRules
 	sim::Rules rules;
 	// for each tech of the rules, its entry in the game's tech tree, which belongs to the data
 	std::vector<const formats::TechEntry*> techs;
+	// their entries for sim::Rules::powers
+	std::vector<const formats::TechEntry*> powers;
 	// by the number of the object
 	std::map<uint32_t, uint32_t> types_by_object_id;
 	// These fly, but on a map in space they are its ships and docks.
@@ -53,6 +55,7 @@ private:
 	void set_powers(const GameData& data);
 	// of the units and buildings that only the expansion has
 	void set_skills(const GameData& data);
+	void set_unit_powers(const GameData& data, bool is_for_missions);
 };
 
 struct StartingResources

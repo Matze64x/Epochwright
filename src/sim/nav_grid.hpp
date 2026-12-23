@@ -65,4 +65,7 @@ private:
 	template<class Condition>
 	std::optional<CellIndex> find_closest(Vec2 position, const Condition& condition) const;
 };
+
+// the closest place on the map
+Vec2 clamp_to_map(const NavGrid& grid, Vec2 position);
 } // namespace sim

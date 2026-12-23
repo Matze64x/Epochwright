@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "formats/area_effect_table.hpp"
+#include "formats/calamity_table.hpp"
 #include "formats/button_table.hpp"
 #include "formats/civilization_tables.hpp"
 #include "formats/color_table.hpp"
@@ -50,6 +51,7 @@ struct GameData
 	std::vector<formats::UpgradeEntry> upgrades;
 	std::vector<formats::MusicEntry> music;
 	std::vector<formats::AreaEffectEntry> area_effects;
+	std::vector<formats::CalamityEntry> calamities;
 	std::vector<formats::EventEntry> events;
 	std::vector<formats::EffectEntry> effects;
 	std::vector<formats::UnitSetEntry> unit_sets;

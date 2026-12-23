@@ -40,6 +40,7 @@ GameData::GameData(const std::filesystem::path& game_directory, const std::optio
 	upgrades = formats::read_upgrade_table(read_file("db/dbupgrade.dat"));
 	music = formats::read_music_table(read_file("db/dbmusic.dat"));
 	area_effects = formats::read_area_effect_table(read_file("db/dbareaeffect.dat"));
+	calamities = formats::read_calamity_table(read_file("db/dbcalamity.dat"));
 	events = formats::read_event_table(read_file("db/dbevents.dat"));
 	effects = formats::read_effect_table(read_file("db/dbeffects.dat"), version);
 	unit_sets = formats::read_unit_set_table(read_file("db/dbunitset.dat"));

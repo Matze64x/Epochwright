@@ -52,7 +52,7 @@ float get_height(const sim::EntityType& type)
 }
 } // namespace
 
-BattleEffects::BattleEffects(const GameData& data, ModelLibrary& models, render::Renderer& renderer, const sim::World& world) : data(data), models(models), renderer(renderer), particles(data, renderer)
+BattleEffects::BattleEffects(const GameData& data, const GameRules& rules, ModelLibrary& models, render::Renderer& renderer, const sim::World& world) : data(data), models(models), renderer(renderer), particles(data, renderer), powers(data, rules, models, particles)
 {
 	for (const formats::SoundEntry& sound : data.sounds)
 	{
@@ -71,6 +71,7 @@ void BattleEffects::add_explosion(glm::vec3 position, float radius, bool is_nucl
 
 void BattleEffects::skip_to(const sim::World& world)
 {
+	powers.skip_to(world);
 	known.clear();
 	for (const sim::Entity& entity : world.get_entities()) known.push_back({.ticks_until_attack = entity.ticks_until_attack, .is_alive = entity.is_on_map()});
 }
@@ -139,6 +140,13 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 		if (!shooters.contains(sim::EntityId(i))) show_hit(find_hit(type, world.get_type(target)), target_position);
 	}
 	if (known.size() < entities.size()) remove_rubble(world);
+	powers.update(world, fog, get_ground_height);
+	for (const PowerEffects::Noise& noise : powers.take_noises()) impacts.push_back({.position = noise.position, .sound = noise.sound});
+	for (const PowerEffects::Rock& rock : powers.take_rocks())
+	{
+		if (projectiles.size() >= max_effect_count) break;
+		projectiles.push_back({.model = rock.model, .target = std::nullopt, .start = rock.start, .end = rock.end, .arc = rock.arc, .duration = rock.duration, .scale = rock.scale, .sound = rock.sound, .hit = {.kind = Hit::Kind::Explosion, .size = 0.9f}, .has_trail = true});
+	}
 	skip_to(world);
 }
 
@@ -315,6 +323,7 @@ void BattleEffects::add_projectile(const sim::Shot& shot, const sim::World& worl
 
 void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& instances)
 {
+	powers.draw(seconds, instances);
 	for (Projectile& projectile : projectiles) projectile.age += seconds;
 	std::erase_if(projectiles, [&](const Projectile& projectile)
 	{

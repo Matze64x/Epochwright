@@ -167,7 +167,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	camera(glm::vec2(float(terrain.height), 0.0f), glm::vec2(terrain.width, terrain.height)),
 	game(make_setup(match, rules), match.name),
 	models(ui.get_data(), renderer),
-	effects(ui.get_data(), models, renderer, game.get_world()),
+	effects(ui.get_data(), rules, models, renderer, game.get_world()),
 	hud(ui, rules, terrain, renderer),
 	cheats(ui, rules),
 	diplomacy(ui),
@@ -375,10 +375,10 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 	}
 	if (is_choosing_ability_target)
 	{
-		if (event_handler.was_key_pressed(vkte::Key::MouseRight) || !can_command()) is_choosing_ability_target = false;
+		if (event_handler.was_key_pressed(vkte::Key::MouseRight) || !can_command()) stop_placing();
 		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft))
 		{
-			if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) use_ability(*ground);
+			if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) chosen_power ? use_power(*ground) : use_ability(*ground);
 		}
 		return;
 	}
@@ -654,10 +654,29 @@ void GameView::use_ability(glm::vec2 target)
 	if (sim::has_target(ability)) confirm(target, ability == sim::Ability::LaunchMissile ? Pointer::Attack : Pointer::Unload);
 }
 
+void GameView::use_power(glm::vec2 target)
+{
+	const sim::World& world = get_world();
+	const uint32_t power = *std::exchange(chosen_power, std::nullopt);
+	is_choosing_ability_target = false;
+	const sim::Vec2 place = to_sim(target);
+	if (!world.can_use_power_at(get_player(), power, place))
+	{
+		const sim::Power::Kind kind = world.get_rules().powers[power].kind;
+		const std::optional<sim::CellIndex> cell = world.get_grid().find_cell(place);
+		const bool is_water = cell && world.get_grid().get_terrain(*cell) == sim::Terrain::Water;
+		show_message(kind == sim::Power::Kind::Hurricane && !is_water ? "It has to start on the water" : kind == sim::Power::Kind::Volcano && is_water ? "It has to be on land" : "A temple protects this place");
+		return;
+	}
+	pending_commands.push_back(sim::PowerCommand{.player = get_player(), .entities = selection, .power = power, .target = place});
+	confirm(target, Pointer::Attack);
+}
+
 void GameView::stop_placing()
 {
 	building_tech.reset();
 	is_choosing_ability_target = false;
+	chosen_power.reset();
 	wall_start.reset();
 	gate_direction.reset();
 	building_direction = 0;
@@ -1170,6 +1189,7 @@ void GameView::update_instances(float seconds)
 	for (const sim::EntityId id : selection) add_ring(id, glm::vec3(1.0f));
 	add_target_rings();
 	add_ghost();
+
 }
 
 void GameView::add_ring(glm::vec3 position, float radius, glm::vec3 color)
@@ -1232,6 +1252,11 @@ Pointer GameView::find_pointer() const
 		const std::optional<glm::vec2> ground = find_ground(mouse_position);
 		const sim::EntityType& type = get_world().get_rules().types[creation->type];
 		return ground && (!type.is_building || get_world().can_build_at(type, sim::World::align_building(type, to_sim(*ground)))) ? Pointer::Build : Pointer::Invalid;
+	}
+	if (chosen_power)
+	{
+		const std::optional<glm::vec2> ground = find_ground(mouse_position);
+		return ground && get_world().can_use_power_at(get_player(), *chosen_power, to_sim(*ground)) ? Pointer::Attack : Pointer::Invalid;
 	}
 	if (is_choosing_ability_target) return Pointer::Attack;
 	if (is_placing_wall()) return Pointer::Build;
@@ -1669,6 +1694,7 @@ void GameView::draw_overlay()
 	}
 	draw_ways();
 	draw_health_bars();
+	draw_power_area();
 	draw_confirmations();
 	draw_message();
 	draw_destruction();
@@ -1691,7 +1717,12 @@ void GameView::draw_overlay()
 	Hud::Actions actions = hud.draw(state);
 	for (sim::Command& command : actions.commands) pending_commands.push_back(std::move(command));
 	if (actions.building_tech) building_tech = actions.building_tech;
-	if (actions.wants_ability_target) is_choosing_ability_target = true;
+	if (actions.wants_ability_target || actions.wanted_power)
+	{
+		stop_placing();
+		is_choosing_ability_target = true;
+		chosen_power = actions.wanted_power;
+	}
 	if (actions.camera_target) camera.look_at(*actions.camera_target);
 	if (actions.order_target && can_command()) give_ground_order(*actions.order_target, keys.is_down(KeyAction::Add));
 	if (!actions.selected_entities.empty()) selection = actions.selected_entities;
@@ -1712,6 +1743,25 @@ void GameView::draw_overlay()
 	else if (options.is_open()) options.draw();
 	else if (is_menu_open) draw_menu();
 	else draw_result();
+}
+
+// where the power would do something
+void GameView::draw_power_area()
+{
+	const std::optional<glm::vec2> ground = chosen_power && !ImGui::GetIO().WantCaptureMouse ? find_ground(mouse_position) : std::nullopt;
+	if (!ground) return;
+	constexpr int corner_count = 64;
+	const float radius = std::max(to_float(get_world().get_rules().powers[*chosen_power].radius), 0.5f);
+	const glm::mat4 view_projection = get_window_view_projection(camera);
+	std::vector<ImVec2> corners;
+	for (int i = 0; i < corner_count; i++)
+	{
+		const float angle = float(i) / float(corner_count) * 2.0f * std::numbers::pi_v<float>;
+		const glm::vec2 place = *ground + radius * glm::vec2(std::cos(angle), std::sin(angle));
+		if (const std::optional<glm::vec2> corner = to_window(view_projection, glm::vec3(place, std::max(get_height(place), 0.0f)))) corners.emplace_back(corner->x, corner->y);
+	}
+	const bool can_be_there = get_world().can_use_power_at(get_player(), *chosen_power, to_sim(*ground));
+	ImGui::GetBackgroundDrawList()->AddPolyline(corners.data(), int(corners.size()), can_be_there ? IM_COL32(255, 170, 60, 230) : IM_COL32(255, 60, 40, 230), ImDrawFlags_Closed, 3.0f * Ui::get_scale());
 }
 
 void GameView::draw_health_bars()

@@ -538,7 +538,11 @@ private:
 				const bool is_town = effect.is_given && uint32_t(effect.tech) == settlement_tech && rules.techs[i]->id == town_center_tech;
 				if (rules.techs[i]->id == uint32_t(effect.tech) || is_town) result.techs.push_back(uint32_t(i));
 			}
-			if (!result.techs.empty()) result.kind = effect.is_given ? Kind::AllowTech : Kind::ForbidTech;
+			for (std::size_t i = 0; i < rules.powers.size(); i++)
+			{
+				if (rules.powers[i]->id == uint32_t(effect.tech)) result.powers.push_back(uint32_t(i));
+			}
+			if (!result.techs.empty() || !result.powers.empty()) result.kind = effect.is_given ? Kind::AllowTech : Kind::ForbidTech;
 			break;
 		}
 		default: break;
@@ -611,6 +615,10 @@ std::vector<sim::Setup::Player> make_mission_players(const formats::Scenario& sc
 			if (tech.is_done && !tech.is_forbidden)
 			{
 				if (const std::optional<uint32_t> epoch = rules.find_epoch(uint32_t(tech.number))) player.epoch = std::max(player.epoch, *epoch);
+			}
+			for (std::size_t j = 0; j < rules.powers.size(); j++)
+			{
+				if (rules.powers[j]->id == uint32_t(tech.number) && tech.is_forbidden) player.forbidden_powers.insert(uint32_t(j));
 			}
 			for (std::size_t j = 0; j < rules.techs.size(); j++)
 			{

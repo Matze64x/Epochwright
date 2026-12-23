@@ -82,6 +82,16 @@ uint64_t hash_setup(const Setup& setup)
 		if (type.ticks_per_food > 0) hash.add(type.ticks_per_food);
 		add_skills(hash, type.skills);
 		for (const Aura& aura : type.auras) add_aura(aura);
+		// only if there are any, so that games without them stay the same
+		if (type.powers.empty()) continue;
+		for (const uint32_t power : type.powers) hash.add(power);
+		for (const uint32_t value : {type.max_energy, type.energy_per_tick}) hash.add(value);
+	}
+	for (const Power& power : setup.rules.powers)
+	{
+		for (const uint32_t value : {uint32_t(power.kind), power.energy, power.ticks, power.interval, power.damage, power.spread_chance}) hash.add(value);
+		for (const Fixed value : {power.range, power.radius, power.spread_radius, power.speed}) hash.add(value);
+		for (const bool value : power.victims) hash.add(value);
 	}
 	hash.add(setup.rules.techs.size());
 	for (const Tech& tech : setup.rules.techs)
@@ -200,6 +210,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		players.back().first_epoch = player.epoch;
 		players.back().enemies = player.enemies;
 		players.back().forbidden_techs = player.forbidden_techs;
+		players.back().forbidden_powers = player.forbidden_powers;
 		players.back().allowed_techs = player.allowed_techs;
 		civilizations.push_back(player.civilization);
 		player_types.emplace_back();
@@ -269,6 +280,7 @@ void World::tick(std::span<const Command> commands)
 	}
 	for (const Command& command : commands) std::visit([this](const auto& c) { execute(c); }, command);
 	update_shots();
+	if (!rules.powers.empty()) update_powers();
 	// those that are added meanwhile start with the next tick
 	const std::size_t movable_count = movable_entities.size();
 	const std::size_t building_count = buildings.size();
@@ -773,12 +785,18 @@ uint64_t World::get_hash() const
 		{
 			for (const uint32_t tech : *techs) hash.add(tech);
 		}
+		for (const uint32_t power : player.forbidden_powers) hash.add(power);
 		for (const auto& [type, change] : player.changes)
 		{
 			hash.add(type);
 			for (const int64_t value : {change.hit_points, change.damage}) hash.add(uint64_t(value));
 			for (const Fixed value : {change.speed, change.attack_range, change.sight_range}) hash.add(value);
 		}
+	}
+	for (const Disaster& disaster : disasters)
+	{
+		for (const Vec2 value : {disaster.position, disaster.heading}) hash.add(value);
+		for (const uint64_t value : {uint64_t(disaster.power), uint64_t(disaster.player), uint64_t(disaster.ticks_left), disaster.seed}) hash.add(value);
 	}
 	if (script)
 	{
@@ -842,6 +860,20 @@ uint64_t World::get_hash() const
 		hash.add(entity.rearm_ticks);
 		hash.add(entity.is_going_home);
 		if (entity.is_frozen) hash.add(true);
+		if (!get_type(entity).powers.empty()) hash.add(entity.energy);
+		if (entity.order == Order::UsePower)
+		{
+			hash.add(entity.used_power);
+			hash.add(entity.power_target);
+		}
+		if (entity.disease)
+		{
+			for (const uint64_t value : {uint64_t(*entity.disease), uint64_t(entity.disease_player), uint64_t(entity.disease_ticks), entity.disease_end}) hash.add(value);
+		}
+		if (entity.fear_ticks > 0 || entity.shield_ticks > 0 || entity.warp_ticks > 0)
+		{
+			for (const uint32_t value : {entity.fear_ticks, entity.shield_ticks, entity.warp_ticks}) hash.add(value);
+		}
 		// only if there are any, so that games without them stay the same
 		if (entity.ability_ticks > 0 || entity.effect_ticks > 0 || entity.burning_ticks > 0 || entity.disabled_ticks > 0 || entity.quiet_ticks > 0 || entity.is_hidden)
 		{
@@ -900,6 +932,7 @@ EntityId World::add_entity(uint32_t type_index, PlayerId player, Vec2 position, 
 	entity.hit_points = type.hit_points;
 	entity.resource_left = type.resource_amount;
 	entity.attacks_left = type.ammunition;
+	entity.energy = type.max_energy * energy_unit;
 	entity.flight_ticks_left = type.flight_ticks;
 	entity.destination = position;
 	entity.waypoint = position;

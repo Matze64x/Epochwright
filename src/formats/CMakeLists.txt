@@ -14,6 +14,8 @@ add_library(formats STATIC
 	byte_reader.hpp
 	area_effect_table.cpp
 	area_effect_table.hpp
+	calamity_table.cpp
+	calamity_table.hpp
 	button_table.cpp
 	button_table.hpp
 	cem.cpp

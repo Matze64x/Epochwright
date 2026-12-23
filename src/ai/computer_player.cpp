@@ -62,6 +62,12 @@ bool is_soldier(const EntityType& type)
 	return type.speed > Fixed() && type.damage > 0 && !type.is_worker;
 }
 
+// has powers, but can't fight, such as a prophet
+bool is_caster(const EntityType& type)
+{
+	return type.speed > Fixed() && !type.powers.empty() && type.damage == 0 && !type.is_worker && type.medium == sim::Medium::Land;
+}
+
 // of the land that somebody stands on
 uint32_t get_land_area(const World& world, Vec2 position)
 {
@@ -123,6 +129,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	rebalance(world, overview);
 	assign_workers(world, overview, commands);
 	train_aircraft(world, overview, commands);
+	train_casters(world, overview, commands);
 	train_soldiers(world, overview, commands);
 	improve_soldiers(world, overview, commands);
 	if (is_mission) return commands;
@@ -131,6 +138,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	fight(world, overview, commands);
 	trade(world, overview, commands);
 	use_abilities(world, overview, commands);
+	use_powers(world, overview, commands);
 	return commands;
 }
 
@@ -313,6 +321,95 @@ void ComputerPlayer::use_abilities(const World& world, const Overview& overview,
 		if (!target) continue;
 		commands.push_back(sim::AbilityCommand{.player = player, .entities = {id}, .target = *target});
 		if (world.get_type(entity).skills.ability == sim::Ability::Draft) break;
+	}
+}
+
+std::optional<Vec2> ComputerPlayer::find_power_target(const World& world, const Overview& overview, EntityId user, uint32_t power_index) const
+{
+	using Kind = sim::Power::Kind;
+	constexpr Fixed usual_distance = Fixed::from_int(14);
+	// with an army that attacks, or for ships
+	constexpr Fixed far_distance = Fixed::from_int(30);
+	const std::span<const Entity> entities = world.get_entities();
+	const sim::Power& power = world.get_rules().powers[power_index];
+	const Entity& entity = entities[user];
+	const auto is_around = [&](Vec2 place, const Entity& other, Fixed distance) { return sim::get_length(other.position - place) <= distance; };
+	const auto is_enemy_soldier = [&](const Entity& other) { return other.is_on_map() && !other.is_hidden && world.are_enemies(player, other.player) && is_soldier(world.get_type(other)); };
+	std::size_t min_count = 3;
+	Fixed distance = usual_distance;
+	switch (power.kind)
+	{
+	case Kind::BattleCry:
+	case Kind::Shield:
+	{
+		const auto enemy_count = std::ranges::count_if(entities, [&](const Entity& other) { return is_enemy_soldier(other) && is_around(entity.position, other, power.radius); });
+		const auto friend_count = std::ranges::count_if(overview.soldiers, [&](EntityId id) { return entities[id].is_on_map() && is_around(entity.position, entities[id], power.radius); });
+		return enemy_count >= 3 && friend_count >= 3 ? std::optional(entity.position) : std::nullopt;
+	}
+	// it has no use for it
+	case Kind::Teleport: return std::nullopt;
+	case Kind::Plague:
+	case Kind::NanoVirus:
+	case Kind::Malaria:
+	case Kind::TimeWarp: break;
+	case Kind::AntiMatterStorm: distance = far_distance; break;
+	case Kind::Hurricane:
+		min_count = 2;
+		distance = far_distance;
+		break;
+	case Kind::Firestorm:
+	case Kind::Earthquake:
+	case Kind::Volcano:
+	case Kind::MeteorStorm:
+	{
+		// it doesn't go to a town alone
+		const bool has_company = std::ranges::any_of(overview.soldiers, [&](EntityId id) { return entities[id].is_on_map() && entities[id].order == Order::Attack && is_around(entity.position, entities[id], far_distance); });
+		if (has_company) distance = far_distance;
+		break;
+	}
+	}
+	std::vector<EntityId> victims;
+	for (EntityId id = 0; id < entities.size(); id++)
+	{
+		const Entity& other = entities[id];
+		const EntityType& type = world.get_rules().types[other.type];
+		if (!other.is_on_map() || other.is_hidden || type.hit_points == 0 || type.is_animal || !world.are_enemies(player, other.player) || !is_around(entity.position, other, distance)) continue;
+		if (power.victims.empty() ? type.is_building : !power.victims[other.type]) continue;
+		victims.push_back(id);
+	}
+	// where the most of them are
+	std::optional<Vec2> best;
+	for (const EntityId id : victims)
+	{
+		const Vec2 place = entities[id].position;
+		const std::size_t count = std::size_t(std::ranges::count_if(victims, [&](EntityId other) { return is_around(place, entities[other], power.radius + Fixed::from_int(1)); }));
+		if (count < min_count || !world.can_use_power_at(player, power_index, place)) continue;
+		min_count = count + 1;
+		best = place;
+	}
+	return best;
+}
+
+void ComputerPlayer::use_powers(const World& world, const Overview& overview, std::vector<Command>& commands)
+{
+	if (world.get_rules().powers.empty()) return;
+	for (EntityId id = 0; id < world.get_entities().size(); id++)
+	{
+		const Entity& entity = world.get_entities()[id];
+		if (entity.player != player || !entity.is_on_map() || entity.order == Order::UsePower) continue;
+		// another one each time
+		const std::vector<uint32_t>& powers = world.get_type(entity).powers;
+		if (powers.empty()) continue;
+		const uint32_t first = get_random(uint32_t(powers.size()));
+		for (std::size_t i = 0; i < powers.size(); i++)
+		{
+			const uint32_t power = powers[(first + i) % powers.size()];
+			if (!world.can_use_power(entity, power)) continue;
+			const std::optional<Vec2> target = find_power_target(world, overview, id, power);
+			if (!target) continue;
+			commands.push_back(sim::PowerCommand{.player = player, .entities = {id}, .power = power, .target = *target});
+			break;
+		}
 	}
 }
 
@@ -693,6 +790,35 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 	}
 }
 
+void ComputerPlayer::train_casters(const World& world, const Overview& overview, std::vector<Command>& commands)
+{
+	constexpr std::size_t min_army_size = 8;
+	const std::size_t goal = difficulty == Difficulty::Easy ? 0 : difficulty == Difficulty::Normal ? 1 : 2;
+	if (overview.soldiers.size() < min_army_size) return;
+	const std::vector<Tech>& techs = world.get_rules().techs;
+	const std::vector<EntityType>& types = world.get_rules().types;
+	std::size_t count = 0;
+	for (const Entity& entity : world.get_entities())
+	{
+		if (entity.player != player || !entity.is_alive) continue;
+		count += is_caster(types[entity.type]) ? 1 : 0;
+		count += std::size_t(std::ranges::count_if(entity.queue, [&](uint32_t tech) { return techs[tech].type && is_caster(types[*techs[tech].type]); }));
+	}
+	if (count >= goal) return;
+	for (const EntityId id : overview.buildings)
+	{
+		const Entity& building = world.get_entities()[id];
+		if (!building.queue.empty()) continue;
+		for (uint32_t i = 0; i < techs.size(); i++)
+		{
+			if (!techs[i].type || !is_caster(types[*techs[i].type]) || !world.is_available(player, i, building.type) || !can_pay(world, techs[i])) continue;
+			commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
+			pay(world, techs[i]);
+			return;
+		}
+	}
+}
+
 void ComputerPlayer::improve_soldiers(const World& world, const Overview& overview, std::vector<Command>& commands)
 {
 	if (difficulty == Difficulty::Easy) return;
@@ -951,6 +1077,11 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 	{
 		invade(world, overview, available, *goal, commands);
 		return;
+	}
+	// those who can't fight come along
+	for (EntityId id = 0; id < entities.size(); id++)
+	{
+		if (entities[id].player == player && entities[id].is_on_map() && entities[id].order == Order::Idle && is_caster(types[entities[id].type])) available.push_back(id);
 	}
 	commands.push_back(sim::MoveCommand{.player = player, .entities = available, .target = entities[*goal].position, .attacks = true});
 }

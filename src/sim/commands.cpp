@@ -14,11 +14,6 @@ constexpr uint32_t frenzy_price = 4;
 constexpr uint32_t ticks_to_explode = 10 * ticks_per_second;
 
 // so that a position is always on the map
-Vec2 clamp_to_map(const NavGrid& grid, Vec2 position)
-{
-	const Fixed largest = Fixed::from_int(grid.get_size()) - Fixed::from_raw(1);
-	return {std::clamp(position.x, Fixed(), largest), std::clamp(position.y, Fixed(), largest)};
-}
 } // namespace
 
 void World::execute(const MoveCommand& command)
@@ -207,7 +202,7 @@ std::vector<EntityId> World::select_entities(PlayerId player, std::span<const En
 	std::vector<EntityId> selected;
 	for (const EntityId id : ids)
 	{
-		if (id < entities.size() && (entities[id].is_on_map() || is_in_hangar(entities[id])) && entities[id].player == player && !entities[id].is_frozen && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
+		if (id < entities.size() && (entities[id].is_on_map() || is_in_hangar(entities[id])) && entities[id].player == player && !entities[id].is_frozen && entities[id].warp_ticks == 0 && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
 	}
 	std::ranges::sort(selected);
 	const auto duplicates = std::ranges::unique(selected);
@@ -364,12 +359,11 @@ void World::draft(EntityId id)
 	entity.type = new_index;
 }
 
-bool World::teleport(EntityId id, Vec2 target)
+bool World::teleport(EntityId id, Vec2 target, Fixed range, uint32_t max_count)
 {
 	constexpr Fixed reach = Fixed::from_int(4);
 	const Entity& building = entities[id];
-	const Skills& skills = get_type(building).skills;
-	if (get_length(target - building.position) > skills.teleport_range) return false;
+	if (get_length(target - building.position) > range) return false;
 	const std::optional<CellIndex> goal = grid.find_closest_of_kind(target, Terrain::Land);
 	// what was built or destroyed in this tick changes the areas
 	if (!goal || grid.get_area(*goal) == NavGrid::no_area || get_length(grid.get_center(*goal) - target) > reach) return false;
@@ -381,7 +375,7 @@ bool World::teleport(EntityId id, Vec2 target)
 	}
 	// the closest first
 	std::ranges::sort(passengers, {}, [&](EntityId other) { return std::pair(get_distance(building, entities[other]), other); });
-	if (passengers.size() > skills.teleported_units) passengers.resize(skills.teleported_units);
+	if (passengers.size() > max_count) passengers.resize(max_count);
 	const uint32_t area = grid.get_area(*goal);
 	const Vec2 middle = grid.get_center(*goal);
 	// each on a cell of its own, in growing squares
@@ -458,7 +452,7 @@ void World::execute(const AbilityCommand& command)
 			entity.destination = target;
 			break;
 		case Ability::Teleport:
-			if (teleport(id, target)) entities[id].ability_ticks = get_type(entities[id]).ticks_between_attacks;
+			if (teleport(id, target, skills.teleport_range, skills.teleported_units)) entities[id].ability_ticks = get_type(entities[id]).ticks_between_attacks;
 			break;
 		}
 	}

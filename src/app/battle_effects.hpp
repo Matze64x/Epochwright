@@ -12,6 +12,7 @@
 #include "app/fog_of_war.hpp"
 #include "app/map_assets.hpp"
 #include "app/particle_effects.hpp"
+#include "app/power_effects.hpp"
 #include "render/renderer.hpp"
 #include "sim/world.hpp"
 
@@ -35,7 +36,7 @@ struct DrawnEntity
 class BattleEffects
 {
 public:
-	BattleEffects(const GameData& data, ModelLibrary& models, render::Renderer& renderer, const sim::World& world);
+	BattleEffects(const GameData& data, const GameRules& rules, ModelLibrary& models, render::Renderer& renderer, const sim::World& world);
 
 	// Has to be called after every tick. The drawn ones are by their id, without those that weren't.
 	void update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<DrawnEntity>>& drawn_entities, const std::function<float(glm::vec2)>& get_ground_height);
@@ -133,6 +134,7 @@ private:
 	// formats::SoundEntry::number
 	std::set<uint32_t> laser_sounds;
 	ParticleEffects particles;
+	PowerEffects powers;
 	std::vector<Known> known;
 	std::vector<Fire> fires;
 	std::vector<Projectile> projectiles;

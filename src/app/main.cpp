@@ -6,12 +6,14 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <map>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -637,13 +639,19 @@ void simulate(const app::Options& options)
 	const uint64_t print_interval = std::max<uint64_t>(tick_count / 10, 1);
 	const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 	std::chrono::steady_clock::duration longest{};
+	// by the name in the game's table
+	std::map<std::string, uint32_t> power_uses;
 	for (uint64_t i = 1; i <= tick_count && !game.get_world().get_winner(); i++)
 	{
 		const std::chrono::steady_clock::time_point tick_start = std::chrono::steady_clock::now();
 		std::vector<sim::Command> commands;
 		for (ai::ComputerPlayer& computer : match.computers)
 		{
-			for (sim::Command& command : computer.play(game.get_world())) commands.push_back(std::move(command));
+			for (sim::Command& command : computer.play(game.get_world()))
+			{
+				if (const sim::PowerCommand* const power = std::get_if<sim::PowerCommand>(&command)) power_uses[rules.powers[power->power]->name]++;
+				commands.push_back(std::move(command));
+			}
 		}
 		game.tick(std::move(commands));
 		longest = std::max(longest, std::chrono::steady_clock::now() - tick_start);
@@ -654,6 +662,7 @@ void simulate(const app::Options& options)
 		print_players(game.get_world());
 		std::printf("Team %u has won\n", *winner);
 	}
+	for (const auto& [name, count] : power_uses) std::printf("Used %u times: %s\n", count, name.c_str());
 	if (match.script) print_script(match, rules, game.get_world());
 	const auto to_ms = [](std::chrono::steady_clock::duration duration) { return std::chrono::duration<double, std::milli>(duration).count(); };
 	std::printf("%.2f ms per tick, %.2f ms at most\n", to_ms(std::chrono::steady_clock::now() - start) / double(std::max<uint64_t>(game.get_world().get_tick_count(), 1)), to_ms(longest));

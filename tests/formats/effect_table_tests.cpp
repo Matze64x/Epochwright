@@ -5,6 +5,7 @@
 
 #include "formats/area_effect_table.hpp"
 #include "formats/byte_writer.hpp"
+#include "formats/calamity_table.hpp"
 #include "formats/error.hpp"
 #include "formats/table_helpers.hpp"
 #include "formats/upgrade_table.hpp"
@@ -61,4 +62,41 @@ TEST_CASE("an area effect table has kinds, amounts and ranges")
 	CHECK_FALSE(entries[1].kind);
 	data.pop_back();
 	CHECK_THROWS_AS(formats::read_area_effect_table(data), formats::FormatError);
+}
+
+TEST_CASE("a calamity table has distances, energy and victims")
+{
+	std::vector<std::byte> data;
+	append_u32(data, 1);
+	std::vector<std::byte> record;
+	append_padded_text(record, "Plague");
+	append_f32(record, {0.9f, 0.1f});
+	append_padding(record, 120);
+	append_f32(record, {6.0f});
+	append_padding(record, 128);
+	append_u32(record, 7);
+	append_padding(record, 140);
+	append_u32(record, 300000);
+	append_padding(record, 212);
+	append_u32(record, 375);
+	append_padding(record, 220);
+	append_u32(record, 100);
+	append_u32(record, 72);
+	append_u32(record, 9181);
+	append_padding(record, 236);
+	append(data, record);
+	const std::vector<formats::CalamityEntry> entries = formats::read_calamity_table(data);
+	REQUIRE(entries.size() == 1);
+	CHECK(entries[0].name == "Plague");
+	CHECK(entries[0].number == 7);
+	CHECK(entries[0].radius == 0.9f);
+	CHECK(entries[0].spread_chance == 0.1f);
+	CHECK(entries[0].range == 6.0f);
+	CHECK(entries[0].duration_ms == 300000);
+	CHECK(entries[0].sound == 375);
+	CHECK(entries[0].energy == 100);
+	CHECK(entries[0].victims == 72);
+	CHECK(entries[0].name_string_id == 9181);
+	data.pop_back();
+	CHECK_THROWS_AS(formats::read_calamity_table(data), formats::FormatError);
 }

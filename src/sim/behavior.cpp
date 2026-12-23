@@ -92,7 +92,7 @@ void World::set_order(Entity& entity, Order order, EntityId target)
 void World::update_unit(EntityId id)
 {
 	Entity& entity = entities[id];
-	if (entity.is_frozen) return;
+	if (entity.is_frozen || entity.warp_ticks > 0) return;
 	const EntityType& type = get_type(entity);
 	if (type.is_plane)
 	{
@@ -135,6 +135,9 @@ void World::update_unit(EntityId id)
 		break;
 	case Order::Unload:
 		update_unloading(id);
+		break;
+	case Order::UsePower:
+		update_power_use(id);
 		break;
 	}
 }
@@ -739,6 +742,7 @@ void World::land(const Shot& shot)
 void World::hurt(const Entity& attacker, const EntityType& type, EntityId target_id)
 {
 	Entity& target = entities[target_id];
+	if (target.warp_ticks > 0) return;
 	const EntityType& target_type = get_type(target);
 	uint64_t percentage = 100;
 	if (target_type.family < rules.family_percentages.size() && type.attack_class < rules.family_percentages[target_type.family].size()) percentage = rules.family_percentages[target_type.family][type.attack_class];
@@ -750,6 +754,9 @@ void World::hurt(const Entity& attacker, const EntityType& type, EntityId target
 	if (attacker_morale != target_morale) full_damage = full_damage * (10 + attacker_morale) / (10 + target_morale);
 	if (stands_higher(attacker, target)) full_damage = full_damage * (100 + civilizations[attacker.player].high_ground) / 100;
 	if (attacker.effect_ticks > 0 && type.skills.ability == Ability::Frenzy) full_damage = full_damage * frenzy_damage / 100;
+	if (attacker.fear_ticks > 0) full_damage = full_damage * fear_damage / 100;
+	if (target.fear_ticks > 0) full_damage = full_damage * 100 / fear_damage;
+	if (target.shield_ticks > 0) full_damage = full_damage * shield_damage / 100;
 	const uint32_t damage = uint32_t(full_damage);
 	const uint32_t armor = std::min(target_type.armor[type.weapon], damage - damage / min_damage_divisor);
 	const uint32_t taken = std::max(damage - armor, 1u);

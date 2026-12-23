@@ -1414,11 +1414,17 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position,
 	const std::span<const sim::Entity> entities = world.get_entities();
 	const glm::mat4 view_projection = get_window_view_projection(camera);
 	std::optional<sim::EntityId> best;
-	float best_distance = click_radius * Ui::get_scale();
+	// from the middle of a unit, as a part of how far away it may be
+	float best_distance = 1.0f;
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
 		if (!entities[id].is_on_map() || !fog.is_visible(id) || world.get_type(entities[id]).speed == sim::Fixed() || (filter && !filter(id))) continue;
-		const float distance = glm::length(to_window(view_projection, get_position(entities[id]) + glm::vec3(0.0f, 0.0f, 0.2f)) - window_position);
+		const glm::vec3 middle = get_position(entities[id]) + glm::vec3(0.0f, 0.0f, 0.2f);
+		const glm::vec2 window_middle = to_window(view_projection, middle);
+		// large ones, such as carriers, can be clicked everywhere; most models are longer than their radius
+		const float reach = 1.5f * to_float(world.get_type(entities[id]).radius);
+		const float size = glm::length(to_window(view_projection, middle + glm::vec3(reach, 0.0f, 0.0f)) - window_middle);
+		const float distance = glm::length(window_middle - window_position) / std::max(click_radius * Ui::get_scale(), size);
 		if (distance > best_distance) continue;
 		best = id;
 		best_distance = distance;

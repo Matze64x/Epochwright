@@ -23,6 +23,9 @@ struct GameCivilization
 	std::vector<std::string> descriptions;
 };
 
+// the positions of the objects in a set of units and in those that continue it
+std::vector<uint32_t> find_types_in_set(const GameData& data, uint32_t set_number);
+
 // Without the bonuses that make no difference in these rules. Their order only depends on the game's table, as skirmishes refer to it.
 std::vector<GameCivilization> make_civilizations(const GameData& data, const sim::Rules& rules);
 // One for each player, all different as long as there are enough, and suitable for the epoch. The first players can have a certain one.

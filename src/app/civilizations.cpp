@@ -89,26 +89,6 @@ bool add_bonus(sim::Bonus& bonus, BonusKind kind, uint32_t percentage, const sim
 	}
 }
 
-// the positions of the objects in a set and those that continue it
-std::vector<uint32_t> find_types(const GameData& data, uint32_t set_number)
-{
-	std::vector<uint32_t> types;
-	std::set<uint32_t> visited;
-	while (set_number != 0 && visited.insert(set_number).second)
-	{
-		const auto set = std::ranges::find(data.unit_sets, set_number, &formats::UnitSetEntry::number);
-		if (set == data.unit_sets.end()) break;
-		for (uint32_t i = 0; i < data.objects.size(); i++)
-		{
-			const formats::ObjectEntry& object = data.objects[i];
-			if (object.name.empty()) continue;
-			if (std::ranges::contains(set->families, object.family_index) || std::ranges::contains(set->object_ids, object.id)) types.push_back(i);
-		}
-		set_number = set->next;
-	}
-	return types;
-}
-
 GameCivilization make_civilization(const GameData& data, const sim::Rules& rules, const formats::CivilizationFile& file)
 {
 	GameCivilization civilization{.name = file.name, .period = {}, .first_epoch = 0, .last_epoch = 0, .bonuses = {}, .descriptions = {}};
@@ -130,7 +110,7 @@ GameCivilization make_civilization(const GameData& data, const sim::Rules& rules
 			else if (kind == BonusKind::Population) civilization.bonuses.population += percentage;
 			else
 			{
-				if (types.empty()) types = find_types(data, group.unit_set);
+				if (types.empty()) types = find_types_in_set(data, group.unit_set);
 				has_effect = false;
 				for (const uint32_t type : types)
 				{
@@ -151,6 +131,25 @@ GameCivilization make_civilization(const GameData& data, const sim::Rules& rules
 	return civilization;
 }
 } // namespace
+
+std::vector<uint32_t> find_types_in_set(const GameData& data, uint32_t set_number)
+{
+	std::vector<uint32_t> types;
+	std::set<uint32_t> visited;
+	while (set_number != 0 && visited.insert(set_number).second)
+	{
+		const auto set = std::ranges::find(data.unit_sets, set_number, &formats::UnitSetEntry::number);
+		if (set == data.unit_sets.end()) break;
+		for (uint32_t i = 0; i < data.objects.size(); i++)
+		{
+			const formats::ObjectEntry& object = data.objects[i];
+			if (object.name.empty()) continue;
+			if (std::ranges::contains(set->families, object.family_index) || std::ranges::contains(set->object_ids, object.id)) types.push_back(i);
+		}
+		set_number = set->next;
+	}
+	return types;
+}
 
 std::vector<GameCivilization> make_civilizations(const GameData& data, const sim::Rules& rules)
 {

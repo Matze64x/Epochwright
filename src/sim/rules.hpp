@@ -182,6 +182,11 @@ struct EntityType
 	std::vector<Aura> auras;
 	// attacks by making others change sides
 	bool converts = false;
+	// what it usually can't
+	bool converts_priests = false;
+	bool converts_buildings = false;
+	// how much faster it can do it again, in percent
+	uint32_t recharge_rate = 0;
 	// raises the morale around town centers
 	bool is_house = false;
 	// A gate takes up four of its cells: a tower at each end and a passage between them for friends, unless it is locked.
@@ -201,6 +206,34 @@ struct Upgrade
 	uint32_t new_type = 0;
 };
 
+// something to be found out once, which makes a player better
+struct Research
+{
+	struct Change
+	{
+		// in percent of the usual ones
+		uint32_t hit_points = 0;
+		uint32_t damage = 0;
+		Fixed speed;
+		Fixed attack_range;
+		Fixed sight_range;
+		// instead of the usual ones
+		std::optional<std::vector<Aura>> auras;
+		bool converts_priests = false;
+		bool converts_buildings = false;
+		uint32_t recharge_rate = 0;
+	};
+
+	// by type
+	std::map<uint32_t, Change> types;
+	// by Work, in percent of the usual time
+	std::array<uint32_t, work_count> gathering_time_reduction{};
+	// how many more a player can have
+	uint32_t population = 0;
+	// what has to be done before, in Rules::research
+	std::optional<uint32_t> requirement;
+};
+
 // what a building trains or a worker builds, an upgrade, or the next epoch
 struct Tech
 {
@@ -215,8 +248,10 @@ struct Tech
 	std::vector<uint32_t> producers;
 	// Until a player has done them, only the old types are available, and afterwards only the new ones.
 	std::vector<Upgrade> upgrades{};
+	// in Rules::research
+	std::optional<uint32_t> research{};
 
-	bool advances_epoch() const { return !type && upgrades.empty(); }
+	bool advances_epoch() const { return !type && upgrades.empty() && !research; }
 };
 
 struct Rules
@@ -228,6 +263,7 @@ struct Rules
 	// by the weapon of the defender, then by that of the attacker
 	std::array<std::array<uint32_t, weapon_count>, weapon_count> weapon_percentages{};
 	std::vector<Improvement> improvements;
+	std::vector<Research> research;
 	uint32_t max_population = 200;
 	// how much a worker carries at once, and how long it takes to get one of it
 	uint32_t carried_amount = 10;

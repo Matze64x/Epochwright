@@ -49,8 +49,9 @@ float get_value(const sim::EntityType& type, std::size_t stat)
 
 std::string format_number(float value)
 {
-	std::string text = std::format("{:.1f}", value);
-	if (text.ends_with(".0")) text.resize(text.size() - 2);
+	std::string text = std::format("{:.2f}", value);
+	text.erase(text.find_last_not_of('0') + 1);
+	if (text.ends_with('.')) text.pop_back();
 	return text;
 }
 

@@ -1,6 +1,7 @@
 #include "formats/effect_tables.hpp"
 
 #include <array>
+#include <bit>
 
 #include "formats/byte_reader.hpp"
 
@@ -42,6 +43,15 @@ std::vector<EffectEntry> read_effect_table(std::span<const std::byte> data)
 		switch (EffectKind(fields[8]))
 		{
 		case EffectKind::Button: value = fields[13]; break;
+		case EffectKind::Change:
+		{
+			if (fields[1] == 0) break;
+			EffectEntry effect{.number = fields[1], .kind = EffectKind::Change, .object_id = fields[5], .value = 0};
+			effect.change = EffectEntry::Change{.attribute = EffectAttribute(fields[11]), .amount = std::bit_cast<float>(fields[3]), .part = std::bit_cast<float>(fields[4]), .unit_set = {}, .area_effect = fields[14]};
+			if (fields[7] != 0 && fields[7] != nothing) effect.change->unit_set = fields[7];
+			effects.push_back(effect);
+			break;
+		}
 		case EffectKind::Look: value = fields[9]; break;
 		case EffectKind::Replacement: value = fields[6]; break;
 		case EffectKind::FirstOrderSound:

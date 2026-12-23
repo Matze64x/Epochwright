@@ -65,6 +65,8 @@ add_executable(engine
 	sound_player.cpp
 	sound_player.hpp
 	ui.cpp
+	research.cpp
+	research.hpp
 	unit_stats.cpp
 	unit_stats.hpp
 	ui.hpp

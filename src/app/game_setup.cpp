@@ -11,6 +11,8 @@
 #include <string_view>
 #include <utility>
 
+#include "app/research.hpp"
+
 namespace app
 {
 namespace
@@ -60,15 +62,15 @@ uint32_t to_ticks(double seconds)
 	return uint32_t(std::lround(seconds * double(sim::ticks_per_second)));
 }
 
-std::vector<sim::Aura> make_auras(const formats::ObjectEntry& object, sim::Medium medium, const GameData& data)
+std::vector<sim::Aura> make_auras(const formats::ObjectEntry& object, std::optional<uint32_t> area_effect, sim::Medium medium, const GameData& data)
 {
 	// where the table leaves it to the game
 	constexpr uint32_t medic_healing = 4;
 	const sim::Fixed medic_range = sim::Fixed::from_int(4);
 	std::vector<sim::Aura> auras;
 	if (object.ai_script_name == "Land Healer Patrolling" || object.ai_script_name == "Military Healer Prophet") auras.push_back({.kind = sim::Aura::Kind::Healing, .range = medic_range, .amount = medic_healing});
-	if (!object.area_effect) return auras;
-	const auto effect = std::ranges::find_if(data.area_effects, [&](const formats::AreaEffectEntry& entry) { return !entry.name.empty() && entry.number == *object.area_effect; });
+	if (!area_effect) return auras;
+	const auto effect = std::ranges::find_if(data.area_effects, [&](const formats::AreaEffectEntry& entry) { return !entry.name.empty() && entry.number == *area_effect; });
 	if (effect == data.area_effects.end() || !effect->kind) return auras;
 	sim::Aura aura{.range = to_fixed(effect->range)};
 	switch (*effect->kind)
@@ -236,7 +238,7 @@ GameRules::GameRules(const GameData& data)
 	{
 		types_by_object_id.emplace(object.id, uint32_t(rules.types.size()));
 		sim::EntityType type = make_type(object);
-		type.auras = make_auras(object, type.medium, data);
+		type.auras = make_auras(object, object.area_effect, type.medium, data);
 		const std::string_view family = object.family_index < data.families.size() ? std::string_view(data.families[object.family_index].name) : std::string_view();
 		const auto is_a = [&](std::string_view kind) { return family.starts_with(kind); };
 		type.fires_on_the_move = type.speed > sim::Fixed() && !type.is_worker && (is_a("Tank") || is_a("Mech") || is_a("Ship") || is_a("Battleship") || is_a("Submarine") || is_a("Helicopter") || object.name.contains("AA Tank") || object.name.contains("AA - Tank"));
@@ -306,7 +308,7 @@ GameRules::GameRules(const GameData& data)
 	civilizations = make_civilizations(data, rules);
 }
 
-// An upgrade's event tells what it replaces with what.
+// An upgrade's event tells what it replaces with what, and that of research what it changes.
 void GameRules::add_upgrades(const GameData& data)
 {
 	const auto find_type = [&](uint32_t object_id) -> std::optional<uint32_t>
@@ -316,6 +318,9 @@ void GameRules::add_upgrades(const GameData& data)
 		return type->second;
 	};
 	std::set<uint32_t> new_types;
+	// by the number of the entry
+	std::map<uint32_t, uint32_t> research_numbers;
+	std::vector<std::pair<uint32_t, uint32_t>> requirements;
 	for (const formats::TechEpoch& epoch : data.epochs)
 	{
 		for (const formats::TechEntry& entry : epoch.techs)
@@ -345,10 +350,25 @@ void GameRules::add_upgrades(const GameData& data)
 			{
 				if (const auto type = types_by_object_id.find(producer); type != types_by_object_id.end()) tech.producers.push_back(type->second);
 			}
-			if (tech.upgrades.empty() || tech.producers.empty()) continue;
+			if (tech.producers.empty()) continue;
+			if (tech.upgrades.empty())
+			{
+				if (!is_usable(entry)) continue;
+				const auto make_type_auras = [&](uint32_t area_effect, uint32_t type) { return make_auras(data.objects[type], area_effect, rules.types[type].medium, data); };
+				std::optional<sim::Research> research = make_research(data, rules, *event, make_type_auras);
+				if (!research) continue;
+				tech.research = uint32_t(rules.research.size());
+				research_numbers.emplace(entry.id, *tech.research);
+				if (entry.required_id) requirements.emplace_back(*tech.research, *entry.required_id);
+				rules.research.push_back(*std::move(research));
+			}
 			rules.techs.push_back(std::move(tech));
 			techs.push_back(&entry);
 		}
+	}
+	for (const auto& [research, required_id] : requirements)
+	{
+		if (const auto required = research_numbers.find(required_id); required != research_numbers.end()) rules.research[research].requirement = required->second;
 	}
 }
 

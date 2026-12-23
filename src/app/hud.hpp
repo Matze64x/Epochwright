@@ -98,6 +98,7 @@ private:
 	bool draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled);
 	std::string get_tech_name(uint32_t tech) const;
 	std::string get_type_name(uint32_t type) const;
+	std::string get_research_text(uint32_t tech) const;
 	// from 0 to 1, with the second coordinate up
 	glm::vec2 to_map(glm::vec2 cell) const;
 	glm::vec2 from_map(glm::vec2 position) const;

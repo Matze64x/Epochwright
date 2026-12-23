@@ -73,6 +73,12 @@ bool trains_soldiers(const World& world, uint32_t type, sim::PlayerId player)
 	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.type && is_soldier(world.get_rules().types[*tech.type]) && world.get_rules().types[*tech.type].medium == sim::Medium::Land && world.is_available(player, tech, type); });
 }
 
+bool offers_research(const World& world, uint32_t type, sim::PlayerId player)
+{
+	const std::vector<Tech>& techs = world.get_rules().techs;
+	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.research && world.is_available(player, tech, type); });
+}
+
 bool trains_workers(const World& world, uint32_t type, sim::PlayerId player)
 {
 	const std::vector<Tech>& techs = world.get_rules().techs;
@@ -274,24 +280,31 @@ void ComputerPlayer::advance(const World& world, const Overview& overview, std::
 	}
 }
 
-// One at a time, of the soldiers that it trains and of what it has.
+// One at a time: research, and upgrades of the soldiers that it trains and of what it has.
 void ComputerPlayer::upgrade(const World& world, const Overview& overview, std::vector<Command>& commands)
 {
 	const std::vector<Tech>& techs = world.get_rules().techs;
 	const std::span<const Entity> entities = world.get_entities();
-	const auto is_upgrade = [&](uint32_t tech) { return !techs[tech].upgrades.empty(); };
+	const auto is_upgrade = [&](uint32_t tech) { return !techs[tech].upgrades.empty() || techs[tech].research; };
 	if (std::ranges::any_of(overview.buildings, [&](EntityId id) { return std::ranges::any_of(entities[id].queue, is_upgrade); })) return;
+	const auto has_type = [&](uint32_t type) { return std::ranges::any_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == player && entity.type == type; }); };
+	const auto is_useful_research = [&](uint32_t index)
+	{
+		const sim::Research& research = world.get_rules().research[index];
+		return research.types.empty() || std::ranges::any_of(research.types, [&](const auto& change) { return has_type(change.first); });
+	};
 	const auto is_useful = [&](const sim::Upgrade& upgrade)
 	{
 		const EntityType& type = world.get_rules().types[upgrade.new_type];
-		return (is_soldier(type) && type.medium == sim::Medium::Land && !type.is_unique) || std::ranges::any_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == player && entity.type == upgrade.old_type; });
+		return (is_soldier(type) && type.medium == sim::Medium::Land && !type.is_unique) || has_type(upgrade.old_type);
 	};
 	for (const EntityId id : overview.buildings)
 	{
 		if (!entities[id].queue.empty()) continue;
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
-			if (!is_upgrade(i) || !world.is_available(player, techs[i], entities[id].type) || !can_pay(world, techs[i]) || std::ranges::none_of(techs[i].upgrades, is_useful)) continue;
+			if (!is_upgrade(i) || !world.is_available(player, techs[i], entities[id].type) || !can_pay(world, techs[i])) continue;
+			if (techs[i].research ? !is_useful_research(*techs[i].research) : std::ranges::none_of(techs[i].upgrades, is_useful)) continue;
 			commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
 			pay(world, techs[i]);
 			return;
@@ -382,6 +395,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
 		else if (type.damage > 0 && tower_count < epoch) priority = 20;
 		else if (count == 0 && std::ranges::any_of(type.auras, [](const sim::Aura& aura) { return aura.kind == sim::Aura::Kind::Healing; })) priority = 15;
+		else if (count == 0 && military_count > 0 && offers_research(world, *techs[i].type, player)) priority = 12;
 		if (priority == 0 || priority < best_priority || (priority == best_priority && get_random(2) == 0)) continue;
 		best = i;
 		best_priority = priority;

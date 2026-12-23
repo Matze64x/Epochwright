@@ -36,6 +36,10 @@ struct TechEntry
 	std::optional<uint32_t> object_id;
 	// the position in the event table of what happens when it is done; none for most of what creates something
 	std::optional<uint32_t> event_index;
+	// TechEntry::id of what has to be researched before
+	std::optional<uint32_t> required_id;
+	// a string resource of Language.dll; 0 for none
+	uint32_t description_string_id;
 	// its entry in the button table
 	uint32_t button_id;
 	// the ObjectEntry::id of those that offer it, such as the barracks for its soldiers

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <utility>
 #include <vector>
@@ -163,6 +164,8 @@ struct Player
 	std::map<uint32_t, std::array<uint8_t, stat_count>> improvement_levels;
 	// what its types were upgraded to
 	std::map<uint32_t, uint32_t> upgraded_types;
+	// in Rules::research
+	std::set<uint32_t> research;
 };
 
 struct Setup
@@ -291,6 +294,9 @@ private:
 	// world.cpp
 	void update_type(PlayerId player, uint32_t type);
 	void do_upgrades(PlayerId player, const Tech& tech);
+	void finish_research(PlayerId player, uint32_t research);
+	// after something about it has changed; what exists already gets the additional hit points
+	void improve_type(PlayerId player, uint32_t type);
 	uint32_t get_first_type(uint32_t type) const;
 	const Bonus* find_bonus(PlayerId player, const Tech& tech) const;
 	EntityId add_entity(uint32_t type, PlayerId player, Vec2 position, Vec2 facing);
@@ -361,7 +367,8 @@ private:
 	void strike(Entity& attacker, EntityId target);
 	void hurt(const Entity& attacker, EntityId target_id);
 	bool stands_higher(const Entity& entity, const Entity& other) const;
-	uint32_t get_gathering_bonus(const Entity& worker, const Entity& resource) const;
+	// how much it gets done in a tick, in percent
+	uint32_t get_gathering_rate(const Entity& worker, const Entity& resource) const;
 	void heal_around(const Entity& healer);
 	void work_on_conversion(Entity& entity);
 	bool is_protected(const Entity& entity) const;

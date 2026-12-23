@@ -24,6 +24,13 @@ constexpr uint32_t max_morale = 5;
 uint64_t hash_setup(const Setup& setup)
 {
 	Hash hash;
+	const auto add_aura = [&](const Aura& aura)
+	{
+		hash.add(uint64_t(aura.kind));
+		hash.add(aura.range);
+		hash.add(aura.amount);
+		hash.add(uint64_t(aura.medium));
+	};
 	hash.add(setup.map_size);
 	for (const Terrain terrain : setup.terrain) hash.add(uint64_t(terrain));
 	hash.add(setup.rules.types.size());
@@ -44,13 +51,7 @@ uint64_t hash_setup(const Setup& setup)
 		}
 		if (type.shot_speed > Fixed()) hash.add(type.shot_speed);
 		if (type.is_wall) hash.add(true);
-		for (const Aura& aura : type.auras)
-		{
-			hash.add(uint64_t(aura.kind));
-			hash.add(aura.range);
-			hash.add(aura.amount);
-			hash.add(uint64_t(aura.medium));
-		}
+		for (const Aura& aura : type.auras) add_aura(aura);
 	}
 	hash.add(setup.rules.techs.size());
 	for (const Tech& tech : setup.rules.techs)
@@ -64,6 +65,24 @@ uint64_t hash_setup(const Setup& setup)
 			hash.add(upgrade.old_type);
 			hash.add(upgrade.new_type);
 		}
+	}
+	for (const Tech& tech : setup.rules.techs)
+	{
+		if (tech.research) hash.add(*tech.research);
+	}
+	for (const Research& research : setup.rules.research)
+	{
+		for (const auto& [type, change] : research.types)
+		{
+			for (const uint32_t value : {type, change.hit_points, change.damage, change.recharge_rate, uint32_t(change.converts_priests), uint32_t(change.converts_buildings)}) hash.add(value);
+			for (const Fixed value : {change.speed, change.attack_range, change.sight_range}) hash.add(value);
+			hash.add(change.auras.has_value());
+			if (!change.auras) continue;
+			for (const Aura& aura : *change.auras) add_aura(aura);
+		}
+		for (const uint32_t value : research.gathering_time_reduction) hash.add(value);
+		hash.add(research.population);
+		hash.add(research.requirement ? uint64_t(*research.requirement) + 1 : 0);
 	}
 	for (const std::vector<uint32_t>& row : setup.rules.family_percentages)
 	{
@@ -109,6 +128,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 			if (upgrade.old_type == upgrade.new_type || old_types[upgrade.new_type] || get_first_type(upgrade.old_type) == upgrade.new_type) throw std::invalid_argument("The upgrades contradict each other");
 			old_types[upgrade.new_type] = upgrade.old_type;
 		}
+		if (tech.research && *tech.research >= rules.research.size()) throw std::invalid_argument("A tech does unknown research");
 		if (tech.type && *tech.type >= rules.types.size()) throw std::invalid_argument("A tech creates an unknown type");
 		for (const uint32_t producer : tech.producers)
 		{
@@ -119,6 +139,11 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	for (const EntityType& type : rules.types)
 	{
 		if (type.improvement && *type.improvement >= rules.improvements.size()) throw std::invalid_argument("A type has an unknown improvement");
+	}
+	for (const Research& research : rules.research)
+	{
+		if (research.requirement && *research.requirement >= rules.research.size()) throw std::invalid_argument("Research needs something unknown");
+		if (std::ranges::any_of(research.types, [&](const auto& change) { return change.first >= rules.types.size(); })) throw std::invalid_argument("Research changes an unknown type");
 	}
 	if (!heights.empty() && heights.size() != setup.terrain.size()) throw std::invalid_argument("The heights don't fit the map");
 	for (const Setup::Player& player : setup.players)
@@ -138,6 +163,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		{
 			if (tech.first_epoch > player.epoch) continue;
 			for (const Upgrade& upgrade : tech.upgrades) players[id].upgraded_types.emplace(upgrade.old_type, upgrade.new_type);
+			if (tech.research && tech.first_epoch < player.epoch) finish_research(id, *tech.research);
 		}
 	}
 	first_in_cell.resize(grid.get_cell_count() + 1);
@@ -231,15 +257,38 @@ void World::update_type(PlayerId player, uint32_t index)
 	{
 		for (std::size_t i = 0; i < stat_count; i++) gains[i] = rules.improvements[*type.improvement].gains[i] * found_levels->second[i];
 	}
+	Research::Change change;
+	std::optional<std::vector<Aura>> auras;
+	for (const uint32_t research : players[player].research)
+	{
+		const auto found = rules.research[research].types.find(index);
+		if (found == rules.research[research].types.end()) continue;
+		const Research::Change& other = found->second;
+		change.hit_points += other.hit_points;
+		change.damage += other.damage;
+		change.speed += other.speed;
+		change.attack_range += other.attack_range;
+		change.sight_range += other.sight_range;
+		change.converts_priests |= other.converts_priests;
+		change.converts_buildings |= other.converts_buildings;
+		change.recharge_rate += other.recharge_rate;
+		// the newest one is the best
+		if (other.auras) auras = other.auras;
+	}
 	const auto add_bonus = [](uint32_t value, uint32_t percentage) { return uint32_t((uint64_t(value) * (100 + percentage) + 50) / 100); };
 	const auto improve = [&](uint32_t value, Stat stat) { return uint32_t(uint64_t(add_bonus(value, bonus.gains[std::size_t(stat)])) * (100 + gains[std::size_t(stat)]) / 100); };
 	const auto get_ratio = [](uint32_t percentage) { return Fixed::from_ratio(100 + percentage, 100); };
 	const auto improve_distance = [&](Fixed value, Stat stat) { return value * get_ratio(bonus.gains[std::size_t(stat)]) * get_ratio(gains[std::size_t(stat)]); };
 	EntityType improved = type;
-	improved.damage = improve(type.damage, Stat::Damage);
-	improved.hit_points = improve(type.hit_points, Stat::HitPoints);
-	improved.speed = improve_distance(type.speed, Stat::Speed);
-	improved.attack_range = improve_distance(type.attack_range, Stat::Range);
+	improved.damage = improve(type.damage > 0 ? type.damage + change.damage : 0, Stat::Damage);
+	improved.hit_points = improve(add_bonus(type.hit_points, change.hit_points), Stat::HitPoints);
+	improved.speed = improve_distance(type.speed > Fixed() ? type.speed + change.speed : Fixed(), Stat::Speed);
+	improved.attack_range = improve_distance(type.attack_range + change.attack_range, Stat::Range);
+	improved.sight_range = type.sight_range + change.sight_range;
+	if (auras) improved.auras = *std::move(auras);
+	improved.converts_priests |= change.converts_priests;
+	improved.converts_buildings |= change.converts_buildings;
+	improved.recharge_rate += change.recharge_rate;
 	for (std::size_t i = 0; i < weapon_count; i++)
 	{
 		const std::size_t stat = std::size_t(Stat::Armor) + i;
@@ -254,6 +303,24 @@ void World::update_type(PlayerId player, uint32_t index)
 	improved.ticks_to_rearm = type.ticks_to_rearm * 100 / (100 + bonus.ammunition);
 	if (player_types[player].empty()) player_types[player] = rules.types;
 	player_types[player][index] = std::move(improved);
+}
+
+void World::improve_type(PlayerId player, uint32_t type)
+{
+	const uint32_t old_hit_points = get_type(player, type).hit_points;
+	update_type(player, type);
+	const uint32_t added = get_type(player, type).hit_points - old_hit_points;
+	if (added == 0) return;
+	for (Entity& entity : entities)
+	{
+		if (entity.is_alive && entity.player == player && entity.type == type && entity.ticks_to_build == 0) entity.hit_points += added;
+	}
+}
+
+void World::finish_research(PlayerId player, uint32_t research)
+{
+	if (!players[player].research.insert(research).second) return;
+	for (const auto& [type, change] : rules.research[research].types) improve_type(player, type);
 }
 
 uint32_t World::get_first_type(uint32_t type) const
@@ -325,7 +392,9 @@ uint32_t World::get_ticks(PlayerId player, const Tech& tech) const
 
 uint32_t World::get_max_population(PlayerId player) const
 {
-	return rules.max_population * (100 + civilizations[player].population) / 100;
+	uint32_t population = rules.max_population * (100 + civilizations[player].population) / 100;
+	for (const uint32_t research : players[player].research) population += rules.research[research].population;
+	return population;
 }
 
 std::optional<Resources> World::get_improvement_costs(PlayerId player, uint32_t type, std::size_t stat) const
@@ -356,7 +425,7 @@ uint32_t World::get_morale(const Entity& entity) const
 	{
 		const Entity& source = entities[id];
 		if (!source.is_on_map() || source.ticks_to_build > 0 || players[source.player].team != players[entity.player].team) return;
-		for (const Aura& aura : rules.types[source.type].auras)
+		for (const Aura& aura : get_type(source).auras)
 		{
 			const bool is_town = aura.kind == Aura::Kind::TownMorale;
 			if ((!is_town && aura.kind != Aura::Kind::Morale) || get_distance(entity, source) > aura.range) continue;
@@ -395,6 +464,12 @@ bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_ty
 	const std::map<uint32_t, uint32_t>& upgraded_types = players[player].upgraded_types;
 	const auto is_current = [&](uint32_t type) { return !upgraded_types.contains(type) && (!old_types[type] || upgraded_types.contains(*old_types[type])); };
 	if (!tech.upgrades.empty()) return std::ranges::any_of(tech.upgrades, [&](const Upgrade& upgrade) { return is_current(upgrade.old_type); });
+	if (tech.research)
+	{
+		const std::set<uint32_t>& done = players[player].research;
+		const std::optional<uint32_t>& requirement = rules.research[*tech.research].requirement;
+		return !done.contains(*tech.research) && (!requirement || done.contains(*requirement));
+	}
 	if (!tech.type) return true;
 	if (!is_current(*tech.type)) return false;
 	if (!rules.types[*tech.type].is_unique) return true;
@@ -505,6 +580,7 @@ uint64_t World::get_hash() const
 			hash.add(old_type);
 			hash.add(new_type);
 		}
+		for (const uint32_t research : player.research) hash.add(research);
 		// games without cheats keep the hashes that they had before there were any
 		if (player.works_fast) hash.add(true);
 	}

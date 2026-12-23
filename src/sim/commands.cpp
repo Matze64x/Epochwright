@@ -225,15 +225,8 @@ void World::execute(const ImproveCommand& command)
 	const std::optional<Resources> costs = get_improvement_costs(command.player, command.type, command.stat);
 	if (!costs || !can_afford(command.player, *costs)) return;
 	pay(command.player, *costs);
-	const uint32_t old_hit_points = get_type(command.player, command.type).hit_points;
 	players[command.player].improvement_levels[command.type][command.stat]++;
-	update_type(command.player, command.type);
-	const uint32_t added = get_type(command.player, command.type).hit_points - old_hit_points;
-	if (added == 0) return;
-	for (Entity& entity : entities)
-	{
-		if (entity.is_alive && entity.player == command.player && entity.type == command.type && entity.ticks_to_build == 0) entity.hit_points += added;
-	}
+	improve_type(command.player, command.type);
 }
 
 void World::execute(const CheatCommand& command)

@@ -776,6 +776,12 @@ std::string Hud::describe_tech(const State& state, uint32_t tech_index) const
 	std::string text = get_tech_name(tech_index);
 	const std::string costs = describe_costs(state.world.get_costs(state.player, tech));
 	text += std::format("\n{}{}{} seconds", costs, costs.empty() ? "" : ", ", state.world.get_ticks(state.player, tech) / uint32_t(sim::ticks_per_second));
+	if (tech.research)
+	{
+		const std::string description = get_research_text(tech_index);
+		const std::size_t start = description.find_first_not_of(' ', std::min(description.find(':'), description.size() - 1) + 1);
+		if (start != std::string::npos) text += "\n" + description.substr(start);
+	}
 	const auto add = [&](const std::string& part) { text += part.empty() ? "" : "\n\n" + part; };
 	if (tech.type)
 	{
@@ -804,7 +810,18 @@ std::string Hud::get_tech_name(uint32_t tech) const
 		for (const sim::Upgrade& upgrade : upgrades) text += std::format("{}Upgrade {} to {}", text.empty() ? "" : "\n", get_type_name(upgrade.old_type), get_type_name(upgrade.new_type));
 		return text;
 	}
+	if (rules.rules.techs[tech].research)
+	{
+		// such as "Pharmacy: +1 Citizen Speed"
+		const std::string text = get_research_text(tech);
+		return text.substr(0, text.find(':'));
+	}
 	return type ? get_type_name(*type) : std::format("Advance to: {}", ui.get_data().get_epoch_name(rules.rules.techs[tech].first_epoch + 1));
+}
+
+std::string Hud::get_research_text(uint32_t tech) const
+{
+	return ui.get_data().get_text(rules.techs[tech]->description_string_id, rules.techs[tech]->name);
 }
 
 std::string Hud::get_type_name(uint32_t type) const

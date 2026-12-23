@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <utility>
@@ -11,6 +12,8 @@ namespace sim
 namespace
 {
 // how close a worker gets to what it works on, and how far it can be pushed away until it steps closer again
+// however much is researched, in percent
+constexpr uint32_t max_time_reduction = 80;
 constexpr Fixed contact_range = Fixed::from_ratio(1, 10);
 constexpr Fixed max_contact_range = Fixed::from_ratio(35, 100);
 // where it works if others are in the way
@@ -306,7 +309,7 @@ void World::update_gathering(Entity& entity)
 	if (direction != Vec2()) entity.facing = direction;
 	// in percent of a tick, for those who work faster
 	const uint32_t work = rules.ticks_per_resource * 100;
-	entity.work_ticks += 100 + get_gathering_bonus(entity, *resource);
+	entity.work_ticks += get_gathering_rate(entity, *resource);
 	if (entity.work_ticks < work) return;
 	entity.work_ticks -= work;
 	entity.carried_amount++;
@@ -316,7 +319,7 @@ void World::update_gathering(Entity& entity)
 	if (get_type(source).resource_amount > 0 && --source.resource_left == 0) remove_entity(entity.target);
 }
 
-uint32_t World::get_gathering_bonus(const Entity& worker, const Entity& resource) const
+uint32_t World::get_gathering_rate(const Entity& worker, const Entity& resource) const
 {
 	const EntityType& type = get_type(resource);
 	Work work = Work::Hunting;
@@ -331,7 +334,9 @@ uint32_t World::get_gathering_bonus(const Entity& worker, const Entity& resource
 	case Resource::Gold: work = Work::GoldMining; break;
 	case Resource::Iron: work = Work::IronMining; break;
 	}
-	return civilizations[worker.player].gathering[std::size_t(work)];
+	uint32_t reduction = 0;
+	for (const uint32_t research : players[worker.player].research) reduction += rules.research[research].gathering_time_reduction[std::size_t(work)];
+	return (100 + civilizations[worker.player].gathering[std::size_t(work)]) * 100 / (100 - std::min(reduction, max_time_reduction));
 }
 
 void World::update_construction(EntityId id)
@@ -485,6 +490,7 @@ void World::update_production(EntityId id)
 	else if (entities[id].queue_ticks < ticks) entities[id].queue_ticks++;
 	if (entities[id].queue_ticks < ticks) return;
 	if (tech.advances_epoch()) player.epoch++;
+	else if (tech.research) finish_research(player_id, *tech.research);
 	else if (!tech.type) do_upgrades(player_id, tech);
 	else
 	{
@@ -600,7 +606,14 @@ bool World::can_attack(const Entity& attacker, const Entity& target) const
 	const EntityType& type = get_type(attacker);
 	const EntityType& target_type = get_type(target);
 	if (!target.is_on_map() || !are_enemies(attacker.player, target.player)) return false;
-	if (type.converts) return target_type.speed > Fixed() && target.passengers.empty() && !target_type.is_unique && !target_type.converts && !is_protected(target);
+	if (type.converts)
+	{
+		if (!target.passengers.empty() || is_protected(target)) return false;
+		if (target_type.speed > Fixed()) return !target_type.is_unique && (!target_type.converts || type.converts_priests);
+		// but not what holds a town together
+		const bool is_center = std::ranges::all_of(target_type.accepts, std::identity());
+		return type.converts_buildings && target_type.is_building && target.ticks_to_build == 0 && !is_center && !target_type.is_wonder && !target_type.is_wall && !target_type.is_gate && !target.gate_group;
+	}
 	if (type.damage == 0 || target_type.hit_points == 0) return false;
 	if (target_type.family >= rules.family_percentages.size()) return true;
 	const std::vector<uint32_t>& percentages = rules.family_percentages[target_type.family];
@@ -761,7 +774,7 @@ bool World::can_get_in_range(const Entity& entity, const Entity& target) const
 
 void World::heal_around(const Entity& healer)
 {
-	for (const Aura& aura : rules.types[healer.type].auras)
+	for (const Aura& aura : get_type(healer).auras)
 	{
 		if (aura.kind != Aura::Kind::Healing) continue;
 		for (const EntityId id : movable_entities)
@@ -785,6 +798,22 @@ void World::work_on_conversion(Entity& entity)
 	if (++entity.work_ticks < ticks_to_convert * (100 + civilizations[target.player].conversion_resistance) / 100) return;
 	const uint32_t population = rules.types[target.type].population;
 	players[target.player].population -= population;
+	if (get_type(target).is_building)
+	{
+		// nobody goes on working there
+		for (Entity& worker : entities)
+		{
+			if (worker.is_alive && worker.player == target.player && worker.target == entity.target && (worker.order == Order::Gather || worker.order == Order::Build)) set_order(worker, Order::Idle);
+		}
+		for (const uint32_t tech : target.queue)
+		{
+			const Resources costs = get_costs(target.player, rules.techs[tech]);
+			for (std::size_t i = 0; i < resource_count; i++) players[target.player].resources[i] += costs[i];
+		}
+		target.queue.clear();
+		target.queue_ticks = 0;
+		target.rally_point.reset();
+	}
 	target.player = entity.player;
 	players[target.player].population += population;
 	target.hit_points = std::min(target.hit_points, get_type(target).hit_points);
@@ -792,7 +821,7 @@ void World::work_on_conversion(Entity& entity)
 	target.carried_amount = 0;
 	set_order(target, Order::Idle);
 	set_order(entity, Order::Idle);
-	entity.ticks_until_attack = ticks_between_conversions;
+	entity.ticks_until_attack = ticks_between_conversions * 100 / (100 + get_type(entity).recharge_rate);
 }
 
 bool World::is_protected(const Entity& entity) const
@@ -801,7 +830,7 @@ bool World::is_protected(const Entity& entity) const
 	{
 		const Entity& building = entities[id];
 		if (!building.is_alive || building.ticks_to_build > 0 || players[building.player].team != players[entity.player].team) return false;
-		return std::ranges::any_of(rules.types[building.type].auras, [&](const Aura& aura) { return aura.kind == Aura::Kind::Protection && get_distance(entity, building) <= aura.range; });
+		return std::ranges::any_of(get_type(building).auras, [&](const Aura& aura) { return aura.kind == Aura::Kind::Protection && get_distance(entity, building) <= aura.range; });
 	});
 }
 

@@ -197,3 +197,33 @@ TEST_CASE("a setup with an unknown improvement is rejected")
 	setup.rules.improvements.clear();
 	CHECK_THROWS_AS(World(setup), std::invalid_argument);
 }
+
+TEST_CASE("priests convert priests and buildings only after research")
+{
+	sim::Setup setup = make_town();
+	setup.players[2].resources = {30, 0, 0, 10, 0};
+	const EntityId priest_id = add_entity(setup, priest, at(10, 10), 1);
+	const EntityId other_priest = add_entity(setup, priest, at(12, 16), 2);
+	const EntityId barracks = add_building(setup, building, 16, 10, 2);
+	const std::vector<Command> commands{InteractCommand{.player = 1, .entities = {priest_id}, .target = barracks}, sim::TrainCommand{.player = 2, .building = barracks, .tech = 0}};
+	World usual_world(setup);
+	run(usual_world, commands, 90);
+	CHECK(usual_world.get_entities()[barracks].player == 2);
+	CHECK(!usual_world.can_attack(usual_world.get_entities()[priest_id], usual_world.get_entities()[barracks]));
+	CHECK(!usual_world.can_attack(usual_world.get_entities()[priest_id], usual_world.get_entities()[other_priest]));
+
+	setup.rules.types[priest].converts_buildings = true;
+	setup.rules.types[priest].converts_priests = true;
+	setup.rules.techs[0].ticks = 1000;
+	World world(setup);
+	CHECK(world.can_attack(world.get_entities()[priest_id], world.get_entities()[other_priest]));
+	run(world, commands, 300);
+	CHECK(world.get_entities()[barracks].player == 1);
+	// whoever lost it gets back what was to be trained there
+	CHECK(world.get_entities()[barracks].queue.empty());
+	CHECK(world.get_players()[2].resources[0] == 30);
+
+	setup.rules.types[building].is_wonder = true;
+	World wonder_world(setup);
+	CHECK(!wonder_world.can_attack(wonder_world.get_entities()[priest_id], wonder_world.get_entities()[barracks]));
+}

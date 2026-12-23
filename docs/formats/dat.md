@@ -121,8 +121,10 @@ fields, then a count and as many object numbers:
 | 144 | cost in iron |
 | 148 | cost in food |
 | 152 | time to build, train or research it in milliseconds |
+| 156 | number of the tech that has to be done before; 0 or -1 for none |
 | 172 | object number of what it creates, if it creates something |
 | 176 | number of the button in dbbuttons, which has it at offset 204 |
+| 184 | what it does in the player's language, a string resource of `Language.dll`, for research |
 | 264 | count and object numbers of those that offer it, such as the barracks for its soldiers |
 
 The name, tech number, epochs, button and producers of all 652 techs in the converter's log agree with this.
@@ -183,13 +185,30 @@ dbeffects has no count either. Its 2,000 records are 17 numbers, of which 1 is t
 | Kind | Meaning |
 |---|---|
 | 1 | has the button with the number 13 |
+| 2 | an attribute of it changes, see below |
 | 6 | looks like the entry of dbgraphics at position 9 |
 | 15, 20 | its two sounds for orders are the sound 12 |
 | 18, 21 | its two sounds for selecting it are the sound 12 |
+| 8, 9 | the tech 10 becomes available or isn't anymore |
 | 17 | its death sounds like the sound 12 |
 | 19 | is replaced by the object 6, in upgrades also what exists already |
 
 In kind 6, field 9 is the position in the table. The other kinds aren't known yet.
+
+Kind 2 adds the float in field 3 to the attribute in field 11, and the float in field 4 as a part of its usual value. If field 7 is neither
+0 nor -1, it is the number of a set in dbunitset that all of this is for instead of an object. The descriptions of the research tell
+what the attributes are:
+
+| Attribute | Meaning |
+|---|---|
+| 1, 3, 4, 6, 9 | attack, range, line of sight, hit points, speed |
+| 23 | population limit |
+| 26 to 29 | time to get wood, stone, gold, iron |
+| 31, 32, 33 | time for hunting, foraging, farming |
+| 36, 37 | priests convert priests, buildings |
+| 38 | what is lost of a tribute |
+| 40 | its area effect is the one with the number in field 14 |
+| 41 | how fast priests recover; the 1 means 20 percent |
 
 ## dbunitset, dbcivilization, dbpremadecivs and the .civ files
 

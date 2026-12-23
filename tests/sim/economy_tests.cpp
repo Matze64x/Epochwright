@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -428,4 +429,59 @@ TEST_CASE("animals are killed before they are taken apart")
 	run(world, {}, 1500);
 	CHECK(!world.get_entities()[animal].is_alive);
 	CHECK(get_amount(world, Resource::Food) == food + 20);
+}
+
+TEST_CASE("research is done once, in its order, and changes what a player has")
+{
+	sim::Setup setup = make_town();
+	setup.players[1].resources = {1000, 1000, 0, 0, 0};
+	sim::Research tools;
+	tools.gathering_time_reduction[std::size_t(sim::Work::Woodcutting)] = 50;
+	sim::Research medicine;
+	medicine.types[worker] = {.hit_points = 50, .speed = Fixed::from_ratio(1, 20)};
+	medicine.population = 5;
+	medicine.requirement = 0;
+	setup.rules.research = {tools, medicine};
+	const uint32_t first = uint32_t(setup.rules.techs.size());
+	setup.rules.techs.push_back({.costs = {100, 0, 0, 0, 0}, .ticks = 20, .first_epoch = 0, .last_epoch = 9, .producers = {center}, .research = 0});
+	setup.rules.techs.push_back({.costs = {100, 0, 0, 0, 0}, .ticks = 20, .first_epoch = 0, .last_epoch = 9, .producers = {center}, .research = 1});
+	add_entity(setup, tree, at(15, 10), 0);
+	const EntityId unit = add_entity(setup, worker, at(14, 10));
+	World world(setup);
+	World usual_world(setup);
+	const auto research = [&](uint32_t tech) { return Command(sim::TrainCommand{.player = 1, .building = 0, .tech = tech}); };
+	// the second one needs the first one, which can't be done twice
+	run(world, {research(first + 1), research(first), research(first)}, 60);
+	CHECK(get_amount(world, Resource::Food) == 900);
+	CHECK(world.get_players()[1].research == std::set<uint32_t>{0});
+	CHECK(world.get_players()[1].epoch == 0);
+	const uint32_t population = world.get_max_population(1);
+	const Fixed speed = world.get_type(world.get_entities()[unit]).speed;
+	run(world, {research(first), research(first + 1)}, 30);
+	CHECK(get_amount(world, Resource::Food) == 800);
+	CHECK(world.get_entities()[unit].hit_points == 30);
+	CHECK(world.get_type(world.get_entities()[unit]).speed == speed + Fixed::from_ratio(1, 20));
+	CHECK(world.get_max_population(1) == population + 5);
+	// twice as fast
+	const std::vector<Command> chop{sim::InteractCommand{.player = 1, .entities = {unit}, .target = 1}};
+	// before its hands are full
+	run(world, chop, 70);
+	run(usual_world, chop, 70);
+	CHECK(world.get_entities()[unit].carried_amount >= 2 * usual_world.get_entities()[unit].carried_amount);
+	CHECK(usual_world.get_entities()[unit].carried_amount > 0);
+}
+
+TEST_CASE("who starts in a later epoch has done the research of those before")
+{
+	sim::Setup setup = make_town();
+	sim::Research research;
+	research.types[worker] = {.hit_points = 50};
+	setup.rules.research = {research, research};
+	setup.rules.techs.push_back({.first_epoch = 0, .last_epoch = 9, .producers = {center}, .research = 0});
+	setup.rules.techs.push_back({.first_epoch = 1, .last_epoch = 9, .producers = {center}, .research = 1});
+	setup.players[1].epoch = 1;
+	const EntityId unit = add_entity(setup, worker, at(14, 10));
+	const World world(setup);
+	CHECK(world.get_players()[1].research == std::set<uint32_t>{0});
+	CHECK(world.get_entities()[unit].hit_points == 30);
 }

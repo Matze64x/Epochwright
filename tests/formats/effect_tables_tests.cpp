@@ -1,4 +1,5 @@
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -65,4 +66,28 @@ TEST_CASE("effects have the value that belongs to their kind")
 	CHECK(effects[3].value == 15);
 	data.pop_back();
 	CHECK_THROWS_AS(formats::read_effect_table(data), formats::FormatError);
+}
+
+TEST_CASE("effects can change an attribute of an object or a set")
+{
+	std::vector<std::byte> data;
+	const auto append_change = [&](uint32_t object_id, float amount, float part, uint32_t set, uint32_t attribute, uint32_t area_effect)
+	{
+		for (const uint32_t value : {99u, 7u, 0u, std::bit_cast<uint32_t>(amount), std::bit_cast<uint32_t>(part), object_id, 0u, set, 2u, 0u, 0u, attribute, 0u, 15u, area_effect, 0u, 0u}) append_u32(data, value);
+	};
+	append_change(1, 0.5f, 0.0f, 0xffffffff, 9, 0);
+	append_change(0xffffffff, 0.0f, -0.25f, 92, 26, 0xffffffff);
+	append_change(39, 0.0f, 0.0f, 0, 40, 17);
+	const std::vector<formats::EffectEntry> effects = formats::read_effect_table(data);
+	REQUIRE(effects.size() == 3);
+	REQUIRE(effects[0].change);
+	CHECK(effects[0].object_id == 1);
+	CHECK(effects[0].change->attribute == formats::EffectAttribute::Speed);
+	CHECK(effects[0].change->amount == 0.5f);
+	CHECK(!effects[0].change->unit_set);
+	CHECK(effects[1].change->attribute == formats::EffectAttribute::WoodTime);
+	CHECK(effects[1].change->part == -0.25f);
+	CHECK(effects[1].change->unit_set == 92);
+	CHECK(!effects[2].change->unit_set);
+	CHECK(effects[2].change->area_effect == 17);
 }

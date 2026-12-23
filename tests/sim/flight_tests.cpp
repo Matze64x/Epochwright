@@ -157,6 +157,9 @@ TEST_CASE("bombers fly over their target, and get new bombs until it is gone")
 	World world(setup);
 	run(world, {sim::InteractCommand{.player = 1, .entities = {aircraft}, .target = target}}, 1);
 	REQUIRE(wait_for(world, 2000, [&] { return get(world, aircraft).attacks_left == 0; }));
+	// the last ones are still falling
+	CHECK(get(world, target).hit_points > 600 - 4 * 40);
+	run(world, {}, 20);
 	CHECK(get(world, target).hit_points == 600 - 4 * 40);
 	REQUIRE(wait_for(world, 2000, [&] { return world.is_in_hangar(get(world, aircraft)); }));
 	CHECK(get(world, aircraft).order == Order::Attack);
@@ -165,6 +168,61 @@ TEST_CASE("bombers fly over their target, and get new bombs until it is gone")
 	run(world, {}, 200);
 	CHECK(get(world, aircraft).attacks_left == 4);
 	CHECK(world.is_in_hangar(get(world, aircraft)));
+}
+
+TEST_CASE("bombs fall in a line over the target")
+{
+	sim::Setup setup = make_airfield();
+	const EntityId aircraft = add_entity(setup, bomber, at(10, 30));
+	const EntityId target = add_entity(setup, house, {Fixed::from_int(30), Fixed::from_int(30)}, 2);
+	World world(setup);
+	run(world, {sim::InteractCommand{.player = 1, .entities = {aircraft}, .target = target}}, 1);
+	std::vector<sim::Vec2> places;
+	for (int i = 0; i < 2000 && places.size() < 4; i++)
+	{
+		world.tick({});
+		for (const sim::Shot& shot : world.get_shots())
+		{
+			if (shot.ticks_left != shot.total_ticks) continue;
+			REQUIRE(shot.start);
+			// ahead of the plane, which flies on while it falls
+			CHECK(sim::get_length(shot.target_position - *shot.start) < Fixed::from_int(1));
+			CHECK(sim::get_length(shot.target_position - get(world, target).position) <= Fixed::from_ratio(11, 10));
+			places.push_back(shot.target_position);
+		}
+	}
+	REQUIRE(places.size() == 4);
+	for (std::size_t i = 1; i < places.size(); i++)
+	{
+		CHECK(places[i].x > places[i - 1].x);
+		CHECK(sim::get_length(places[i] - places[i - 1]) < Fixed::from_int(1));
+	}
+}
+
+TEST_CASE("planes use the runway of an airport that was turned")
+{
+	for (uint32_t direction = 0; direction < World::building_direction_count; direction++)
+	{
+		sim::Setup setup = make_airfield();
+		const EntityId base = add_entity(setup, airport, {Fixed::from_int(30), Fixed::from_int(30)});
+		const sim::Vec2 runway = World::get_building_facing(direction);
+		setup.entities[base].facing = runway;
+		World world(setup);
+		// nothing else can be on it, whichever way it goes
+		const sim::Vec2 middle = get(world, base).position + runway * Fixed::from_int(4);
+		CHECK(!world.can_build_at(setup.rules.types[house], middle));
+		CHECK(world.can_build_at(setup.rules.types[house], get(world, base).position - runway * Fixed::from_int(4)));
+		run(world, {sim::TrainCommand{.player = 1, .building = base, .tech = train_fighter}}, 6);
+		const EntityId aircraft = base + 1;
+		run(world, {sim::MoveCommand{.player = 1, .entities = {aircraft}, .target = at(10, 40)}}, 60);
+		CHECK(sim::dot(get(world, aircraft).facing, runway) == Fixed::from_int(1));
+		CHECK(sim::dot(get(world, aircraft).position - get(world, base).position, runway) > Fixed());
+		REQUIRE(wait_for(world, 300, [&] { return get(world, aircraft).flight_phase == FlightPhase::Flying; }));
+		world.tick(std::vector<Command>{sim::StopCommand{.player = 1, .entities = {aircraft}}});
+		REQUIRE(wait_for(world, 3000, [&] { return get(world, aircraft).flight_phase == FlightPhase::Landing; }));
+		CHECK(sim::dot(get(world, aircraft).position - get(world, base).position, runway) > Fixed::from_int(7));
+		REQUIRE(wait_for(world, 800, [&] { return world.is_in_hangar(get(world, aircraft)); }));
+	}
 }
 
 TEST_CASE("fighters shoot down what comes close to where they are sent")

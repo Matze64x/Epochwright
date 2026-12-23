@@ -41,6 +41,8 @@ struct Shot
 	uint32_t total_ticks = 0;
 	// Flies to the place where the target was, and hits who is there. All others follow their target.
 	bool hits_place = false;
+	// a bomb, which falls from there
+	std::optional<Vec2> start;
 };
 
 enum class FlightPhase : uint8_t
@@ -224,7 +226,12 @@ public:
 	// what the player has of this type now, after all upgrades
 	uint32_t get_current_type(PlayerId player, uint32_t type) const;
 	// whether a building fits there; the position has to be from align_building()
-	bool can_build_at(const EntityType& type, Vec2 position) const;
+	bool can_build_at(const EntityType& type, Vec2 position, uint32_t direction = 0) const;
+	static constexpr uint32_t building_direction_count = 4;
+	// that of a building, in quarter turns; a runway lies ahead of it
+	static Vec2 get_building_facing(uint32_t direction);
+	// the one of those that is closest to where a building faces
+	static Vec2 get_runway_direction(Vec2 facing);
 	// what the next level costs, or none if there is none
 	std::optional<Resources> get_improvement_costs(PlayerId player, uint32_t type, std::size_t stat) const;
 	// from the town and heroes around it; makes a unit hit harder and take less damage
@@ -386,6 +393,7 @@ private:
 	void update_hangar(EntityId id);
 	void consider_going_home(EntityId id);
 	void attack_from_air(Entity& plane);
+	void drop_bombs(Entity& plane);
 	void take_off(Entity& plane);
 	void fly_to(Entity& plane, Vec2 target);
 	void fly_home(EntityId id);

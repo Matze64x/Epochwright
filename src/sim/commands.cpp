@@ -117,12 +117,12 @@ void World::execute(const BuildCommand& command)
 	if (!tech.type || !rules.types[*tech.type].is_building || !can_afford(command.player, get_costs(command.player, tech))) return;
 	const EntityType& type = rules.types[*tech.type];
 	const Vec2 position = align_building(type, clamp_to_map(grid, command.position));
-	if (!grid.find_cell(position) || !(type.is_gate ? can_build_gate(command.player, type, position, command.direction) : can_build_at(type, position))) return;
+	if (!grid.find_cell(position) || !(type.is_gate ? can_build_gate(command.player, type, position, command.direction) : can_build_at(type, position, command.direction))) return;
 	std::vector<EntityId> workers = select_entities(command.player, command.entities);
 	std::erase_if(workers, [&](EntityId id) { return !get_type(entities[id]).is_worker || !is_available(command.player, tech, entities[id].type) || !can_reach(entities[id], position, rules.types[*tech.type].size); });
 	if (workers.empty()) return;
 	pay(command.player, get_costs(command.player, tech));
-	const EntityId id = type.is_gate ? add_gate(*tech.type, command.player, position, command.direction) : add_entity(*tech.type, command.player, position, {Fixed::from_int(1), Fixed()});
+	const EntityId id = type.is_gate ? add_gate(*tech.type, command.player, position, command.direction) : add_entity(*tech.type, command.player, position, get_building_facing(command.direction));
 	entities[id].total_ticks_to_build = std::max(get_ticks(command.player, tech), 1u);
 	entities[id].ticks_to_build = entities[id].total_ticks_to_build;
 	entities[id].hit_points = 1;
@@ -277,7 +277,7 @@ void World::execute(const CheatCommand& command)
 			position = grid.get_center(*cell);
 		}
 		else if (!grid.find_cell(position)) return;
-		add_entity(command.value, command.target, position, {Fixed::from_int(1), Fixed()});
+		add_entity(command.value, command.target, position, get_building_facing(0));
 		break;
 	}
 	case Cheat::Defeat:

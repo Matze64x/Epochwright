@@ -487,16 +487,50 @@ Vec2 World::align_building(const EntityType& type, Vec2 position)
 	return {Fixed::from_int(first.x.floor()) + offset, Fixed::from_int(first.y.floor()) + offset};
 }
 
-bool World::can_build_at(const EntityType& type, Vec2 position) const
+Vec2 World::get_building_facing(uint32_t direction)
 {
+	const Fixed one = Fixed::from_int(1);
+	const std::array<Vec2, building_direction_count> facings{Vec2{Fixed(), one}, Vec2{-one, Fixed()}, Vec2{Fixed(), -one}, Vec2{one, Fixed()}};
+	return facings[direction % building_direction_count];
+}
+
+Vec2 World::get_runway_direction(Vec2 facing)
+{
+	const auto get_size = [](Fixed value) { return value < Fixed() ? -value : value; };
+	if (get_size(facing.x) > get_size(facing.y)) return get_building_facing(facing.x > Fixed() ? 3 : 1);
+	return get_building_facing(facing.y < Fixed() ? 2 : 0);
+}
+
+bool World::can_build_at(const EntityType& type, Vec2 position, uint32_t direction) const
+{
+	// the cells from the first to before the last ones, with the runway
+	struct Area
+	{
+		int64_t first_x;
+		int64_t first_y;
+		int64_t last_x;
+		int64_t last_y;
+	};
+	const auto get_area = [](const EntityType& t, Vec2 middle, Vec2 runway)
+	{
+		const Vec2 first = get_first_cell(middle, t.size);
+		Area area{first.x.floor(), first.y.floor(), first.x.floor() + t.size, first.y.floor() + t.size};
+		const int64_t x = runway.x.floor() * int64_t(t.runway_length);
+		const int64_t y = runway.y.floor() * int64_t(t.runway_length);
+		area.first_x += std::min<int64_t>(x, 0);
+		area.first_y += std::min<int64_t>(y, 0);
+		area.last_x += std::max<int64_t>(x, 0);
+		area.last_y += std::max<int64_t>(y, 0);
+		return area;
+	};
 	const Vec2 first = get_first_cell(position, type.size);
 	const int64_t first_x = first.x.floor();
 	const int64_t first_y = first.y.floor();
 	const Terrain kind = type.medium == Medium::Water ? Terrain::Water : Terrain::Land;
-	const int64_t length = int64_t(type.size) + type.runway_length;
-	for (int64_t y = first_y; y < first_y + length; y++)
+	const Area area = get_area(type, position, get_building_facing(direction));
+	for (int64_t y = area.first_y; y < area.last_y; y++)
 	{
-		for (int64_t x = first_x; x < first_x + type.size; x++)
+		for (int64_t x = area.first_x; x < area.last_x; x++)
 		{
 			if (!grid.is_free(x, y, kind)) return false;
 		}
@@ -504,11 +538,9 @@ bool World::can_build_at(const EntityType& type, Vec2 position) const
 	// some are no obstacles, such as farms and runways
 	for (const EntityId id : buildings)
 	{
-		const EntityType& other = get_type(entities[id]);
-		const Vec2 other_first = get_first_cell(entities[id].position, other.size);
-		const int64_t x = other_first.x.floor();
-		const int64_t y = other_first.y.floor();
-		if (entities[id].is_alive && x < first_x + type.size && first_x < x + other.size && y < first_y + length && first_y < y + other.size + other.runway_length) return false;
+		if (!entities[id].is_alive) continue;
+		const Area other = get_area(get_type(entities[id]), entities[id].position, get_runway_direction(entities[id].facing));
+		if (area.first_x < other.last_x && other.first_x < area.last_x && area.first_y < other.last_y && other.first_y < area.last_y) return false;
 	}
 	if (kind == Terrain::Land) return true;
 	// workers have to reach it from the coast

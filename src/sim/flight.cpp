@@ -21,8 +21,11 @@ constexpr Fixed slowest = Fixed::from_ratio(3, 10);
 constexpr Fixed approach_distance = Fixed::from_int(4);
 constexpr Fixed carrier_approach_distance = Fixed::from_int(6);
 constexpr Fixed parking_distance = Fixed::from_ratio(6, 10);
-// bombs fall down where the plane is
-constexpr Fixed bombing_range = Fixed::from_int(1);
+constexpr uint32_t ticks_to_fall = 16;
+// of its speed, that a bomb keeps on average while it falls
+constexpr Fixed bomb_drift = half;
+// how far around the middle of a small target it drops them
+constexpr Fixed min_bombing_radius = one;
 // guns only shoot ahead, as the cosine of the angle
 constexpr Fixed aim = Fixed::from_ratio(9, 10);
 constexpr Fixed arrival_distance = Fixed::from_int(2);
@@ -114,7 +117,7 @@ void World::update_hangar(EntityId id)
 	plane.carrier.reset();
 	plane.flight_phase = FlightPhase::TakingOff;
 	plane.phase_distance = Fixed();
-	plane.facing = get_type(hangar).runway_length > 0 ? Vec2{Fixed(), one} : hangar.facing;
+	plane.facing = get_type(hangar).runway_length > 0 ? get_runway_direction(hangar.facing) : hangar.facing;
 	plane.previous_position = plane.position;
 	plane.previous_facing = plane.facing;
 	// it is still there if it came back in this tick
@@ -165,18 +168,24 @@ void World::fly_home(EntityId id)
 	const Fixed turn_radius = get_turn_radius(type);
 	const Fixed distance = get_length(hangar.position - plane.position);
 	const bool has_runway = runway_length > Fixed();
+	const Vec2 runway = get_runway_direction(hangar.facing);
 	const Fixed length = has_runway ? extent + runway_length : carrier_approach_distance;
 	if (plane.flight_phase != FlightPhase::Landing)
 	{
 		Vec2 entrance = hangar.position;
-		if (has_runway) entrance.y = std::min(entrance.y + length + approach_distance, Fixed::from_int(grid.get_size()) - half);
+		if (has_runway)
+		{
+			const Fixed largest = Fixed::from_int(grid.get_size()) - half;
+			entrance = entrance + runway * (length + approach_distance);
+			entrance = {std::clamp(entrance.x, half, largest), std::clamp(entrance.y, half, largest)};
+		}
 		fly_to(plane, entrance);
 		const Fixed reach = has_runway ? std::max(one, turn_radius * Fixed::from_ratio(7, 10)) : carrier_approach_distance;
 		if (get_length(entrance - plane.position) <= reach) plane.flight_phase = FlightPhase::Landing;
 		return;
 	}
 	// along the middle of the runway, and down on its first half
-	const Vec2 goal = has_runway ? hangar.position + Vec2{Fixed(), std::max(distance - Fixed::from_int(3), Fixed())} : hangar.position;
+	const Vec2 goal = has_runway ? hangar.position + runway * std::max(distance - Fixed::from_int(3), Fixed()) : hangar.position;
 	const Fixed touchdown = has_runway ? extent + runway_length * half : one;
 	plane.altitude = std::min(plane.altitude, clamp_to_unit((distance - touchdown) / (length - touchdown + (has_runway ? approach_distance : Fixed()))));
 	const Vec2 direction = normalize(goal - plane.position);
@@ -235,12 +244,35 @@ void World::attack_from_air(Entity& plane)
 	}
 	const EntityType& type = get_type(plane);
 	const Entity& target = entities[plane.target];
+	if (type.ammunition > 0)
+	{
+		drop_bombs(plane);
+		return;
+	}
 	const Vec2 target_position = target.position;
 	const Fixed distance = get_distance(plane, target) - get_type(target).radius;
-	const bool has_bombs = type.ammunition > 0;
-	const bool is_in_reach = has_bombs ? distance <= std::min(type.attack_range, bombing_range) : distance <= type.attack_range && dot(plane.facing, normalize(target_position - plane.position)) >= aim;
-	if (is_in_reach && plane.ticks_until_attack == 0 && (!has_bombs || plane.attacks_left > 0)) strike(plane, plane.target);
+	if (distance <= type.attack_range && dot(plane.facing, normalize(target_position - plane.position)) >= aim && plane.ticks_until_attack == 0) strike(plane, plane.target);
 	fly_to(plane, target_position);
+}
+
+// Straight over the target, with one bomb after the other from its beginning to its end, and then back for the next time.
+void World::drop_bombs(Entity& plane)
+{
+	const EntityType& type = get_type(plane);
+	const Vec2 target_position = entities[plane.target].position;
+	const Vec2 impact = plane.position + plane.facing * (type.speed * Fixed::from_int(ticks_to_fall) * bomb_drift);
+	const Vec2 way = target_position - impact;
+	const bool is_over = get_length(way) <= std::max(Fixed::from_ratio(get_type(entities[plane.target]).size, 2), min_bombing_radius) && plane.altitude >= one;
+	// a single one is for the middle
+	const bool is_time = type.ammunition > 1 || dot(plane.facing, way) <= type.speed;
+	if (is_over && is_time && plane.ticks_until_attack == 0 && plane.attacks_left > 0 && grid.find_cell(impact))
+	{
+		plane.ticks_until_attack = std::max(type.ticks_between_attacks, 1u);
+		plane.attacks_left--;
+		shots.push_back({.attacker = EntityId(&plane - entities.data()), .target = plane.target, .target_position = impact, .ticks_left = ticks_to_fall, .total_ticks = ticks_to_fall, .hits_place = true, .start = plane.position});
+	}
+	if (is_over) fly_ahead(plane, one);
+	else fly_to(plane, target_position);
 }
 
 void World::update_plane(EntityId id)

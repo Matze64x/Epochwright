@@ -238,6 +238,12 @@ void BattleEffects::add_projectile(const sim::Shot& shot, const sim::World& worl
 	};
 	// the slow ones fly in a high arc
 	projectile.arc = std::min(glm::length(projectile.end - projectile.start) * 0.2f / std::max(object->speed, 0.5f), 3.0f);
+	if (shot.start)
+	{
+		projectile.end = glm::vec3(to_float(shot.target_position.x), to_float(shot.target_position.y), target_transform[3].z);
+		projectile.arc = 0.0f;
+		projectile.is_bomb = true;
+	}
 	projectiles.push_back(projectile);
 }
 
@@ -256,9 +262,10 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 		const glm::vec3 way = projectile.end - projectile.start;
 		if (!projectile.model || glm::length(way) < 0.01f) continue;
 		const float part = projectile.age / projectile.duration;
-		const glm::vec3 position = glm::mix(projectile.start, projectile.end, part) + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * part * (1.0f - part));
+		glm::vec3 position = glm::mix(projectile.start, projectile.end, part) + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * part * (1.0f - part));
+		if (projectile.is_bomb) position.z = glm::mix(projectile.start.z, projectile.end.z, part * part);
 		// like units, these models point along their second axis
-		const glm::vec3 forward = glm::normalize(way + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * (1.0f - 2.0f * part)));
+		const glm::vec3 forward = glm::normalize(projectile.is_bomb ? glm::vec3(way.x, way.y, 2.0f * part * way.z) : way + glm::vec3(0.0f, 0.0f, 4.0f * projectile.arc * (1.0f - 2.0f * part)));
 		const glm::vec3 helper = std::abs(forward.z) > 0.99f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
 		const glm::vec3 left = glm::normalize(glm::cross(helper, forward));
 		render::ModelInstance& instance = instances.emplace_back(render::ModelInstance{.model_index = *projectile.model});

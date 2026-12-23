@@ -38,7 +38,7 @@ const std::array<KeyActionInfo, key_action_count> key_actions{{
 	{"stop", "Stop", "Orders", {SDLK_X}},
 	{"unload", "Unload at the mouse", nullptr, {SDLK_U}},
 	{"destroy", "Destroy (hold)", nullptr, {SDLK_DELETE}},
-	{"turn_gate", "Turn a gate while placing it", nullptr, {SDLK_R}},
+	{"turn_gate", "Turn a building while placing it", nullptr, {SDLK_R}},
 	{"aggressive", "Behavior: aggressive", nullptr, {}},
 	{"guard", "Behavior: guard", nullptr, {}},
 	{"hold_position", "Behavior: hold position", nullptr, {}},

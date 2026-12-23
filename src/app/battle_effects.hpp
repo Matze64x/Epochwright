@@ -84,6 +84,8 @@ private:
 		std::optional<uint32_t> sound;
 		Hit hit;
 		bool has_trail;
+		// falls faster and faster, instead of flying in an arc
+		bool is_bomb = false;
 		float age = 0.0f;
 		float trail_seconds = 0.0f;
 	};

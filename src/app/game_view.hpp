@@ -106,6 +106,8 @@ private:
 	std::optional<uint32_t> building_tech;
 	// chosen by the player instead of by what is around it
 	std::optional<uint32_t> gate_direction;
+	// of all other buildings, see World::get_building_facing
+	uint32_t building_direction = 0;
 	int speed;
 	bool is_paused = false;
 	bool is_menu_open = false;

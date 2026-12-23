@@ -29,6 +29,7 @@ sim::Fixed to_fixed(float value)
 // our own choice
 constexpr uint32_t bombs_per_flight = 10;
 constexpr double seconds_per_bomb = 1.0;
+constexpr double cells_between_bombs = 0.6;
 constexpr double seconds_per_nuclear_bomb = 30.0;
 // that of the model, beyond the cells in the table
 constexpr uint32_t airport_runway_length = 6;
@@ -183,6 +184,8 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		const bool is_nuclear = object.name.contains("BomberNuc");
 		type.ammunition = is_nuclear ? 1 : bombs_per_flight;
 		type.ticks_to_rearm = to_ticks(is_nuclear ? seconds_per_nuclear_bomb : seconds_per_bomb);
+		// in a line along its way
+		if (!is_nuclear) type.ticks_between_attacks = std::max(to_ticks(cells_between_bombs / std::max(double(object.speed), 0.1)), 1u);
 	}
 	if (object.ai_script_name == "Airport" || object.ai_script_name == "Aircraft Carrier") type.hangar_capacity = object.capacity;
 	if (object.ai_script_name == "Airport")

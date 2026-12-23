@@ -52,7 +52,7 @@ struct BuildCommand
 	uint32_t tech = 0;
 	// of a gate, that of its first cell
 	Vec2 position;
-	// where a gate goes from there, see World::get_gate_cells
+	// where a gate goes from there, see World::get_gate_cells; of others how it is turned, see World::get_building_facing
 	uint32_t direction = 0;
 
 	bool operator==(const BuildCommand&) const = default;

@@ -64,6 +64,12 @@ glm::vec2 to_vec2(sim::Vec2 value)
 	return {to_float(value.x), to_float(value.y)};
 }
 
+// of a building that isn't turned, the front points along the second axis
+float get_angle(sim::Vec2 facing)
+{
+	return std::atan2(-to_float(facing.x), to_float(facing.y));
+}
+
 sim::Vec2 to_sim(glm::vec2 value)
 {
 	const auto convert = [](float v) { return sim::Fixed::from_raw(std::llround(double(v) * double(int64_t(1) << sim::Fixed::fraction_bits))); };
@@ -330,6 +336,7 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 			}
 		}
 		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) place_building(is_shift_down);
+		else if (!is_placing_gate() && keys.was_pressed(KeyAction::TurnGate)) building_direction = (building_direction + 1) % sim::World::building_direction_count;
 		else if (is_placing_gate() && keys.was_pressed(KeyAction::TurnGate))
 		{
 			const std::optional<GatePlace> gate = find_gate_place();
@@ -589,7 +596,7 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 		const std::string key = keys.get_name(KeyAction::TurnGate);
 		return "There is no room for it" + (key.empty() ? "" : ". " + key + " turns it.");
 	}
-	if (!type.is_gate && !world.can_build_at(type, place)) return type.medium == sim::Medium::Water ? "It has to be in the water, next to the coast" : "There is no room for it";
+	if (!type.is_gate && !world.can_build_at(type, place, building_direction)) return type.medium == sim::Medium::Water ? "It has to be in the water, next to the coast" : "There is no room for it";
 	if (std::ranges::none_of(selection, [&](sim::EntityId id) { return world.can_reach(world.get_entities()[id], place, type.size); })) return "Nobody can get there";
 	return std::nullopt;
 }
@@ -599,6 +606,7 @@ void GameView::stop_placing()
 	building_tech.reset();
 	wall_start.reset();
 	gate_direction.reset();
+	building_direction = 0;
 }
 
 void GameView::find_walls()
@@ -651,7 +659,7 @@ void GameView::place_building(bool keeps_going)
 		return;
 	}
 	confirm(to_vec2(*place), Pointer::Build);
-	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place, .direction = is_placing_gate() ? find_gate_place()->direction : 0});
+	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place, .direction = is_placing_gate() ? find_gate_place()->direction : building_direction});
 	if (!keeps_going) stop_placing();
 }
 
@@ -840,8 +848,10 @@ void GameView::level_ground()
 		// walls follow the ground
 		if (leveled_entities[i] || !entity.is_on_map() || !type.is_building || type.size < 2 || type.medium == sim::Medium::Water || !fog.is_visible(sim::EntityId(i)) || !fog.is_seen_now(entity)) continue;
 		leveled_entities[i] = true;
-		const glm::ivec2 lower = glm::max(glm::ivec2(glm::round(to_vec2(entity.position) - float(type.size) / 2.0f)), glm::ivec2(0));
-		const glm::ivec2 upper = glm::min(lower + glm::ivec2(int(type.size), int(type.size + type.runway_length)), glm::ivec2(int(terrain.size)));
+		const glm::ivec2 corner(glm::round(to_vec2(entity.position) - float(type.size) / 2.0f));
+		const glm::ivec2 runway = glm::ivec2(glm::round(to_vec2(sim::World::get_runway_direction(entity.facing)))) * int(type.runway_length);
+		const glm::ivec2 lower = glm::max(corner + glm::min(runway, glm::ivec2(0)), glm::ivec2(0));
+		const glm::ivec2 upper = glm::min(corner + int(type.size) + glm::max(runway, glm::ivec2(0)), glm::ivec2(int(terrain.size)));
 		// other buildings that share corners keep theirs
 		float sum = 0.0f;
 		float leveled_sum = 0.0f;
@@ -989,7 +999,8 @@ void GameView::update_instances(float seconds)
 		else
 		{
 			instance.transform = glm::translate(glm::mat4(1.0f), get_position(entity));
-			if (is_new_wall) instance.transform = glm::rotate(instance.transform, glm::radians(wall_angle), glm::vec3(0.0f, 0.0f, 1.0f));
+			const float angle = is_new_wall ? glm::radians(wall_angle) : type.is_building ? get_angle(entity.facing) : 0.0f;
+			instance.transform = glm::rotate(instance.transform, angle, glm::vec3(0.0f, 0.0f, 1.0f));
 		}
 		if (type.is_gate && entity.is_gate_tower)
 		{
@@ -1017,7 +1028,8 @@ void GameView::update_instances(float seconds)
 				instance.layer = render::ModelLayer::Normal;
 				instance.door_depth = 0.0f;
 				// it covers two cells, but that of the airport one
-				instance.transform = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(instance.transform[3])), glm::vec3(float(type.size) * (type.runway_length > 0 ? 1.0f : 0.5f)));
+				instance.transform = glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(instance.transform[3])), get_angle(entity.facing), glm::vec3(0.0f, 0.0f, 1.0f));
+				instance.transform = glm::scale(instance.transform, glm::vec3(float(type.size) * (type.runway_length > 0 ? 1.0f : 0.5f)));
 			}
 		}
 		else if (entity.ticks_to_build > 0)
@@ -1132,7 +1144,7 @@ void GameView::draw_ways()
 		list->AddPolyline(points.data(), int(points.size()), IM_COL32(int(light.r), int(light.g), int(light.b), 200), 0, 1.4f * scale);
 		points.clear();
 	};
-	const auto draw_way = [&](glm::vec2 start, std::span<const sim::Vec2> way, glm::vec3 color, float extra_height)
+	const auto draw_way = [&](glm::vec2 start, std::span<const sim::Vec2> way, glm::vec3 color, float extra_height, bool goes_down = false)
 	{
 		points.clear();
 		const auto add_line = [&](glm::vec2 end)
@@ -1141,8 +1153,10 @@ void GameView::draw_ways()
 			const int step_count = std::max(int(std::ceil(glm::length(end - start) * 2.0f)), 1);
 			for (int i = 0; i <= step_count; i++)
 			{
-				const glm::vec2 position = glm::mix(start, end, float(i) / float(step_count));
-				const glm::vec4 clip = view_projection * glm::vec4(position, std::max(get_height(position), 0.0f) + 0.08f + extra_height, 1.0f);
+				const float part = float(i) / float(step_count);
+				const glm::vec2 position = glm::mix(start, end, part);
+				const float height = goes_down ? extra_height * (1.0f - part) : extra_height;
+				const glm::vec4 clip = view_projection * glm::vec4(position, std::max(get_height(position), 0.0f) + 0.08f + height, 1.0f);
 				// behind the camera
 				if (clip.w <= 0.1f)
 				{
@@ -1177,6 +1191,22 @@ void GameView::draw_ways()
 		if (entity.rally_point)
 		{
 			draw_way(to_vec2(entity.position), std::span(&*entity.rally_point, 1), get_order_color(Pointer::Normal), 0.0f);
+			continue;
+		}
+		if (world.get_type(entity).is_plane && entity.is_on_map())
+		{
+			// straight to where it is going
+			std::optional<sim::Vec2> goal;
+			Pointer kind = get_pointer(entity.order);
+			if (entity.is_going_home && entity.home)
+			{
+				goal = entities[*entity.home].position;
+				kind = Pointer::Board;
+			}
+			else if (entity.order == sim::Order::Attack) goal = entities[entity.target].position;
+			else if (entity.order == sim::Order::AttackMove) goal = entity.attack_move_destination.value_or(entity.destination);
+			else if (entity.order == sim::Order::Move) goal = entity.destination;
+			if (goal) draw_way(glm::vec2(get_position(entity)), std::span(&*goal, 1), get_order_color(kind), get_elevation(entity.type) * to_float(entity.altitude), true);
 			continue;
 		}
 		if (!entity.is_moving) continue;
@@ -1274,7 +1304,7 @@ void GameView::add_ghost()
 	{
 		if (const std::optional<GatePlace> gate = find_gate_place()) add_gate_ghost(type, *gate, can_place(gate->position, 0));
 	}
-	else if (const std::optional<sim::Vec2> place = find_building_place()) add_ghost_at(type, *place, can_place(*place, 0));
+	else if (const std::optional<sim::Vec2> place = find_building_place()) add_ghost_at(type, *place, can_place(*place, 0), UINT32_MAX, glm::degrees(get_angle(sim::World::get_building_facing(building_direction))));
 }
 
 void GameView::add_gate_ghost(uint32_t type, const GatePlace& place, bool fits)

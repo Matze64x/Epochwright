@@ -38,6 +38,7 @@ sim::Vec2 at(int64_t x, int64_t y)
 
 sim::EntityId add_entity(sim::Setup& setup, uint32_t type, sim::Vec2 position, sim::PlayerId player)
 {
-	setup.entities.push_back({.type = type, .player = player, .position = position, .facing = {sim::Fixed::from_int(1), {}}});
+	const sim::Vec2 facing = type < setup.rules.types.size() && setup.rules.types[type].is_building ? sim::World::get_building_facing(0) : sim::Vec2{sim::Fixed::from_int(1), {}};
+	setup.entities.push_back({.type = type, .player = player, .position = position, .facing = facing});
 	return sim::EntityId(setup.entities.size() - 1);
 }

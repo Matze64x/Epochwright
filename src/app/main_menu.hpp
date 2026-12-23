@@ -19,7 +19,7 @@ class MainMenu : public Viewer
 {
 public:
 	// where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
-	MainMenu(Ui& ui, OptionsWindow& options, const GameRules& rules, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates);
+	MainMenu(Ui& ui, OptionsWindow& options, const GameRules& rules, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -31,6 +31,10 @@ public:
 	std::optional<std::filesystem::path> take_saved_game();
 	// as if the player had chosen it here
 	void load(std::filesystem::path game);
+	// opens the settings for a skirmish
+	void show_skirmish() { screen = Screen::Skirmish; }
+	// the settings if the player has chosen the game that isn't loaded
+	std::optional<SkirmishSettings> get_settings_for_other_version() const;
 	// something that went wrong
 	void show_message(std::string new_message) { message = std::move(new_message); }
 	bool is_done() const override { return is_quitting || is_changing_game; }
@@ -52,6 +56,7 @@ private:
 	OptionsWindow& options;
 	const GameRules& rules;
 	Updates* updates;
+	bool has_expansion;
 	Screen screen = Screen::Title;
 	SkirmishSettings settings;
 	bool is_loading_shown = false;

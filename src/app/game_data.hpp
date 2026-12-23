@@ -15,6 +15,7 @@
 #include "formats/color_table.hpp"
 #include "formats/damage_tables.hpp"
 #include "formats/effect_tables.hpp"
+#include "formats/game_version.hpp"
 #include "formats/graphics_table.hpp"
 #include "formats/music.hpp"
 #include "formats/object_table.hpp"
@@ -29,10 +30,12 @@ namespace app
 // the game's archive and those of its tables that the whole program uses
 struct GameData
 {
-	// the directory that the game is installed in; throws a std::runtime_error if something is missing
-	explicit GameData(const std::filesystem::path& game_directory);
+	// The directory that the game is installed in, and for the expansion that as well. Throws a std::runtime_error if something is
+	// missing.
+	GameData(const std::filesystem::path& game_directory, const std::optional<std::filesystem::path>& expansion_directory);
 
 	std::filesystem::path game_directory;
+	formats::GameVersion version;
 	formats::SsaArchive archive;
 	std::vector<formats::ObjectEntry> objects;
 	std::vector<formats::GraphicsEntry> graphics;

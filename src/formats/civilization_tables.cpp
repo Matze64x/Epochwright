@@ -37,10 +37,13 @@ std::vector<UnitSetEntry> read_unit_set_table(std::span<const std::byte> data)
 	return entries;
 }
 
-std::vector<BonusGroupEntry> read_bonus_table(std::span<const std::byte> data)
+std::vector<BonusGroupEntry> read_bonus_table(std::span<const std::byte> data, GameVersion version)
 {
-	constexpr std::size_t record_byte_size = 416;
 	constexpr std::size_t name_offset = 108;
+	constexpr std::size_t fixed_byte_size = 120;
+	constexpr std::size_t bonus_byte_size = 8;
+	const std::size_t used_bonus_count = version == GameVersion::Expansion ? bonus_count : original_bonus_count;
+	const std::size_t record_byte_size = fixed_byte_size + used_bonus_count * bonus_byte_size;
 	std::vector<BonusGroupEntry> entries;
 	for (const std::span<const std::byte> record : read_fixed_records(data, record_byte_size, "bonus"))
 	{
@@ -50,7 +53,7 @@ std::vector<BonusGroupEntry> read_bonus_table(std::span<const std::byte> data)
 		if (entry.name_string_id == 0) continue;
 		reader.read_u32(); // unknown, from 0 to 6
 		entry.unit_set = reader.read_u32();
-		for (BonusGroupEntry::Bonus& bonus : entry.bonuses)
+		for (BonusGroupEntry::Bonus& bonus : std::span(entry.bonuses).first(used_bonus_count))
 		{
 			bonus.amount = reader.read_f32();
 			bonus.price = reader.read_f32();

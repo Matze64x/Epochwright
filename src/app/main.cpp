@@ -116,6 +116,14 @@ std::filesystem::path get_game_directory(const app::Options& options)
 	return *game;
 }
 
+app::GameData load_data(const std::filesystem::path& game_directory, formats::GameVersion version)
+{
+	if (version == formats::GameVersion::Original) return app::GameData(game_directory, std::nullopt);
+	const std::optional<std::filesystem::path> expansion = app::find_expansion(game_directory);
+	if (!expansion) throw std::runtime_error("The Art of Conquest was not found. It has to be installed next to Empire Earth.");
+	return app::GameData(game_directory, *expansion);
+}
+
 std::filesystem::path get_save_directory(const app::Options& options)
 {
 	return get_user_directory(options) / "saves";
@@ -243,9 +251,27 @@ private:
 	std::chrono::steady_clock::time_point last_time = std::chrono::steady_clock::now();
 };
 
-// the menu and the games that are started from it, or what the options tell; returns whether the player wants to choose another
-// installation of the game
-bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, const app::UiFonts& fonts, Shell& shell, app::Updates* updates)
+// how to go on after the data of the other version of the game was loaded
+struct Continuation
+{
+	formats::GameVersion version = formats::GameVersion::Original;
+	// those that the menu has
+	std::optional<app::SkirmishSettings> skirmish_settings;
+	bool shows_skirmish = false;
+	std::optional<std::filesystem::path> saved_game;
+	// what went wrong
+	std::string message;
+};
+
+struct PlayResult
+{
+	// whether the player wants to choose another installation of the game
+	bool wants_other_game = false;
+	std::optional<Continuation> continuation;
+};
+
+// the menu and the games that are started from it, or what the options tell
+PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, const app::UiFonts& fonts, Shell& shell, app::Updates* updates, const Continuation& continuation)
 {
 	app::Ui ui(data, renderer, fonts, keys);
 	const app::Settings settings = app::load_settings(get_settings_path(options));
@@ -260,10 +286,11 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	app::MainMenu* menu = nullptr;
 	app::GameView* game_view = nullptr;
 	// those of the last game
-	std::optional<app::SkirmishSettings> skirmish_settings;
+	std::optional<app::SkirmishSettings> skirmish_settings = continuation.skirmish_settings;
+	const bool has_expansion = app::find_expansion(data.game_directory).has_value();
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, rules, save_directory, skirmish_settings, updates);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, rules, save_directory, skirmish_settings, updates, has_expansion);
 		menu = new_menu.get();
 		game_view = nullptr;
 		viewer = std::move(new_menu);
@@ -279,17 +306,23 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		viewer = std::move(game);
 	}
 	else if (!options.model_name.empty()) viewer = std::make_unique<app::ModelViewer>(renderer, data.game_directory.string(), options.model_name);
-	else show_menu();
+	else
+	{
+		show_menu();
+		if (continuation.shows_skirmish) menu->show_skirmish();
+		if (continuation.saved_game) menu->load(*continuation.saved_game);
+		menu->show_message(continuation.message);
+	}
 	shell.restart_time();
 
-	bool wants_other_game = false;
+	PlayResult result;
 	while (shell.show(*viewer))
 	{
 		music_box.set_in_game(!menu);
 		music_box.update();
 		if (viewer->is_done())
 		{
-			wants_other_game = menu && menu->wants_other_game();
+			result.wants_other_game = menu && menu->wants_other_game();
 			if (menu || !starts_with_menu) break;
 			show_menu();
 			continue;
@@ -303,6 +336,11 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 			menu->load(std::move(*saved_game));
 		}
 		if (!menu) continue;
+		if (const std::optional<app::SkirmishSettings> other_settings = menu->get_settings_for_other_version())
+		{
+			result.continuation = Continuation{.version = other_settings->version, .skirmish_settings = other_settings, .shows_skirmish = true};
+			break;
+		}
 		const std::optional<app::SkirmishSettings> skirmish = menu->take_start();
 		const std::optional<std::filesystem::path> saved_game = menu->take_saved_game();
 		if (!skirmish && !saved_game) continue;
@@ -310,7 +348,15 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		{
 			if (skirmish) skirmish_settings = skirmish;
 			app::GameView::Start start{.save_directory = save_directory};
-			if (saved_game) start.saved_game = app::load_replay(*saved_game);
+			if (saved_game)
+			{
+				start.saved_game = app::load_replay(*saved_game);
+				if (const formats::GameVersion version = app::get_version(start.saved_game->map_name); version != data.version)
+				{
+					result.continuation = Continuation{.version = version, .skirmish_settings = skirmish_settings, .saved_game = saved_game};
+					break;
+				}
+			}
 			app::Match match = saved_game ? app::make_match(data, rules, start.saved_game->map_name) : app::make_skirmish(*skirmish, rules);
 			start.has_fog = match.has_fog;
 			std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, rules, std::move(match), std::move(start));
@@ -335,7 +381,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 	if (uses_own_keys(options)) new_settings.keys = keys.get_map();
 	if (updates) new_settings.updates_automatically = updates->is_automatic();
 	if (new_settings != settings) save_settings(new_settings, options);
-	return wants_other_game;
+	return result;
 }
 
 void run(const app::Options& options, app::Updates* updates)
@@ -361,6 +407,7 @@ void run(const app::Options& options, app::Updates* updates)
 	else directory = get_game_directory(options);
 
 	bool asks = !directory;
+	Continuation continuation{.version = app::get_version(options.map_name)};
 	while (true)
 	{
 		bool is_new = false;
@@ -380,11 +427,18 @@ void run(const app::Options& options, app::Updates* updates)
 		std::optional<app::GameRules> rules;
 		try
 		{
-			data.emplace(*directory);
+			data.emplace(load_data(*directory, continuation.version));
 			rules.emplace(*data);
 		}
 		catch (const std::exception& e)
 		{
+			if (continuation.version == formats::GameVersion::Expansion && options.map_name.empty())
+			{
+				// the game itself may still be fine
+				spdlog::error("The Art of Conquest: {}", e.what());
+				continuation = Continuation{.skirmish_settings = continuation.skirmish_settings, .message = std::string("The Art of Conquest can't be used: ") + e.what()};
+				continue;
+			}
 			if (!can_ask) throw;
 			spdlog::error("{}: {}", directory->string(), e.what());
 			message = std::string("This copy of Empire Earth can't be read: ") + e.what();
@@ -399,10 +453,12 @@ void run(const app::Options& options, app::Updates* updates)
 			settings.game_directory = directory;
 			save_settings(settings, options);
 		}
-		if (!play(options, *data, *rules, *renderer, display, keys, fonts, shell, updates)) return;
+		PlayResult result = play(options, *data, *rules, *renderer, display, keys, fonts, shell, updates, continuation);
+		if (!result.wants_other_game && !result.continuation) return;
 		renderer->clear_models();
 		renderer->clear_ui_textures();
-		asks = true;
+		asks = result.wants_other_game;
+		continuation = result.continuation ? *std::move(result.continuation) : Continuation();
 	}
 }
 
@@ -429,9 +485,9 @@ void show(const app::Options& options)
 
 int check_replay(const app::Options& options)
 {
-	const app::GameData data(get_game_directory(options));
-	const app::GameRules rules(data);
 	const sim::Replay replay = app::load_replay(*options.check_replay_path);
+	const app::GameData data = load_data(get_game_directory(options), app::get_version(replay.map_name));
+	const app::GameRules rules(data);
 	const std::optional<sim::Replay::Checkpoint> difference = sim::find_difference(app::make_setup(app::make_match(data, rules, replay.map_name), rules), replay);
 	if (difference)
 	{
@@ -469,7 +525,7 @@ void print_players(const app::GameRules& rules, const sim::World& world)
 
 void simulate(const app::Options& options)
 {
-	const app::GameData data(get_game_directory(options));
+	const app::GameData data = load_data(get_game_directory(options), app::get_version(options.map_name));
 	const app::GameRules rules(data);
 	app::Match match = app::make_match(data, rules, options.map_name);
 	sim::Recorder game(app::make_setup(match, rules), match.name);

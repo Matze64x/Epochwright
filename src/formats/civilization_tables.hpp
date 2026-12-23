@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "formats/game_version.hpp"
+
 namespace formats
 {
 // a list of objects, from db/dbunitset.dat (see docs/formats/dat.md)
@@ -21,7 +23,9 @@ struct UnitSetEntry
 	uint32_t next;
 };
 
-constexpr std::size_t bonus_count = 37;
+constexpr std::size_t original_bonus_count = 37;
+// those that only the expansion has are the powers of civilizations
+constexpr std::size_t bonus_count = 60;
 
 // what civilizations can do better with a group of units, from db/dbcivilization.dat
 struct BonusGroupEntry
@@ -66,7 +70,7 @@ struct CivilizationFile
 
 std::vector<UnitSetEntry> read_unit_set_table(std::span<const std::byte> data);
 // without the unused entries, as the files don't count them
-std::vector<BonusGroupEntry> read_bonus_table(std::span<const std::byte> data);
+std::vector<BonusGroupEntry> read_bonus_table(std::span<const std::byte> data, GameVersion version = GameVersion::Original);
 std::vector<PremadeCivilizationEntry> read_premade_civilization_table(std::span<const std::byte> data);
 CivilizationFile read_civilization(std::span<const std::byte> data);
 } // namespace formats

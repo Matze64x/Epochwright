@@ -13,6 +13,7 @@ aren't known yet:
 | dbobjects | 1948 | 1960 |
 | dbtechtree, before the count | 264 | 268 |
 | dbeffects | 68 | 88 |
+| dbcivilization | 416 | 600: 23 more bonuses, which are the powers of civilizations |
 
 In dbgraphics, dbbuttons and dbterrain, the paths of textures end with `.sst`, also if the file is a `.tga`.
 

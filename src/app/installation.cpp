@@ -83,6 +83,20 @@ std::expected<std::filesystem::path, std::string> find_game_in(const std::filesy
 	return std::unexpected("Empire Earth isn't in this folder. It is the one that contains \"Empire Earth.exe\" and \"Data\".");
 }
 
+std::optional<std::filesystem::path> find_expansion(const std::filesystem::path& game_directory)
+{
+	const std::filesystem::path directory = game_directory.has_filename() ? game_directory : game_directory.parent_path();
+	std::error_code error;
+	const std::filesystem::path absolute = std::filesystem::absolute(directory, error);
+	if (error) return std::nullopt;
+	for (const std::filesystem::path& place : {absolute.parent_path(), absolute})
+	{
+		const std::filesystem::path expansion = place / "Empire Earth - The Art of Conquest";
+		if (is_there(expansion / "Data" / "data.ssa") && is_there(expansion / "Language.dll")) return expansion;
+	}
+	return std::nullopt;
+}
+
 std::vector<std::filesystem::path> find_installations()
 {
 	std::vector<std::filesystem::path> places{".", "gamedata/Empire Earth"};

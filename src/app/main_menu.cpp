@@ -49,17 +49,27 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, OptionsWindow& options, const GameRules& rules, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates) : ui(ui), options(options), rules(rules), updates(updates), saved_games(ui, std::move(save_directory))
+MainMenu::MainMenu(Ui& ui, OptionsWindow& options, const GameRules& rules, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion) : ui(ui), options(options), rules(rules), updates(updates), has_expansion(has_expansion), saved_games(ui, std::move(save_directory))
 {
 	const uint32_t seed = std::random_device()();
 	if (last_settings)
 	{
 		settings = *last_settings;
 		settings.map.seed = seed;
+		// the games have different epochs and civilizations
+		if (settings.version != ui.get_data().version && settings.civilization >= first_civilization) settings.civilization = random_civilization;
+		settings.version = ui.get_data().version;
+		settings.epoch = std::min(settings.epoch, uint32_t(ui.get_data().epochs.size()) - 1);
 		return;
 	}
 	settings.map = {.seed = seed, .kind = MapKind::Continental, .side_length = 70, .player_count = 2};
 	settings.civilization = random_civilization;
+	settings.version = ui.get_data().version;
+}
+
+std::optional<SkirmishSettings> MainMenu::get_settings_for_other_version() const
+{
+	return settings.version == ui.get_data().version ? std::nullopt : std::optional(settings);
 }
 
 void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
@@ -282,7 +292,7 @@ void MainMenu::draw_skirmish()
 	const GameData& data = ui.get_data();
 	const float scale = Ui::get_scale();
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(860.0f * scale, 910.0f * scale);
+	const ImVec2 size(860.0f * scale, (has_expansion ? 975.0f : 910.0f) * scale);
 	ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
 	if (settings.civilization >= first_civilization)
 	{
@@ -322,6 +332,12 @@ void MainMenu::draw_skirmish()
 		}
 		ImGui::EndCombo();
 	};
+	if (has_expansion)
+	{
+		uint32_t version = uint32_t(settings.version);
+		draw_choice("Game", version, 2, [](uint32_t i) { return std::string(i == 0 ? "Empire Earth" : "The Art of Conquest"); });
+		settings.version = formats::GameVersion(version);
+	}
 	uint32_t kind = uint32_t(settings.map.kind);
 	draw_choice(data.get_text(map_type_text, "Map Type"), kind, uint32_t(map_kind_names.size()), [&](uint32_t i) { return data.get_text(map_kind_texts[i], map_kind_names[i]); });
 	settings.map.kind = MapKind(kind);

@@ -36,6 +36,7 @@ constexpr uint32_t first_civilization = 2;
 
 struct SkirmishSettings
 {
+	formats::GameVersion version = formats::GameVersion::Original;
 	RandomMapSettings map;
 	// in starting_resources
 	uint32_t resources = 0;
@@ -66,6 +67,8 @@ struct Match
 
 // what the name of a skirmish stands for; none if it is another name, a std::runtime_error if it is invalid
 std::optional<SkirmishSettings> parse_skirmish(std::string_view name);
+// whose data a match with this name needs; throws like parse_skirmish()
+formats::GameVersion get_version(std::string_view name);
 // against the computer on a random map; the human is player 1
 Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules);
 // The map of the first scenario in the campaigns with this in its name, or a skirmish if it is the name of one. Throws a

@@ -63,6 +63,19 @@ TEST_CASE("bonus groups have an amount and a price for each bonus")
 	CHECK(groups[0].bonuses[36].price == 18.0f);
 }
 
+TEST_CASE("bonus groups of the expansion also have powers")
+{
+	std::vector<std::byte> data;
+	append_u32(data, 1);
+	append_padding(data, 4 + 108);
+	for (const uint32_t value : {5850u, 4u, 171u}) append_u32(data, value);
+	for (int i = 0; i < 60; i++) append_f32(data, {float(i), 0.5f});
+	const std::vector<formats::BonusGroupEntry> groups = formats::read_bonus_table(data, formats::GameVersion::Expansion);
+	REQUIRE(groups.size() == 1);
+	CHECK(groups[0].bonuses[59].amount == 59.0f);
+	CHECK_THROWS_AS(formats::read_bonus_table(data), formats::FormatError);
+}
+
 TEST_CASE("premade civilizations have names and a period")
 {
 	std::vector<std::byte> data;
@@ -104,6 +117,6 @@ TEST_CASE("broken civilizations are rejected")
 	std::vector<std::byte> without_bonus = data;
 	append_u32(without_bonus, 64);
 	CHECK_THROWS_AS(formats::read_civilization(without_bonus), formats::FormatError);
-	append_u32(data, 64 + 38);
+	append_u32(data, 64 + 61);
 	CHECK_THROWS_AS(formats::read_civilization(data), formats::FormatError);
 }

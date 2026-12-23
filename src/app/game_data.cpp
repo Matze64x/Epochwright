@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iterator>
 #include <span>
+#include <ranges>
 #include <stdexcept>
 
 #include "formats/string_table.hpp"
@@ -24,11 +25,12 @@ std::map<uint32_t, std::string> load_strings(const std::filesystem::path& path)
 }
 } // namespace
 
-GameData::GameData(const std::filesystem::path& game_directory) : game_directory(game_directory), archive(game_directory / "Data" / "data.ssa")
+GameData::GameData(const std::filesystem::path& game_directory, const std::optional<std::filesystem::path>& expansion_directory) : game_directory(game_directory), version(expansion_directory ? formats::GameVersion::Expansion : formats::GameVersion::Original), archive(game_directory / "Data" / "data.ssa")
 {
-	objects = formats::read_object_table(read_file("db/dbobjects.dat"));
+	if (expansion_directory) archive.add(*expansion_directory / "Data" / "data.ssa");
+	objects = formats::read_object_table(read_file("db/dbobjects.dat"), version);
 	graphics = formats::read_graphics_table(read_file("db/dbgraphics.dat"));
-	epochs = formats::read_tech_tree(read_file("db/dbtechtree.dat"));
+	epochs = formats::read_tech_tree(read_file("db/dbtechtree.dat"), version);
 	families = formats::read_family_table(read_file("db/dbfamily.dat"));
 	weapon_types = formats::read_weapon_type_table(read_file("db/dbweapontohit.dat"));
 	terrains = formats::read_terrain_table(read_file("db/dbterrain.dat"));
@@ -39,12 +41,14 @@ GameData::GameData(const std::filesystem::path& game_directory) : game_directory
 	music = formats::read_music_table(read_file("db/dbmusic.dat"));
 	area_effects = formats::read_area_effect_table(read_file("db/dbareaeffect.dat"));
 	events = formats::read_event_table(read_file("db/dbevents.dat"));
-	effects = formats::read_effect_table(read_file("db/dbeffects.dat"));
+	effects = formats::read_effect_table(read_file("db/dbeffects.dat"), version);
 	unit_sets = formats::read_unit_set_table(read_file("db/dbunitset.dat"));
-	bonus_groups = formats::read_bonus_table(read_file("db/dbcivilization.dat"));
+	bonus_groups = formats::read_bonus_table(read_file("db/dbcivilization.dat"), version);
 	premade_civilizations = formats::read_premade_civilization_table(read_file("db/dbpremadecivs.dat"));
 	read_epoch_changes();
 	strings = load_strings(game_directory / "Language.dll");
+	if (!expansion_directory) return;
+	for (auto& [id, text] : load_strings(*expansion_directory / "Language.dll")) strings.insert_or_assign(id, std::move(text));
 }
 
 std::vector<std::byte> GameData::read_file(std::string_view name) const
@@ -56,9 +60,9 @@ std::vector<std::byte> GameData::read_file(std::string_view name) const
 
 void GameData::read_epoch_changes()
 {
-	constexpr std::array<std::string_view, 14> event_names{"Epoch Paleo", "Epoch Stone", "Epoch Copper", "Epoch Bronze", "Epoch Dark", "Epoch Middle Ages", "Epoch Renaissance", "Epoch Imperial", "Epoch Industrial", "Epoch Atomic - WW1", "Epoch Atomic - WW2", "Epoch Atomic - Modern", "Epoch Digital", "Epoch Nano"};
+	constexpr std::array<std::string_view, 15> event_names{"Epoch Paleo", "Epoch Stone", "Epoch Copper", "Epoch Bronze", "Epoch Dark", "Epoch Middle Ages", "Epoch Renaissance", "Epoch Imperial", "Epoch Industrial", "Epoch Atomic - WW1", "Epoch Atomic - WW2", "Epoch Atomic - Modern", "Epoch Digital", "Epoch Nano", "Epoch Space"};
 	std::map<uint32_t, EpochChanges> changes;
-	for (const std::string_view name : event_names)
+	for (const std::string_view name : event_names | std::views::take(epochs.size()))
 	{
 		const auto event = std::ranges::find(events, name, &formats::EventEntry::name);
 		if (event != events.end())

@@ -46,9 +46,9 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 {
 	if (!name.starts_with(skirmish_prefix)) return std::nullopt;
 	name.remove_prefix(skirmish_prefix.size());
-	// the teams, the fog and the civilizations were added later
+	// the teams, the fog, the civilizations and the expansion were added later
 	constexpr std::size_t min_value_count = 8;
-	std::array<uint32_t, 11> values{};
+	std::array<uint32_t, 12> values{};
 	constexpr std::size_t fog_index = 9;
 	values[fog_index] = 1;
 	for (std::size_t i = 0; i < values.size(); i++)
@@ -61,9 +61,11 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 		if (is_last != name.empty() || (!is_last && name[0] != ',')) throw std::runtime_error("The name of the skirmish is invalid");
 		if (!is_last) name.remove_prefix(1);
 	}
-	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams, has_fog, civilization] = values;
-	if (kind >= map_kind_names.size() || side_length < 30 || side_length > 200 || player_count < 2 || player_count > 8 || resources >= starting_resources.size() || epoch > 13 || difficulty > 2 || teams >= teams_names.size()) throw std::runtime_error("The name of the skirmish is invalid");
+	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams, has_fog, civilization, version] = values;
+	const uint32_t last_epoch = version == uint32_t(formats::GameVersion::Expansion) ? 14 : 13;
+	if (kind >= map_kind_names.size() || side_length < 30 || side_length > 200 || player_count < 2 || player_count > 8 || resources >= starting_resources.size() || epoch > last_epoch || version > uint32_t(formats::GameVersion::Expansion) || difficulty > 2 || teams >= teams_names.size()) throw std::runtime_error("The name of the skirmish is invalid");
 	return SkirmishSettings{
+		.version = formats::GameVersion(version),
 		.map = {.seed = seed, .kind = MapKind(kind), .side_length = side_length, .player_count = player_count},
 		.resources = resources,
 		.epoch = epoch,
@@ -75,11 +77,17 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 	};
 }
 
+formats::GameVersion get_version(std::string_view name)
+{
+	const std::optional<SkirmishSettings> skirmish = parse_skirmish(name);
+	return skirmish ? skirmish->version : formats::GameVersion::Original;
+}
+
 Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules)
 {
 	if (settings.civilization >= first_civilization + rules.civilizations.size()) throw std::runtime_error("There is no such civilization");
 	Match match;
-	match.name = std::format("{}{},{},{},{},{},{},{},{},{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.difficulty), uint32_t(settings.is_demo), uint32_t(settings.teams), uint32_t(settings.has_fog), settings.civilization);
+	match.name = std::format("{}{},{},{},{},{},{},{},{},{},{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.difficulty), uint32_t(settings.is_demo), uint32_t(settings.teams), uint32_t(settings.has_fog), settings.civilization, uint32_t(settings.version));
 	match.has_fog = settings.has_fog;
 	match.scenario = make_random_map(settings.map);
 	// nature

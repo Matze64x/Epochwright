@@ -14,7 +14,7 @@ namespace app
 namespace
 {
 // by PremadeCivilizationEntry::number, from 1
-constexpr std::array<std::string_view, 21> file_names{"babylon", "assyrian empire", "byzantine rome", "carthage", "classical greece", "kingdom of israel", "austria", "england", "franks", "kingdom of italy", "ottoman empire", "spain", "france", "germany", "great britain", "italy", "russia", "united states", "china", "novaya russia", "rebel forces"};
+constexpr std::array<std::string_view, 23> file_names{"babylon", "assyrian empire", "byzantine rome", "carthage", "classical greece", "kingdom of israel", "austria", "england", "franks", "kingdom of italy", "ottoman empire", "spain", "france", "germany", "great britain", "italy", "russia", "united states", "china", "novaya russia", "rebel forces", "japan", "korea"};
 
 struct Period
 {

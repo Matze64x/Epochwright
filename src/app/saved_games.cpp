@@ -31,7 +31,7 @@ std::string describe(const sim::Replay& replay, const GameData& data)
 	const std::optional<SkirmishSettings> skirmish = parse_skirmish(replay.map_name);
 	if (!skirmish) return std::format("{}   {}", duration, replay.map_name);
 	const uint32_t opponents = skirmish->map.player_count - 1;
-	return std::format("{}   {}, {}, from the {}", duration, map_kind_names[std::size_t(skirmish->map.kind)], skirmish->is_demo ? std::string("demo") : std::format("{} opponent{}", opponents, opponents == 1 ? "" : "s"), data.get_epoch_name(skirmish->epoch));
+	return std::format("{}   {}{}, {}, from the {}", duration, skirmish->version == formats::GameVersion::Expansion ? "The Art of Conquest, " : "", map_kind_names[std::size_t(skirmish->map.kind)], skirmish->is_demo ? std::string("demo") : std::format("{} opponent{}", opponents, opponents == 1 ? "" : "s"), data.get_epoch_name(skirmish->epoch));
 }
 
 // Windows doesn't allow everything in the names of files

@@ -161,12 +161,36 @@ std::optional<EntityId> ComputerPlayer::find_raid_target(const World& world, Vec
 	{
 		if (entities[id].is_on_map() && world.are_enemies(player, entities[id].player) && types[entities[id].type].medium != sim::Medium::Air) enemies.push_back(id);
 	}
-	const auto count_around = [&](EntityId center, Fixed distance, const auto& condition)
+	// there can be thousands, so what is counted often is sorted out first
+	std::vector<Vec2> units;
+	std::vector<Vec2> soldiers;
+	std::vector<Vec2> defenses;
+	for (const EntityId id : enemies)
 	{
-		return int64_t(std::ranges::count_if(enemies, [&](EntityId id) { return condition(entities[id]) && sim::get_length(entities[id].position - entities[center].position) <= distance; }));
+		const Entity& entity = entities[id];
+		const EntityType& type = types[entity.type];
+		if (type.speed > Fixed()) units.push_back(entity.position);
+		if (type.speed > Fixed() && type.damage > 0 && !type.is_worker) soldiers.push_back(entity.position);
+		if (roles[entity.type] == Role::AntiAir && entity.ticks_to_build == 0) defenses.push_back(entity.position);
+	}
+	const auto count_around = [](Vec2 center, Fixed distance, const std::vector<Vec2>& positions)
+	{
+		// the same as comparing the length, which is rounded down, but without a root
+		const int64_t limit = (distance.get_raw() + 1) * (distance.get_raw() + 1);
+		int64_t count = 0;
+		for (const Vec2 position : positions)
+		{
+			const int64_t x = (position.x - center.x).get_raw();
+			const int64_t y = (position.y - center.y).get_raw();
+			count += x * x + y * y < limit ? 1 : 0;
+		}
+		return count;
 	};
-	const auto is_unit = [&](const Entity& entity) { return types[entity.type].speed > Fixed(); };
-	const auto is_anti_air = [&](const Entity& entity) { return roles[entity.type] == Role::AntiAir && entity.ticks_to_build == 0; };
+	std::vector<bool> is_producer(types.size());
+	for (const Tech& tech : world.get_rules().techs)
+	{
+		for (const uint32_t producer : tech.producers) is_producer[producer] = is_producer[producer] || tech.type.has_value();
+	}
 	std::optional<EntityId> best;
 	int64_t best_score = 0;
 	for (const EntityId id : enemies)
@@ -178,7 +202,7 @@ std::optional<EntityId> ComputerPlayer::find_raid_target(const World& world, Vec
 		if (type.is_wonder) value = 40;
 		else if (type.is_building)
 		{
-			value = type.hangar_capacity > 0 ? 14 : std::ranges::any_of(world.get_rules().techs, [&](const Tech& tech) { return tech.type && std::ranges::contains(tech.producers, entity.type); }) ? 10 : 6;
+			value = type.hangar_capacity > 0 ? 14 : is_producer[entity.type] ? 10 : 6;
 			// rather something that doesn't survive it
 			uint64_t damage = 0;
 			for (const EntityId attacker : attackers)
@@ -190,15 +214,15 @@ std::optional<EntityId> ComputerPlayer::find_raid_target(const World& world, Vec
 		}
 		else
 		{
-			const int64_t group_size = count_around(id, group_distance, is_unit);
+			const int64_t group_size = count_around(entity.position, group_distance, units);
 			if (group_size < min_group_size) continue;
 			// an army is worth more than those who gather
-			const int64_t soldier_count = count_around(id, group_distance, [&](const Entity& other) { return is_unit(other) && types[other.type].damage > 0 && !types[other.type].is_worker; });
+			const int64_t soldier_count = count_around(entity.position, group_distance, soldiers);
 			value = std::min(group_size, max_group_size) + 2 * std::min(soldier_count, max_group_size);
 		}
 		int64_t score = value - (sim::get_length(entity.position - start).floor()) / cells_per_point + get_random(8);
 		// beginners don't think of that
-		if (difficulty != Difficulty::Easy && !type.is_wonder) score -= count_around(id, danger_distance, is_anti_air) * danger_weight;
+		if (difficulty != Difficulty::Easy && !type.is_wonder) score -= count_around(entity.position, danger_distance, defenses) * danger_weight;
 		if (score <= best_score) continue;
 		best = id;
 		best_score = score;

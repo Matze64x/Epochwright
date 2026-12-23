@@ -55,6 +55,8 @@ struct ModelInstance
 	// colors all of it
 	glm::vec3 tint{1.0f};
 	ModelLayer layer = ModelLayer::Normal;
+	// how far its turrets are turned, in radians
+	float turret_angle = 0.0f;
 };
 
 struct ModelView
@@ -144,6 +146,7 @@ private:
 
 	void draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, Pass pass) const;
 	// with the transforms of the parent's frames, which its parts follow
-	void add_draws(const formats::CemModel& part, std::span<const glm::mat4> parent_transforms, Model& model, Geometry& geometry) const;
+	// the first vertex of the turret that the part is on, if there is one
+	void add_draws(const formats::CemModel& part, std::span<const glm::mat4> parent_transforms, std::optional<formats::CemVertex> turret, Model& model, Geometry& geometry) const;
 };
 } // namespace render

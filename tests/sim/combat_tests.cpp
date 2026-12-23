@@ -366,3 +366,28 @@ TEST_CASE("shots do their damage when they arrive")
 		CHECK(world.get_entities()[neighbor].hit_points < 100);
 	}
 }
+
+TEST_CASE("tanks attack while they drive")
+{
+	sim::Setup setup = make_battle();
+	sim::EntityType& type = setup.rules.types[archer];
+	type.fires_on_the_move = true;
+	setup.rules.types[soldier].hit_points = 1000;
+	setup.rules.types[soldier].damage = 0;
+	const EntityId tank = add_entity(setup, archer, at(5, 10), 1);
+	const EntityId enemy = add_entity(setup, soldier, at(15, 13), 2);
+	World world(setup);
+	const auto drive = [&] { run(world, {sim::MoveCommand{.player = 1, .entities = {tank}, .target = at(30, 10)}}, 270); };
+	SECTION("on its own")
+	{
+		drive();
+		CHECK(world.get_entities()[tank].position == at(30, 10));
+		CHECK(world.get_entities()[enemy].hit_points < 1000);
+	}
+	SECTION("not if it is peaceful")
+	{
+		world.tick(std::vector<Command>{sim::StanceCommand{.player = 1, .entities = {tank}, .stance = sim::Stance::Peaceful}});
+		drive();
+		CHECK(world.get_entities()[enemy].hit_points == 1000);
+	}
+}

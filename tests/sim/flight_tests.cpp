@@ -125,9 +125,9 @@ TEST_CASE("planes never stop, and come home when their fuel runs out")
 		longest = std::max(longest, sim::get_length(get(world, aircraft).position - at(20, 40)));
 	}
 	CHECK(longest < Fixed::from_int(7));
-	REQUIRE(wait_for(world, 1500, [&] { return world.is_in_hangar(get(world, aircraft)); }));
+	REQUIRE(wait_for(world, 2500, [&] { return world.is_in_hangar(get(world, aircraft)); }));
 	CHECK(get(world, aircraft).altitude == Fixed());
-	// it got there in time, and stays
+	// and stays there
 	run(world, {}, 400);
 	CHECK(world.is_in_hangar(get(world, aircraft)));
 	CHECK(get(world, aircraft).order == Order::Idle);
@@ -213,4 +213,29 @@ TEST_CASE("aircraft carriers have a hangar as well")
 	// it goes with the ship
 	run(world, {sim::MoveCommand{.player = 1, .entities = {base}, .target = at(30, 30)}}, 400);
 	CHECK(get(world, aircraft).position == get(world, base).position);
+}
+
+TEST_CASE("a plane uses all of its fuel, and crashes without a hangar")
+{
+	sim::Setup setup = make_airfield();
+	setup.rules.types[fighter].flight_ticks = 300;
+	const EntityId aircraft = add_entity(setup, fighter, at(50, 50));
+	const std::vector<Command> move{sim::MoveCommand{.player = 1, .entities = {aircraft}, .target = at(50, 40)}};
+	SECTION("it has one")
+	{
+		add_entity(setup, airport, {Fixed::from_int(5), Fixed::from_int(5)});
+		World world(setup);
+		run(world, move, 295);
+		CHECK(!get(world, aircraft).is_going_home);
+		// much farther than its fuel lasts
+		REQUIRE(wait_for(world, 3000, [&] { return world.is_in_hangar(get(world, aircraft)); }));
+	}
+	SECTION("it has none")
+	{
+		World world(setup);
+		run(world, move, 295);
+		CHECK(get(world, aircraft).is_alive);
+		run(world, {}, 20);
+		CHECK(!get(world, aircraft).is_alive);
+	}
 }

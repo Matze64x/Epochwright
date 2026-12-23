@@ -149,9 +149,11 @@ struct EntityType
 	uint32_t family = 0;
 	uint32_t attack_class = 0;
 	Fixed sight_range;
+	// attacks who is in range while it goes where it was sent
+	bool fires_on_the_move = false;
 	// lives in hangars and never stops in the air
 	bool is_plane = false;
-	// how long it can stay there; 0 is endless
+	// How long it can stay there until it goes home, for which it always has enough; 0 is endless. Without a home, it crashes then.
 	uint32_t flight_ticks = 0;
 	// how often it can attack until it has to go back to its hangar; 0 is endless
 	uint32_t ammunition = 0;

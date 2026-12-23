@@ -73,6 +73,8 @@ struct Entity
 	Stance stance = Stance::Guard;
 	// Where it goes back to after an attack that nobody ordered.
 	std::optional<Vec2> guard_position;
+	// whom it shoots at on the way to somewhere else
+	std::optional<EntityId> aim;
 	// when it can call for help again
 	uint64_t next_alarm_tick = 0;
 	uint32_t ticks_until_attack = 0;
@@ -326,6 +328,8 @@ private:
 	void update_building(EntityId id);
 	void update_production(EntityId id);
 	bool look_for_enemy(Entity& entity, Fixed range, bool only_units = false);
+	std::optional<EntityId> find_enemy(const Entity& entity, Fixed range, bool only_units) const;
+	void fire_on_the_move(EntityId id);
 	bool can_get_in_range(const Entity& entity, const Entity& target) const;
 	void strike(Entity& attacker, EntityId target);
 	void hurt(const Entity& attacker, EntityId target_id);
@@ -346,7 +350,7 @@ private:
 	// flight.cpp
 	void update_plane(EntityId id);
 	void update_hangar(EntityId id);
-	void consider_going_home(Entity& plane);
+	void consider_going_home(EntityId id);
 	void attack_from_air(Entity& plane);
 	void take_off(Entity& plane);
 	void fly_to(Entity& plane, Vec2 target);
@@ -355,6 +359,8 @@ private:
 	void park(EntityId plane_id, EntityId hangar_id);
 	bool is_hangar_for(const Entity& plane, EntityId id) const;
 	std::optional<EntityId> find_hangar(const Entity& plane) const;
+	// even if there is no room at the moment
+	bool has_hangar(PlayerId player) const;
 
 	// movement.cpp
 	void move_group(std::span<const EntityId> group, uint32_t area, Vec2 target);

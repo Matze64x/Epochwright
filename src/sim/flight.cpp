@@ -65,6 +65,11 @@ std::optional<EntityId> World::find_hangar(const Entity& plane) const
 	return best;
 }
 
+bool World::has_hangar(PlayerId player) const
+{
+	return std::ranges::any_of(entities, [&](const Entity& entity) { return entity.is_on_map() && entity.player == player && entity.ticks_to_build == 0 && get_type(entity).hangar_capacity > 0; });
+}
+
 void World::park(EntityId plane_id, EntityId hangar_id)
 {
 	Entity& plane = entities[plane_id];
@@ -184,19 +189,25 @@ void World::fly_home(EntityId id)
 }
 
 // if it has nothing to do, or can't do it anymore
-void World::consider_going_home(Entity& plane)
+void World::consider_going_home(EntityId id)
 {
+	Entity& plane = entities[id];
 	const EntityType& type = get_type(plane);
 	const bool has_no_bombs = type.ammunition > 0 && plane.attacks_left == 0 && (plane.order == Order::Attack || plane.order == Order::AttackMove);
+	const bool has_no_fuel = type.flight_ticks > 0 && plane.flight_ticks_left == 0;
 	const std::optional<EntityId> hangar = find_hangar(plane);
 	if (!hangar)
 	{
+		// it circles until there is room
+		if (has_no_fuel && !has_hangar(plane.player))
+		{
+			remove_entity(id);
+			return;
+		}
 		// nobody gives it new ones
 		if (has_no_bombs && plane.order == Order::Attack) set_order(plane, Order::Idle);
 		return;
 	}
-	const Fixed way = get_length(entities[*hangar].position - plane.position) + Fixed::from_int(int64_t(get_type(entities[*hangar]).runway_length) * 2 + 10);
-	const bool has_no_fuel = type.flight_ticks > 0 && plane.flight_ticks_left <= uint32_t((way / type.speed).floor());
 	if (plane.order != Order::Idle && !has_no_bombs && !has_no_fuel) return;
 	// afterwards it goes on with what the player wanted, but doesn't return to where it only waited
 	if (plane.order == Order::Attack && plane.is_target_automatic)
@@ -251,7 +262,8 @@ void World::update_plane(EntityId id)
 		plane.is_going_home = plane.home.has_value();
 		plane.flight_phase = FlightPhase::Flying;
 	}
-	if (!plane.is_going_home && decides) consider_going_home(plane);
+	if (!plane.is_going_home && decides) consider_going_home(id);
+	if (!plane.is_alive) return;
 	if (plane.is_going_home)
 	{
 		fly_home(id);

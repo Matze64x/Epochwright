@@ -233,6 +233,9 @@ GameRules::GameRules(const GameData& data)
 		types_by_object_id.emplace(object.id, uint32_t(rules.types.size()));
 		sim::EntityType type = make_type(object);
 		type.auras = make_auras(object, type.medium, data);
+		const std::string_view family = object.family_index < data.families.size() ? std::string_view(data.families[object.family_index].name) : std::string_view();
+		const auto is_a = [&](std::string_view kind) { return family.starts_with(kind); };
+		type.fires_on_the_move = type.speed > sim::Fixed() && !type.is_worker && (is_a("Tank") || is_a("Mech") || is_a("Ship") || is_a("Battleship") || is_a("Submarine") || is_a("Helicopter") || object.name.contains("AA Tank") || object.name.contains("AA - Tank"));
 		if (type.improvement && *type.improvement >= data.upgrades.size()) type.improvement.reset();
 		rules.types.push_back(std::move(type));
 	}

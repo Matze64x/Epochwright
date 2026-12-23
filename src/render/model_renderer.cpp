@@ -52,8 +52,9 @@ struct GpuInstance
 	float frame_blend;
 	float brightness;
 	glm::vec3 tint;
+	float turret_angle;
 };
-static_assert(sizeof(GpuInstance) == 88);
+static_assert(sizeof(GpuInstance) == 92);
 static_assert(sizeof(formats::CemVertex) == 32);
 
 // after that many seconds everything has turned a whole number of times, as the speeds are whole degrees per second
@@ -113,7 +114,7 @@ uint32_t ModelRenderer::add_model(vkte::MemoryManager& memory_manager, const Mod
 		for (const formats::PixelImage& image : asset.texture->levels.at(0)) model.textures.push_back(add_texture(memory_manager, "model texture", image));
 	}
 	Geometry geometry;
-	add_draws(asset.model, {}, model, geometry);
+	add_draws(asset.model, {}, std::nullopt, model, geometry);
 	if (!model.draws.empty())
 	{
 		model.vertex_buffer = add_buffer(memory_manager, "model vertices", geometry.vertices, vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
@@ -172,7 +173,8 @@ void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryMan
 			.next_frame = instance.next_frame,
 			.frame_blend = instance.frame_blend,
 			.brightness = instance.brightness,
-			.tint = instance.tint
+			.tint = instance.tint,
+			.turret_angle = instance.turret_angle
 		};
 	}
 	memory_manager.get_buffer(instance_buffers[engine.get_current_frame()].handle).update_data(instances);
@@ -236,7 +238,7 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 	}
 }
 
-void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm::mat4> parent_transforms, Model& model, Geometry& geometry) const
+void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm::mat4> parent_transforms, std::optional<formats::CemVertex> turret, Model& model, Geometry& geometry) const
 {
 	std::vector<glm::mat4> transforms;
 	for (std::size_t i = 0; i < part.frames.size(); i++)
@@ -244,14 +246,16 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 		// the whole model's are the identity
 		transforms.push_back(parent_transforms.empty() ? glm::mat4(1.0f) : parent_transforms[i % parent_transforms.size()] * glm::transpose(glm::make_mat4(part.frames[i].transform.data())));
 	}
+	const auto to_array = [](glm::vec3 v) { return formats::CemVector{v.x, v.y, v.z}; };
+	if (!turret && part.name.starts_with("turret") && !transforms.empty()) turret = formats::CemVertex{.position = to_array(glm::vec3(transforms[0][3])), .normal = {0.0f, 0.0f, 1.0f}, .texture_coordinates = {0.0f, 1.0f}};
 	if (!part.levels.empty() && !part.frames.empty())
 	{
 		const uint32_t first_index = uint32_t(geometry.indices.size());
 		geometry.indices.insert(geometry.indices.end(), part.levels[0].begin(), part.levels[0].end());
-		const auto to_array = [](glm::vec3 v) { return formats::CemVector{v.x, v.y, v.z}; };
 		// around its own third axis
 		const glm::vec3 axis(transforms[0][2]);
-		geometry.vertices.push_back({.position = to_array(glm::vec3(transforms[0][3])), .normal = to_array(axis / std::max(glm::length(axis), 1e-6f)), .texture_coordinates = {get_turn_speed(part.name), 0.0f}});
+		if (turret) geometry.vertices.push_back(*turret);
+		else geometry.vertices.push_back({.position = to_array(glm::vec3(transforms[0][3])), .normal = to_array(axis / std::max(glm::length(axis), 1e-6f)), .texture_coordinates = {get_turn_speed(part.name), 0.0f}});
 		const uint32_t first_vertex = uint32_t(geometry.vertices.size());
 		for (std::size_t i = 0; i < part.frames.size(); i++)
 		{
@@ -279,6 +283,6 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 			});
 		}
 	}
-	for (const formats::CemModel& child : part.parts) add_draws(child, transforms, model, geometry);
+	for (const formats::CemModel& child : part.parts) add_draws(child, transforms, turret, model, geometry);
 }
 } // namespace render

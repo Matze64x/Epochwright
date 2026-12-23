@@ -60,6 +60,7 @@ void World::set_order(Entity& entity, Order order, EntityId target)
 	entity.target = target;
 	entity.is_target_automatic = false;
 	entity.guard_position.reset();
+	entity.aim.reset();
 	entity.attack_move_destination.reset();
 	entity.work_ticks = 0;
 	entity.next_path_tick = 0;
@@ -91,7 +92,8 @@ void World::update_unit(EntityId id)
 		if (looks_around && !type.is_worker) look_for_enemy(entity, get_look_range(entity));
 		break;
 	case Order::Move:
-		if (!entity.is_moving) entity.order = Order::Idle;
+		if (!entity.is_moving) set_order(entity, Order::Idle);
+		else if (type.fires_on_the_move && type.damage > 0) fire_on_the_move(id);
 		break;
 	case Order::AttackMove:
 		if (!entity.is_moving) set_order(entity, Order::Idle);
@@ -529,10 +531,10 @@ void World::update_production(EntityId id)
 	entities[id].queue_ticks = 0;
 }
 
-bool World::look_for_enemy(Entity& entity, Fixed range, bool only_units)
+std::optional<EntityId> World::find_enemy(const Entity& entity, Fixed range, bool only_units) const
 {
-	if (get_type(entity).ammunition > 0 && entity.attacks_left == 0) return false;
-	if (!has_free_hand(entity) && entity.stance == Stance::Peaceful) return false;
+	if (get_type(entity).ammunition > 0 && entity.attacks_left == 0) return std::nullopt;
+	if (!has_free_hand(entity) && entity.stance == Stance::Peaceful) return std::nullopt;
 	const Fixed sight = get_type(entity).sight_range;
 	const bool needs_help = range > sight && get_type(entity).speed > Fixed();
 	std::optional<EntityId> best;
@@ -563,9 +565,24 @@ bool World::look_for_enemy(Entity& entity, Fixed range, bool only_units)
 	{
 		for (const EntityId id : buildings) visit(id);
 	}
-	if (!best) return false;
-	attack_on_its_own(entity, *best);
-	return true;
+	return best;
+}
+
+bool World::look_for_enemy(Entity& entity, Fixed range, bool only_units)
+{
+	const std::optional<EntityId> enemy = find_enemy(entity, range, only_units);
+	if (enemy) attack_on_its_own(entity, *enemy);
+	return enemy.has_value();
+}
+
+void World::fire_on_the_move(EntityId id)
+{
+	Entity& entity = entities[id];
+	const EntityType& type = get_type(entity);
+	const auto is_in_range = [&](const Entity& target) { return get_distance(entity, target) <= type.attack_range + type.radius + get_type(target).radius; };
+	if (entity.aim && (!can_attack(entity, entities[*entity.aim]) || !is_in_range(entities[*entity.aim]))) entity.aim.reset();
+	if ((tick_count + id) % ticks_between_looks == 0) entity.aim = find_enemy(entity, type.attack_range, false);
+	if (entity.aim && entity.ticks_until_attack == 0) strike(entity, *entity.aim);
 }
 
 bool World::can_attack(const Entity& attacker, const Entity& target) const

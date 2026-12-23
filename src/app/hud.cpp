@@ -337,6 +337,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	if (type.is_plane && entity.player == state.player)
 	{
 		if (state.world.is_in_hangar(entity)) add_line("In the hangar. Right-click on the map to send it there.", dim_text_color);
+		else if (entity.flight_ticks_left == 0) add_line("Out of fuel, returns on its reserve", dim_text_color);
 		else add_line(std::format("Fuel for {} seconds", entity.flight_ticks_left / uint32_t(sim::ticks_per_second)), dim_text_color);
 	}
 	if (type.max_workers > 0 && entity.ticks_to_build == 0) add_line(std::format("Workers {} / {}", state.world.count_workers(state.selection[0]), type.max_workers), dim_text_color);

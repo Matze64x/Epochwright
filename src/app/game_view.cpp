@@ -808,6 +808,26 @@ void GameView::lean(const sim::Entity& plane, std::size_t id, float seconds, glm
 	transform = glm::rotate(transform, angles.y, glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
+// towards its target, or back to the front
+float GameView::turn_turret(const sim::Entity& entity, std::size_t id, float seconds)
+{
+	constexpr float radians_per_second = 2.5f;
+	constexpr float full_turn = glm::two_pi<float>();
+	const std::optional<sim::EntityId> target = entity.order == sim::Order::Attack ? std::optional(entity.target) : entity.aim;
+	float goal = 0.0f;
+	if (target)
+	{
+		const glm::vec2 way = to_vec2(get_world().get_entities()[*target].position - entity.position);
+		const glm::vec2 facing = to_vec2(entity.facing);
+		if (glm::length(way) > 0.01f) goal = std::atan2(facing.x * way.y - facing.y * way.x, glm::dot(facing, way));
+	}
+	float& angle = turret_angles[id];
+	// the short way around
+	const float difference = std::remainder(goal - angle, full_turn);
+	angle += std::clamp(difference, -radians_per_second * seconds, radians_per_second * seconds);
+	return angle;
+}
+
 void GameView::update_instances(float seconds)
 {
 	instances.clear();
@@ -861,6 +881,7 @@ void GameView::update_instances(float seconds)
 			// the models look along their second axis
 			instance.transform = glm::mat4(glm::vec4(facing.y, -facing.x, 0.0f, 0.0f), glm::vec4(facing, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(get_position(entity), 1.0f));
 			if (type.is_plane) lean(entity, i, seconds, instance.transform);
+			if (type.fires_on_the_move) instance.turret_angle = turn_turret(entity, i, seconds);
 			if (is_submarine(entity))
 			{
 				// not into the ground, where it is shallow

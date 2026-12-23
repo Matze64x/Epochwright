@@ -127,7 +127,7 @@ private:
 	void remove_rubble(const sim::World& world);
 	Hit find_hit(const sim::EntityType& attacker_type, const sim::EntityType& target_type) const;
 	void show_hit(const Hit& hit, glm::vec3 position);
-	// where a vehicle shoots from, one of them if it has several guns
+	// where a unit shoots from, one of them if it has several guns
 	std::optional<render::Muzzle> find_muzzle(const sim::EntityType& type, const DrawnEntity& drawn);
 	void show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position);
 	// what is badly damaged

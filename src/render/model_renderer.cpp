@@ -129,7 +129,7 @@ std::vector<Muzzle> ModelRenderer::find_muzzles(const ModelInstance& instance) c
 	std::vector<Muzzle> muzzles;
 	for (const Model::Muzzle& muzzle : models[instance.model_index].muzzles)
 	{
-		glm::vec3 position = muzzle.position;
+		glm::vec3 position = glm::mix(muzzle.positions[instance.frame % muzzle.positions.size()], muzzle.positions[instance.next_frame % muzzle.positions.size()], instance.frame_blend);
 		glm::vec3 direction(0.0f, 1.0f, 0.0f);
 		if (muzzle.turret_position)
 		{
@@ -318,8 +318,9 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 	for (std::size_t i = 0; i < part.attachment_point_names.size() && !transforms.empty(); i++)
 	{
 		if (!part.attachment_point_names[i].starts_with("weapon_mount")) continue;
-		model.muzzles.push_back({.position = glm::vec3(transforms[0] * glm::vec4(glm::make_vec3(part.frames[0].attachment_points[i].data()), 1.0f)), .turret_position = std::nullopt});
-		if (is_on_turret) model.muzzles.back().turret_position = turret ? glm::make_vec3(turret->position.data()) : glm::vec3(transforms[0][3]);
+		Model::Muzzle& muzzle = model.muzzles.emplace_back();
+		for (std::size_t j = 0; j < part.frames.size(); j++) muzzle.positions.push_back(glm::vec3(transforms[j] * glm::vec4(glm::make_vec3(part.frames[j].attachment_points[i].data()), 1.0f)));
+		if (is_on_turret) muzzle.turret_position = turret ? glm::make_vec3(turret->position.data()) : glm::vec3(transforms[0][3]);
 	}
 	if (!turret && part.name.starts_with("turret") && !transforms.empty()) turret = formats::CemVertex{.position = to_array(glm::vec3(transforms[0][3])), .normal = {0.0f, 0.0f, 1.0f}, .texture_coordinates = {0.0f, 1.0f}};
 	if (!part.levels.empty() && !part.frames.empty())

@@ -19,6 +19,23 @@ constexpr glm::vec4 fire_light(1.0f, 0.75f, 0.4f, 1.0f);
 constexpr glm::vec4 dark_smoke(0.2f, 0.19f, 0.18f, 0.75f);
 constexpr glm::vec4 dust(0.62f, 0.54f, 0.43f, 0.7f);
 
+// The beam is upright in its image, but particles go to the right. Its ends are faded, which would be much too long in a stretched one.
+formats::PixelImage make_beam(const formats::PixelImage& image)
+{
+	const uint32_t end_length = image.height / 5;
+	formats::PixelImage result{.width = image.height - 2 * end_length, .height = image.width, .has_alpha = image.has_alpha, .pixels = {}};
+	result.pixels.reserve(image.pixels.size());
+	for (uint32_t y = 0; y < result.height; y++)
+	{
+		for (uint32_t x = 0; x < result.width; x++)
+		{
+			const auto pixel = image.pixels.begin() + std::ptrdiff_t((std::size_t(x + end_length) * image.width + y) * 4);
+			result.pixels.insert(result.pixels.end(), pixel, pixel + 4);
+		}
+	}
+	return result;
+}
+
 glm::vec4 fade(glm::vec4 color)
 {
 	return {glm::vec3(color), 0.0f};
@@ -28,7 +45,7 @@ glm::vec4 fade(glm::vec4 color)
 ParticleEffects::ParticleEffects(const GameData& data, render::Renderer& renderer)
 {
 	// by Sprite
-	constexpr std::array<const char*, std::size_t(Sprite::Count)> names{"sfx_muzzle1", "sfx_light_glow", "sfx_fiery explosion", "sfx_smokepuff", "sfx_sparks1", "sfx_fire1", "sfx_shockwave"};
+	constexpr std::array<const char*, std::size_t(Sprite::Count)> names{"sfx_muzzle1", "sfx_light_glow", "sfx_fiery explosion", "sfx_smokepuff", "sfx_sparks1", "sfx_fire1", "sfx_shockwave", "fx_laser_00t"};
 	renderer.clear_particle_images();
 	for (std::size_t i = 0; i < names.size(); i++)
 	{
@@ -36,7 +53,7 @@ ParticleEffects::ParticleEffects(const GameData& data, render::Renderer& rendere
 		if (!entry) continue;
 		for (const formats::PixelImage& image : formats::read_sst(data.archive.read(*entry)).levels.at(0))
 		{
-			const uint32_t index = renderer.add_particle_image(image);
+			const uint32_t index = renderer.add_particle_image(Sprite(i) == Sprite::Laser ? make_beam(image) : image);
 			if (images[i].count++ == 0) images[i].first = index;
 		}
 	}
@@ -64,10 +81,13 @@ void ParticleEffects::add_muzzle_flash(glm::vec3 position, glm::vec3 direction, 
 	for (int i = 0; i < 2; i++) add({.sprite = Sprite::Smoke, .position = position + direction * size * (0.5f + float(i) * 0.6f), .velocity = direction * size * 1.5f + glm::vec3(0.0f, 0.0f, 0.15f), .delay = 0.04f, .duration = get_random(0.5f, 1.0f), .radius = {size * 0.3f, size * 0.9f}, .color = smoke, .last_color = fade(smoke), .rotation = get_random(0.0f, full_turn), .spin = get_random(-0.6f, 0.6f)});
 }
 
-void ParticleEffects::add_laser_flash(glm::vec3 position, float size)
+void ParticleEffects::add_laser(glm::vec3 start, glm::vec3 end, float size)
 {
+	const float length = glm::length(end - start);
+	if (length < 0.01f) return;
+	add({.sprite = Sprite::Laser, .position = (start + end) / 2.0f, .duration = 0.25f, .radius = {size * 0.4f, size * 0.25f}, .last_color = glm::vec4(1.0f, 1.0f, 1.0f, 0.0f), .facing = render::Particle::Facing::Direction, .direction = (end - start) / length, .length = length, .is_glowing = true});
 	const glm::vec4 light(0.45f, 0.75f, 1.0f, 0.9f);
-	add({.sprite = Sprite::Glow, .position = position, .duration = 0.18f, .radius = {size * 1.2f, size * 0.4f}, .color = light, .last_color = fade(light), .is_glowing = true});
+	for (const glm::vec3 position : {start, end}) add({.sprite = Sprite::Glow, .position = position, .duration = 0.18f, .radius = {size * 1.2f, size * 0.4f}, .color = light, .last_color = fade(light), .is_glowing = true});
 }
 
 void ParticleEffects::add_sparks(glm::vec3 position, float size)
@@ -171,12 +191,14 @@ void ParticleEffects::update(float seconds)
 		const float part = particle.age / particle.duration;
 		glm::vec4 color = glm::mix(particle.color, particle.last_color, part);
 		if (!particle.is_glowing) color.a *= std::min(part / fade_in, 1.0f);
+		const float radius = glm::mix(particle.radius.x, particle.radius.y, std::sqrt(part));
 		const Images& sprite = images[std::size_t(particle.sprite)];
 		particles.push_back({
 			.position = particle.position,
-			.radius = glm::mix(particle.radius.x, particle.radius.y, std::sqrt(part)),
+			.radius = radius,
 			.facing = particle.facing,
 			.direction = particle.direction,
+			.stretch = particle.length > 0.0f ? particle.length / (2.0f * radius) : 1.0f,
 			.rotation = particle.rotation + particle.spin * particle.age,
 			.color = color,
 			.image = sprite.first + std::min(uint32_t(part * float(sprite.count)), sprite.count - 1),

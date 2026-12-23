@@ -178,9 +178,7 @@ void BattleEffects::show_hit(const Hit& hit, glm::vec3 position)
 
 std::optional<render::Muzzle> BattleEffects::find_muzzle(const sim::EntityType& type, const DrawnEntity& drawn)
 {
-	// soldiers move theirs with their animations
-	const bool is_soldier = drawn.graphics->animations[std::size_t(Animator::Action::Death)].seconds_per_frame > 0.0f;
-	if (is_soldier || type.speed == sim::Fixed()) return std::nullopt;
+	if (type.speed == sim::Fixed()) return std::nullopt;
 	const std::vector<render::Muzzle> muzzles = renderer.find_muzzles(drawn.instance);
 	if (muzzles.empty()) return std::nullopt;
 	return muzzles[std::min(std::size_t(particles.get_random() * float(muzzles.size())), muzzles.size() - 1)];
@@ -202,12 +200,12 @@ void BattleEffects::show_shot(const sim::Entity& attacker, const sim::World& wor
 	const float size = (is_soldier ? 0.16f : 0.34f) * (type.splash_radius > sim::Fixed() ? 1.4f : 1.0f);
 	if (const std::optional<render::Muzzle> muzzle = find_muzzle(type, drawn))
 	{
-		if (is_laser) particles.add_laser_flash(muzzle->position, size);
-		else particles.add_muzzle_flash(muzzle->position, muzzle->direction, size);
+		if (is_laser) particles.add_laser(muzzle->position, target_position, size);
+		else particles.add_muzzle_flash(muzzle->position, is_soldier ? direction : muzzle->direction, size);
 		return;
 	}
 	const float reach = type.size > 0 ? float(type.size) * 0.3f : to_float(type.radius) * 0.9f;
-	if (is_laser) particles.add_laser_flash(position + direction * reach, size);
+	if (is_laser) particles.add_laser(position + direction * reach, target_position, size);
 	else particles.add_muzzle_flash(position + direction * reach, direction, size);
 }
 

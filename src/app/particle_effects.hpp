@@ -22,7 +22,8 @@ public:
 	ParticleEffects(const GameData& data, render::Renderer& renderer);
 
 	void add_muzzle_flash(glm::vec3 position, glm::vec3 direction, float size);
-	void add_laser_flash(glm::vec3 position, float size);
+	// the beam and the light at both ends
+	void add_laser(glm::vec3 start, glm::vec3 end, float size);
 	// where something without explosives hits
 	void add_sparks(glm::vec3 position, float size);
 	void add_dust(glm::vec3 position, float size);
@@ -52,6 +53,7 @@ private:
 		Sparks,
 		Fire,
 		Shockwave,
+		Laser,
 		Count
 	};
 	struct Images
@@ -77,6 +79,7 @@ private:
 		float spin = 0.0f;
 		render::Particle::Facing facing = render::Particle::Facing::Viewer;
 		glm::vec3 direction{1.0f, 0.0f, 0.0f};
+		float length = 0.0f;
 		bool is_glowing = false;
 		float age = 0.0f;
 	};

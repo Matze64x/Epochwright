@@ -121,7 +121,7 @@ void ParticleRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& mem
 		const float cosine = std::cos(particle->rotation) * particle->radius;
 		const float sine = std::sin(particle->rotation) * particle->radius;
 		const vkte::ImageHandle image = images.at(particle->image);
-		gpu_particles.push_back({.center = particle->position, .right = right * cosine + up * sine, .up = up * cosine - right * sine, .color = particle->color, .image_id = image.id, .image_generation = image.generation, .view_direction = -view_forward, .depth_offset = particle->facing == Particle::Facing::Viewer ? particle->radius : 0.0f});
+		gpu_particles.push_back({.center = particle->position, .right = (right * cosine + up * sine) * particle->stretch, .up = up * cosine - right * sine, .color = particle->color, .image_id = image.id, .image_generation = image.generation, .view_direction = -view_forward, .depth_offset = particle->facing == Particle::Facing::Viewer ? particle->radius : 0.0f});
 	}
 	const vkte::BufferHandle buffer = buffers[engine.get_current_frame()].handle;
 	memory_manager.get_buffer(buffer).update_data(gpu_particles);

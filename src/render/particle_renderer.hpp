@@ -40,6 +40,8 @@ struct Particle
 	Facing facing = Facing::Viewer;
 	// of length 1
 	glm::vec3 direction{1.0f, 0.0f, 0.0f};
+	// how much longer it is that way than across
+	float stretch = 1.0f;
 	// in the plane of the image, in radians
 	float rotation = 0.0f;
 	glm::vec4 color{1.0f};

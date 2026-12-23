@@ -92,7 +92,7 @@ public:
 
 	// returns what ModelInstance::model_index refers to
 	uint32_t add_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset);
-	// in the first pose; empty if the model doesn't tell
+	// in its pose; empty if the model doesn't tell
 	std::vector<Muzzle> find_muzzles(const ModelInstance& instance) const;
 	// their resources live on until no frame uses them
 	void clear_models(vkte::MemoryManager& memory_manager);
@@ -140,7 +140,8 @@ private:
 	{
 		struct Muzzle
 		{
-			glm::vec3 position;
+			// by frame
+			std::vector<glm::vec3> positions;
 			// if it is on one, around which it turns
 			std::optional<glm::vec3> turret_position;
 		};

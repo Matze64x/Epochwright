@@ -182,8 +182,10 @@ struct EntityType
 	bool converts = false;
 	// raises the morale around town centers
 	bool is_house = false;
-	// lets only friends pass; is no obstacle, as ways lead through it
+	// A gate takes up four of its cells: a tower at each end and a passage between them for friends, unless it is locked.
 	bool is_gate = false;
+	// can become a part of a gate
+	bool is_wall = false;
 	// how many units on land it can carry
 	uint32_t capacity = 0;
 	// whoever keeps one long enough wins

@@ -114,16 +114,18 @@ void World::execute(const BuildCommand& command)
 	if (command.tech >= rules.techs.size() || command.player >= players.size()) return;
 	const Tech& tech = rules.techs[command.tech];
 	if (!tech.type || !rules.types[*tech.type].is_building || !can_afford(command.player, get_costs(command.player, tech))) return;
-	const Vec2 position = align_building(rules.types[*tech.type], clamp_to_map(grid, command.position));
-	if (!grid.find_cell(position) || !can_build_at(rules.types[*tech.type], position)) return;
+	const EntityType& type = rules.types[*tech.type];
+	const Vec2 position = align_building(type, clamp_to_map(grid, command.position));
+	if (!grid.find_cell(position) || !(type.is_gate ? can_build_gate(command.player, type, position, command.direction) : can_build_at(type, position))) return;
 	std::vector<EntityId> workers = select_entities(command.player, command.entities);
 	std::erase_if(workers, [&](EntityId id) { return !get_type(entities[id]).is_worker || !is_available(command.player, tech, entities[id].type) || !can_reach(entities[id], position, rules.types[*tech.type].size); });
 	if (workers.empty()) return;
 	pay(command.player, get_costs(command.player, tech));
-	const EntityId id = add_entity(*tech.type, command.player, position, {Fixed::from_int(1), Fixed()});
+	const EntityId id = type.is_gate ? add_gate(*tech.type, command.player, position, command.direction) : add_entity(*tech.type, command.player, position, {Fixed::from_int(1), Fixed()});
 	entities[id].total_ticks_to_build = std::max(get_ticks(command.player, tech), 1u);
 	entities[id].ticks_to_build = entities[id].total_ticks_to_build;
 	entities[id].hit_points = 1;
+	update_gate(id);
 	for (const EntityId worker : workers) set_order(entities[worker], Order::Build, id);
 }
 
@@ -267,6 +269,11 @@ void World::execute(const CheatCommand& command)
 		if (type.is_building)
 		{
 			position = align_building(type, position);
+			if (type.is_gate)
+			{
+				if (can_build_gate(command.target, type, position, 0)) add_gate(command.value, command.target, position, 0);
+				return;
+			}
 			if (!grid.find_cell(position) || !can_build_at(type, position)) return;
 		}
 		else if (type.medium != Medium::Air)

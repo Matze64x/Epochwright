@@ -6,6 +6,7 @@ add_library(sim STATIC
 	flight.cpp
 	formation.cpp
 	formation.hpp
+	gates.cpp
 	hash.hpp
 	movement.cpp
 	nav_grid.cpp

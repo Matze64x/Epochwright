@@ -350,6 +350,7 @@ void World::update_construction(EntityId id)
 			entity.work_ticks = entity.work_ticks % total + 1;
 			building.hit_points = std::min(building.hit_points + get_part(entity.work_ticks) - get_part(entity.work_ticks - 1), type.hit_points);
 		}
+		update_gate(entity.target);
 		return;
 	}
 	// what to do next
@@ -647,7 +648,17 @@ void World::land(const Shot& shot)
 	};
 	for (const EntityId id : movable_entities) visit(id);
 	for (const EntityId id : buildings) visit(id);
-	for (const EntityId id : hit) hurt(attacker, id);
+	// the parts of a gate share their hit points
+	std::vector<EntityId> hit_gates;
+	for (const EntityId id : hit)
+	{
+		if (const std::optional<EntityId> gate = entities[id].gate_group)
+		{
+			if (std::ranges::contains(hit_gates, *gate)) continue;
+			hit_gates.push_back(*gate);
+		}
+		hurt(attacker, id);
+	}
 }
 
 void World::hurt(const Entity& attacker, EntityId target_id)
@@ -674,6 +685,7 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 		return;
 	}
 	target.hit_points -= taken;
+	update_gate(target_id);
 	// Whoever has nothing better to do defends itself. Workers go on.
 	const EntityId attacker_id = EntityId(&attacker - entities.data());
 	if (attacker.is_on_map() && tick_count >= target.next_alarm_tick)
@@ -848,7 +860,7 @@ bool World::approach_work(Entity& entity, const Entity& target)
 	const EntityType& target_type = get_type(target);
 	const Fixed distance = get_distance(entity, target) - get_type(entity).radius - (target_type.size > 0 ? Fixed() : target_type.radius);
 	// farms are worked on from within
-	const bool is_field = target_type.size > 0 && !target_type.is_obstacle;
+	const bool is_field = target_type.size > 0 && !target_type.is_obstacle && !target_type.is_gate;
 	const Fixed inside = -get_type(entity).radius;
 	if (!entity.is_moving && distance <= (is_field ? inside : max_contact_range)) return true;
 	const bool has_tried = entity.is_moving ? entity.ticks_since_closest > ticks_until_crowded : entity.approach_attempts > 0;
@@ -868,7 +880,7 @@ Vec2 World::find_place_next_to(const Entity& entity, const Entity& target) const
 	if (!start) return target.position;
 	const uint32_t area = grid.get_area(*start);
 	const int64_t size = get_type(target).size;
-	const bool is_obstacle = get_type(target).is_obstacle;
+	const bool is_obstacle = get_type(target).is_obstacle || get_type(target).is_gate;
 	const Vec2 corner = get_first_cell(target.position, uint32_t(size));
 	const int64_t first_x = corner.x.floor();
 	const int64_t first_y = corner.y.floor();

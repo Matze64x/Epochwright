@@ -334,6 +334,11 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 			}
 		}
 		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) place_building(is_shift_down);
+		else if (is_placing_gate() && event_handler.was_key_pressed(vkte::Key::R))
+		{
+			const std::optional<GatePlace> gate = find_gate_place();
+			gate_direction = ((gate ? gate->direction : 0) + 1) % sim::World::gate_direction_count;
+		}
 		return;
 	}
 	if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) selection_start = mouse_position;
@@ -482,12 +487,57 @@ std::optional<sim::Vec2> GameView::find_building_place() const
 {
 	const std::optional<glm::vec2> ground = find_ground(mouse_position);
 	if (!ground || !building_tech) return std::nullopt;
+	if (is_placing_gate())
+	{
+		const std::optional<GatePlace> gate = find_gate_place();
+		return gate ? std::optional(gate->position) : std::nullopt;
+	}
 	return sim::World::align_building(rules.rules.types[*rules.rules.techs[*building_tech].type], to_sim(*ground));
 }
 
 bool GameView::is_placing_wall() const
 {
 	return building_tech && ui.get_data().objects[*rules.rules.techs[*building_tech].type].name.contains("Wall");
+}
+
+bool GameView::is_placing_gate() const
+{
+	return building_tech && rules.rules.types[*rules.rules.techs[*building_tech].type].is_gate;
+}
+
+// where it fits best into the walls around the mouse
+std::optional<GameView::GatePlace> GameView::find_gate_place() const
+{
+	const std::optional<glm::vec2> ground = find_ground(mouse_position);
+	if (!ground) return std::nullopt;
+	const sim::EntityType& type = rules.rules.types[*rules.rules.techs[*building_tech].type];
+	const sim::Vec2 mouse_cell = sim::World::align_building(type, to_sim(*ground));
+	const auto has_wall = [&](sim::Vec2 cell)
+	{
+		const int64_t x = cell.x.floor();
+		const int64_t y = cell.y.floor();
+		return x >= 0 && y >= 0 && x < terrain.size && y < terrain.size && wall_cells[std::size_t(y) * terrain.size + std::size_t(x)];
+	};
+	std::optional<GatePlace> best;
+	int highest_score = -1;
+	for (uint32_t direction = 0; direction < sim::World::gate_direction_count; direction++)
+	{
+		if (gate_direction && direction != *gate_direction) continue;
+		const sim::Vec2 step = sim::World::get_gate_cells({}, direction)[1];
+		// the mouse is in the passage if possible
+		for (const int64_t offset : {1, 2, 0, 3})
+		{
+			const sim::Vec2 position = mouse_cell - step * sim::Fixed::from_int(offset);
+			int score = get_world().can_build_gate(get_player(), type, position, direction) ? 100 : 0;
+			for (const sim::Vec2 cell : sim::World::get_gate_cells(position, direction)) score += has_wall(cell) ? 2 : 0;
+			score += has_wall(position - step) ? 1 : 0;
+			score += has_wall(position + step * sim::Fixed::from_int(int64_t(sim::World::gate_length))) ? 1 : 0;
+			if (score <= highest_score) continue;
+			highest_score = score;
+			best = GatePlace{.position = position, .direction = direction};
+		}
+	}
+	return best;
 }
 
 std::vector<sim::Vec2> GameView::find_wall_places() const
@@ -529,8 +579,11 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 	sim::Resources costs = world.get_costs(get_player(), tech);
 	for (uint32_t& cost : costs) cost *= earlier_count + 1;
 	if (!world.can_afford(get_player(), costs)) return describe_missing(world.get_players()[get_player()].resources, costs);
-	if (!fog.is_explored(uint32_t(place.x.floor()), uint32_t(place.y.floor()))) return "Nobody has been there yet";
-	if (!world.can_build_at(type, place)) return type.medium == sim::Medium::Water ? "It has to be in the water, next to the coast" : "There is no room for it";
+	const std::optional<GatePlace> gate = type.is_gate ? find_gate_place() : std::nullopt;
+	const auto is_unknown = [&](sim::Vec2 cell) { return !world.get_grid().find_cell(cell) || !fog.is_explored(uint32_t(cell.x.floor()), uint32_t(cell.y.floor())); };
+	if (is_unknown(place)) return "Nobody has been there yet";
+	if (type.is_gate && gate && !world.can_build_gate(get_player(), type, place, gate->direction)) return "There is no room for it. R turns it.";
+	if (!type.is_gate && !world.can_build_at(type, place)) return type.medium == sim::Medium::Water ? "It has to be in the water, next to the coast" : "There is no room for it";
 	if (std::ranges::none_of(selection, [&](sim::EntityId id) { return world.can_reach(world.get_entities()[id], place, type.size); })) return "Nobody can get there";
 	return std::nullopt;
 }
@@ -539,6 +592,7 @@ void GameView::stop_placing()
 {
 	building_tech.reset();
 	wall_start.reset();
+	gate_direction.reset();
 }
 
 void GameView::find_walls()
@@ -573,6 +627,14 @@ std::pair<uint32_t, float> GameView::get_wall_look(int64_t x, int64_t y) const
 	return {connector_look, 0.0f};
 }
 
+std::pair<uint32_t, float> GameView::get_gate_look(sim::Vec2 facing, bool is_tower)
+{
+	const glm::vec2 way = to_vec2(facing);
+	const bool is_diagonal = std::abs(way.x) > 0.1f && std::abs(way.y) > 0.1f;
+	// nothing can be seen of what is between the towers but their doors
+	return {!is_tower ? 11 : is_diagonal ? 10 : 9, glm::degrees(std::atan2(-way.x, way.y))};
+}
+
 void GameView::place_building(bool keeps_going)
 {
 	const std::optional<sim::Vec2> place = find_building_place();
@@ -583,8 +645,8 @@ void GameView::place_building(bool keeps_going)
 		return;
 	}
 	confirm(to_vec2(*place), Pointer::Build);
-	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place});
-	if (!keeps_going) building_tech.reset();
+	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place, .direction = is_placing_gate() ? find_gate_place()->direction : 0});
+	if (!keeps_going) stop_placing();
 }
 
 void GameView::resume(const sim::Replay& saved_game)
@@ -864,6 +926,7 @@ void GameView::update_instances(float seconds)
 			std::tie(look, wall_angle) = get_wall_look(entity.position.x.floor(), entity.position.y.floor());
 			// it has no connector
 			if (type.is_gate && look == 11) look = 9;
+			if (type.is_gate && entity.gate_group) std::tie(look, wall_angle) = get_gate_look(entity.facing, entity.is_gate_tower);
 		}
 		const std::optional<uint32_t> epoch = get_epoch(entity.player);
 		const std::optional<uint32_t> model = models.find(entity.type, look, epoch);
@@ -895,6 +958,15 @@ void GameView::update_instances(float seconds)
 		{
 			instance.transform = glm::translate(glm::mat4(1.0f), get_position(entity));
 			if (is_new_wall) instance.transform = glm::rotate(instance.transform, glm::radians(wall_angle), glm::vec3(0.0f, 0.0f, 1.0f));
+		}
+		if (type.is_gate && entity.is_gate_tower)
+		{
+			constexpr float open_depth = 0.75f;
+			constexpr float depth_per_second = 1.2f;
+			float& depth = door_depths[i];
+			const float goal = world.is_gate_open(entity) ? open_depth : 0.0f;
+			depth += std::clamp(goal - depth, -depth_per_second * seconds, depth_per_second * seconds);
+			instance.door_depth = depth;
 		}
 		if (type.speed == sim::Fixed())
 		{
@@ -1153,10 +1225,25 @@ void GameView::add_ghost()
 			add_ghost_at(type, place, fits);
 		}
 	}
+	else if (is_placing_gate())
+	{
+		if (const std::optional<GatePlace> gate = find_gate_place()) add_gate_ghost(type, *gate, can_place(gate->position, 0));
+	}
 	else if (const std::optional<sim::Vec2> place = find_building_place()) add_ghost_at(type, *place, can_place(*place, 0));
 }
 
-void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits)
+void GameView::add_gate_ghost(uint32_t type, const GatePlace& place, bool fits)
+{
+	const std::array<sim::Vec2, sim::World::gate_length> cells = sim::World::get_gate_cells(place.position, place.direction);
+	for (const bool is_last : {false, true})
+	{
+		const sim::Vec2 way = is_last ? cells[0] - cells[1] : cells[1] - cells[0];
+		const auto [look, angle] = get_gate_look(way, true);
+		add_ghost_at(type, is_last ? cells.back() : cells.front(), fits, look, angle);
+	}
+}
+
+void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits, uint32_t look, float angle)
 {
 	const glm::vec2 position = to_vec2(place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
@@ -1164,7 +1251,7 @@ void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits)
 	const glm::vec3 tint = fits ? glm::vec3(1.0f) : glm::vec3(1.6f, 0.3f, 0.25f);
 	const glm::vec3 player_color = get_player_color(ui.get_data(), get_player());
 	const glm::vec3 color = fits ? player_color : glm::vec3(1.0f, 0.15f, 0.1f);
-	if (const std::optional<uint32_t> model = models.find(type, UINT32_MAX, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(transform, glm::vec3(ui.get_data().objects[type].scale)), .player_color = player_color, .tint = tint});
+	if (const std::optional<uint32_t> model = models.find(type, look, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(glm::rotate(transform, glm::radians(angle), glm::vec3(0.0f, 0.0f, 1.0f)), glm::vec3(ui.get_data().objects[type].scale)), .player_color = player_color, .tint = tint});
 	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(rules.rules.types[type].size > 0 ? float(rules.rules.types[type].size) * building_ring_size : 0.5f)), .player_color = color});
 }
 

@@ -143,6 +143,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.converts = object.ai_script_name == "Land Priest",
 		.is_house = object.name == "b  House",
 		.is_gate = object.ai_script_name == "Gate",
+		.is_wall = object.name.starts_with("b  Wall - "),
 		.capacity = object.ai_script_name == "Sea Transport" || object.ai_script_name == "helicopter transport" ? object.capacity : 0,
 		.is_wonder = object.name.starts_with("w ")
 	};

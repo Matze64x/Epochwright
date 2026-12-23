@@ -57,6 +57,8 @@ struct ModelInstance
 	ModelLayer layer = ModelLayer::Normal;
 	// how far its turrets are turned, in radians
 	float turret_angle = 0.0f;
+	// how far the doors of gates are lowered
+	float door_depth = 0.0f;
 };
 
 struct ModelView

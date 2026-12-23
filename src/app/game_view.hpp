@@ -103,6 +103,8 @@ private:
 	bool is_mouse_known = false;
 	// the building whose place is being chosen, in Rules::techs
 	std::optional<uint32_t> building_tech;
+	// chosen by the player instead of by what is around it
+	std::optional<uint32_t> gate_direction;
 	int speed;
 	bool is_paused = false;
 	bool is_menu_open = false;
@@ -143,6 +145,8 @@ private:
 	std::map<std::size_t, glm::vec2> plane_angles;
 	// and how far turrets are turned
 	std::map<std::size_t, float> turret_angles;
+	// and gates are opened
+	std::map<std::size_t, float> door_depths;
 	// per cell, whether a wall, gate or tower is there
 	std::vector<bool> wall_cells;
 	std::optional<glm::vec2> wall_start;
@@ -192,11 +196,21 @@ private:
 	void place_building(bool keeps_going);
 	void place_wall();
 	bool is_placing_wall() const;
+	bool is_placing_gate() const;
+	struct GatePlace
+	{
+		sim::Vec2 position;
+		uint32_t direction;
+	};
+	std::optional<GatePlace> find_gate_place() const;
+	void add_gate_ghost(uint32_t type, const GatePlace& place, bool fits);
 	// the cells of a wall from where the mouse went down to where it is
 	std::vector<sim::Vec2> find_wall_places() const;
 	void find_walls();
 	// which piece connects it to its neighbors, and how it is turned
 	std::pair<uint32_t, float> get_wall_look(int64_t x, int64_t y) const;
+	// of a part of a gate, by the direction in which it goes on
+	static std::pair<uint32_t, float> get_gate_look(sim::Vec2 facing, bool is_tower);
 	void run_ticks(float seconds);
 	// throws a std::runtime_error if it leads to a different game
 	void resume(const sim::Replay& saved_game);
@@ -206,7 +220,7 @@ private:
 	float turn_turret(const sim::Entity& entity, std::size_t id, float seconds);
 	void lean(const sim::Entity& plane, std::size_t id, float seconds, glm::mat4& transform);
 	void add_ghost();
-	void add_ghost_at(uint32_t type, sim::Vec2 place, bool fits);
+	void add_ghost_at(uint32_t type, sim::Vec2 place, bool fits, uint32_t look = UINT32_MAX, float angle = 0.0f);
 	// makes the ground under new buildings flat, as far as they are seen
 	void level_ground();
 	// none if it isn't known

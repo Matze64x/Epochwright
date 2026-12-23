@@ -117,6 +117,12 @@ struct Entity
 	uint32_t queue_ticks = 0;
 	std::optional<Vec2> rally_point;
 
+	// The first of the entities that make up the same gate. They have the same hit points and state.
+	std::optional<EntityId> gate_group;
+	// a tower of a gate, where nobody gets through
+	bool is_gate_tower = false;
+	bool is_locked = false;
+
 	// The transport or hangar that it is in. Meanwhile, it isn't on the map and its position means nothing.
 	std::optional<EntityId> carrier;
 	std::vector<EntityId> passengers;
@@ -220,6 +226,14 @@ public:
 	uint32_t get_morale(const Entity& entity) const;
 	// the closest position that fits the size of the building to the cells
 	static Vec2 align_building(const EntityType& type, Vec2 position);
+	static constexpr std::size_t gate_length = 4;
+	static constexpr uint32_t gate_direction_count = 4;
+	// along the second axis, the first one, or one of the diagonals
+	static std::array<Vec2, gate_length> get_gate_cells(Vec2 position, uint32_t direction);
+	// takes the place of the player's walls as well
+	bool can_build_gate(PlayerId player, const EntityType& type, Vec2 position, uint32_t direction) const;
+	// whether a friend is close to it
+	bool is_gate_open(const Entity& gate) const;
 	// from the outside of what never moves
 	Fixed get_distance(const Entity& from, const Entity& to) const;
 	// whether there is a way on its kind of terrain, or through the air, to a place next to the target
@@ -278,6 +292,13 @@ private:
 	void remove_entity(EntityId id);
 	void remove_dead();
 	void update_obstacle(const Entity& entity, bool is_added);
+	bool is_blocking(const Entity& entity) const;
+	std::optional<EntityId> find_wall(PlayerId player, Vec2 position) const;
+	EntityId add_gate(uint32_t type, PlayerId player, Vec2 position, uint32_t direction);
+	void find_gate_groups();
+	void set_gate_tower(EntityId id);
+	// gives the other parts what has changed about this one
+	void update_gate(EntityId id);
 	void sort_into_cells();
 	std::span<const EntityId> get_movable_in_cell(CellIndex cell) const;
 	void update_defeats();
@@ -295,6 +316,7 @@ private:
 	void execute(const UnloadCommand& command);
 	void execute(const DestroyCommand& command);
 	void execute(const StanceCommand& command);
+	void execute(const LockCommand& command);
 	// pays back what isn't built yet
 	void abandon(EntityId foundation);
 	void execute(const CheatCommand& command);

@@ -53,8 +53,9 @@ struct GpuInstance
 	float brightness;
 	glm::vec3 tint;
 	float turret_angle;
+	float door_depth;
 };
-static_assert(sizeof(GpuInstance) == 92);
+static_assert(sizeof(GpuInstance) == 96);
 static_assert(sizeof(formats::CemVertex) == 32);
 
 // after that many seconds everything has turned a whole number of times, as the speeds are whole degrees per second
@@ -174,7 +175,8 @@ void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryMan
 			.frame_blend = instance.frame_blend,
 			.brightness = instance.brightness,
 			.tint = instance.tint,
-			.turret_angle = instance.turret_angle
+			.turret_angle = instance.turret_angle,
+			.door_depth = instance.door_depth
 		};
 	}
 	memory_manager.get_buffer(instance_buffers[engine.get_current_frame()].handle).update_data(instances);
@@ -254,7 +256,8 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 		geometry.indices.insert(geometry.indices.end(), part.levels[0].begin(), part.levels[0].end());
 		// around its own third axis
 		const glm::vec3 axis(transforms[0][2]);
-		if (turret) geometry.vertices.push_back(*turret);
+		if (part.name == "gate") geometry.vertices.push_back({.position = {}, .normal = {0.0f, 0.0f, 1.0f}, .texture_coordinates = {0.0f, -1.0f}});
+		else if (turret) geometry.vertices.push_back(*turret);
 		else geometry.vertices.push_back({.position = to_array(glm::vec3(transforms[0][3])), .normal = to_array(axis / std::max(glm::length(axis), 1e-6f)), .texture_coordinates = {get_turn_speed(part.name), 0.0f}});
 		const uint32_t first_vertex = uint32_t(geometry.vertices.size());
 		for (std::size_t i = 0; i < part.frames.size(); i++)

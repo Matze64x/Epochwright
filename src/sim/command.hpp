@@ -50,7 +50,10 @@ struct BuildCommand
 	std::vector<EntityId> entities;
 	// in Rules::techs
 	uint32_t tech = 0;
+	// of a gate, that of its first cell
 	Vec2 position;
+	// where a gate goes from there, see World::get_gate_cells
+	uint32_t direction = 0;
 
 	bool operator==(const BuildCommand&) const = default;
 };
@@ -128,6 +131,16 @@ struct StanceCommand
 	bool operator==(const StanceCommand&) const = default;
 };
 
+// whether gates stay closed for everybody
+struct LockCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	bool is_locked = false;
+
+	bool operator==(const LockCommand&) const = default;
+};
+
 // own units and buildings, for good
 struct DestroyCommand
 {
@@ -164,5 +177,5 @@ struct CheatCommand
 };
 
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand>;
 } // namespace sim

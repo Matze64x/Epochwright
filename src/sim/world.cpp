@@ -43,6 +43,7 @@ uint64_t hash_setup(const Setup& setup)
 			if (value > 0) hash.add(value);
 		}
 		if (type.shot_speed > Fixed()) hash.add(type.shot_speed);
+		if (type.is_wall) hash.add(true);
 		for (const Aura& aura : type.auras)
 		{
 			hash.add(uint64_t(aura.kind));
@@ -149,6 +150,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		civilizations.resize(players.size());
 		add_entity(entity.type, entity.player, entity.position, entity.facing);
 	}
+	find_gate_groups();
 	if (players.empty()) players.resize(1);
 	player_types.resize(players.size());
 	civilizations.resize(players.size());
@@ -546,6 +548,10 @@ uint64_t World::get_hash() const
 			for (const uint32_t value : {uint32_t(entity.flight_phase), entity.flight_ticks_left, uint32_t(entity.is_breaking_off), entity.home ? *entity.home + 1 : 0}) hash.add(value);
 		}
 		if (entity.launch_ticks > 0) hash.add(entity.launch_ticks);
+		if (entity.gate_group)
+		{
+			for (const uint32_t value : {*entity.gate_group, uint32_t(entity.is_gate_tower), uint32_t(entity.is_locked)}) hash.add(value);
+		}
 		hash.add(entity.carried_resource ? uint64_t(*entity.carried_resource) + 1 : 0);
 		hash.add(entity.carried_amount);
 		hash.add(entity.is_returning);
@@ -615,6 +621,14 @@ void World::remove_entity(EntityId id)
 	entity.queue.clear();
 	players[entity.player].population -= get_type(entity).population;
 	update_obstacle(entity, false);
+	if (entity.gate_group)
+	{
+		const std::vector<EntityId> parts = gates;
+		for (const EntityId part : parts)
+		{
+			if (entities[part].is_alive && entities[part].gate_group == entity.gate_group) remove_entity(part);
+		}
+	}
 	// they go down with it
 	for (const EntityId passenger : std::exchange(entity.passengers, {})) remove_entity(passenger);
 }
@@ -627,10 +641,16 @@ void World::remove_dead()
 	std::erase_if(gates, is_dead);
 }
 
-void World::update_obstacle(const Entity& entity, bool is_added)
+bool World::is_blocking(const Entity& entity) const
 {
 	const EntityType& type = get_type(entity);
-	if (!type.is_obstacle || type.speed > Fixed()) return;
+	return type.speed == Fixed() && (type.is_obstacle || (type.is_gate && (entity.is_gate_tower || entity.is_locked)));
+}
+
+void World::update_obstacle(const Entity& entity, bool is_added)
+{
+	if (!is_blocking(entity)) return;
+	const EntityType& type = get_type(entity);
 	const Vec2 first = get_first_cell(entity.position, type.size);
 	if (is_added) grid.add_obstacle(first.x.floor(), first.y.floor(), type.size);
 	else grid.remove_obstacle(first.x.floor(), first.y.floor(), type.size);

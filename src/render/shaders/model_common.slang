@@ -23,6 +23,7 @@ namespace model
 		public float brightness;
 		public float3 tint;
 		public float turret_angle;
+		public float door_depth;
 	};
 
 	public struct PushConstants
@@ -86,9 +87,10 @@ namespace model
 		const Vertex next = vertices[constants.first_vertex + instance.next_frame % constants.frame_count * constants.vertex_count + vertex_index];
 		float3 local_position = lerp(current.position, next.position, instance.frame_blend);
 		float3 normal = lerp(current.normal, next.normal, instance.frame_blend);
-		// a point on the axis, its direction, and the radians per second or whether it is a part of a turret
+		// a point on the axis, its direction, and the radians per second or whether it is a part of a turret (1) or a door (-1)
 		const Vertex axis = vertices[constants.first_vertex - 1];
-		if (axis.uv.x != 0.0 || axis.uv.y != 0.0)
+		if (axis.uv.y < 0.0) local_position.z -= instance.door_depth;
+		else if (axis.uv.x != 0.0 || axis.uv.y != 0.0)
 		{
 			const float angle = axis.uv.x * constants.seconds + axis.uv.y * instance.turret_angle;
 			local_position = axis.position + turn(local_position - axis.position, axis.normal, angle);

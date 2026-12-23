@@ -391,10 +391,11 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	// smaller if there are many, so that all of them fit
 	const auto get_columns = [&](float icon) { return std::max(int(size.x / (icon + 6.0f * scale)), 1); };
 	const bool has_stances = has_stance(state, state.selection[0]);
+	const bool is_gate = state.world.get_type(first).is_gate;
 	const auto get_height = [&](float icon)
 	{
 		const std::size_t columns = std::size_t(get_columns(icon));
-		return float((techs.size() + columns - 1) / columns) * (icon + 6.0f * scale) + get_improvements_height(first.type, size) + (has_stances ? (stance_icon_size + 6.0f) * scale : 0.0f) + (can_unload ? 54.0f * scale : 0.0f);
+		return float((techs.size() + columns - 1) / columns) * (icon + 6.0f * scale) + get_improvements_height(first.type, size) + (has_stances || is_gate ? (stance_icon_size + 6.0f) * scale : 0.0f) + (can_unload ? 54.0f * scale : 0.0f);
 	};
 	float icon_size = 58.0f * scale;
 	while (icon_size > 30.0f * scale && get_height(icon_size) > size.y) icon_size -= 2.0f * scale;
@@ -439,7 +440,13 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	const std::size_t row_count = (techs.size() + std::size_t(columns) - 1) / std::size_t(columns);
 	position.y += float(row_count) * step;
 	draw_improvements(state, first.type, position, size, actions);
-	if (has_stances) draw_stances(state, ImVec2(position.x, position.y + get_improvements_height(first.type, size)), actions);
+	position.y += get_improvements_height(first.type, size);
+	if (has_stances) draw_stances(state, position, actions);
+	if (!is_gate) return;
+	ImGui::SetCursorScreenPos(position);
+	const char* const picture = first.is_locked ? "textures/act_locked" : "textures/act_unlocked";
+	const char* const description = first.is_locked ? "Locked, nobody gets through\nClick to open it for friends" : "Opens for friends\nClick to keep it closed for everybody";
+	if (draw_icon_button("lock", ui.find_image(picture), description, stance_icon_size * scale, true)) actions.commands.push_back(sim::LockCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .is_locked = !first.is_locked});
 }
 
 bool Hud::has_stance(const State& state, sim::EntityId id)

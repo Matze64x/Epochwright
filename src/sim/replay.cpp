@@ -138,6 +138,7 @@ void visit_fields(Archive& archive, BuildCommand& command)
 	archive.visit(command.entities);
 	archive.visit(command.tech);
 	archive.visit(command.position);
+	archive.visit(command.direction);
 }
 
 template<class Archive>
@@ -187,6 +188,13 @@ void visit_fields(Archive& archive, StanceCommand& command)
 	archive.visit(command.entities);
 	archive.visit(stance);
 	command.stance = Stance(stance);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, LockCommand& command)
+{
+	archive.visit(command.entities);
+	archive.visit(command.is_locked);
 }
 
 template<class Archive>

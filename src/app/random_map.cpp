@@ -306,19 +306,49 @@ private:
 		return std::nullopt;
 	}
 
+	bool has_neighbor(int64_t x, int64_t y) const
+	{
+		for (int64_t dy = -1; dy <= 1; dy++)
+		{
+			for (int64_t dx = -1; dx <= 1; dx++)
+			{
+				if (is_inside(x + dx, y + dy) && is_taken[std::size_t(y + dy) * map.size + std::size_t(x + dx)]) return true;
+			}
+		}
+		return false;
+	}
+
 	// returns whether there was room
 	bool add_group(Vec2 around, uint32_t min_distance, uint32_t max_distance, uint32_t object_id, uint32_t count)
 	{
-		const auto spot = find_spot(around, min_distance, max_distance);
-		if (!spot) return false;
 		constexpr std::array<std::array<int, 2>, 6> offsets{{{0, 0}, {2, 0}, {0, 2}, {2, 2}, {-2, 0}, {0, -2}}};
-		for (uint32_t i = 0; i < std::min(count, uint32_t(offsets.size())); i++)
+		// These models are larger than their cell, so nothing else may be next to them. Within a group they have their distances.
+		const bool is_wide = object_id != goat && object_id != deer;
+		count = std::min(count, uint32_t(offsets.size()));
+		std::vector<std::array<int64_t, 2>> places;
+		// where as many of them as possible have room
+		for (int attempt = 0; attempt < 20 && places.size() < count; attempt++)
 		{
-			const int64_t x = (*spot)[0] + offsets[i][0];
-			const int64_t y = (*spot)[1] + offsets[i][1];
-			if (!is_free_land(x, y)) continue;
+			const auto spot = find_spot(around, min_distance, max_distance);
+			if (!spot) break;
+			std::vector<std::array<int64_t, 2>> new_places;
+			for (uint32_t i = 0; i < count; i++)
+			{
+				const int64_t x = (*spot)[0] + offsets[i][0];
+				const int64_t y = (*spot)[1] + offsets[i][1];
+				if (is_free_land(x, y) && (!is_wide || !has_neighbor(x, y))) new_places.push_back({x, y});
+			}
+			if (new_places.size() > places.size()) places = std::move(new_places);
+		}
+		if (places.empty()) return false;
+		for (const auto& [x, y] : places)
+		{
 			if (object_id == goat || object_id == deer) add_placed(object_id, 0, {Fixed::from_int(x) + half, Fixed::from_int(y) + half});
 			else add_natural(object_id, x, y);
+			for (int64_t dy = -1; dy <= 1 && is_wide; dy++)
+			{
+				for (int64_t dx = -1; dx <= 1; dx++) take(x + dx, y + dy);
+			}
 		}
 		return true;
 	}

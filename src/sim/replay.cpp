@@ -318,6 +318,24 @@ std::optional<Replay::Checkpoint> find_difference(const Setup& setup, const Repl
 	return std::nullopt;
 }
 
+std::vector<std::byte> write_commands(std::span<const Command> commands)
+{
+	Writer writer;
+	writer.add(commands.size());
+	for (const Command& command : commands) write_command(writer, command);
+	return std::move(writer.data);
+}
+
+std::vector<Command> read_commands(std::span<const std::byte> data)
+{
+	Reader reader(data);
+	std::vector<Command> commands;
+	const std::size_t count = reader.read_count();
+	for (std::size_t i = 0; i < count; i++) commands.push_back(read_command(reader));
+	if (!reader.is_at_end()) throw std::runtime_error("The commands are followed by unknown data");
+	return commands;
+}
+
 std::vector<std::byte> write_replay(const Replay& replay)
 {
 	Writer writer;

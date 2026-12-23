@@ -87,3 +87,9 @@ add_executable(update_tests
 )
 target_link_libraries(update_tests PRIVATE update engine_options Catch2::Catch2WithMain)
 catch_discover_tests(update_tests)
+
+add_executable(net_tests
+	net/net_tests.cpp
+)
+target_link_libraries(net_tests PRIVATE net engine_options Catch2::Catch2WithMain)
+catch_discover_tests(net_tests)

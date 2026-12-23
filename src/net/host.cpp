@@ -1,0 +1,304 @@
+#include "net/host.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+#include <utility>
+
+namespace net
+{
+namespace
+{
+constexpr float ping_interval = 1.0f;
+// loading takes a while, during which nothing is sent
+constexpr float max_loading_silence = 120.0f;
+constexpr float max_silence = 20.0f;
+// for the last message, or until somebody says who it is
+constexpr float max_visit = 5.0f;
+constexpr std::size_t max_peer_count = 16;
+constexpr std::size_t max_waiting_commands = 4096;
+// if this machine itself did something else, it isn't the others' fault
+constexpr float max_update_seconds = 0.25f;
+
+sim::PlayerId get_player(const sim::Command& command)
+{
+	return std::visit([](const auto& c) { return c.player; }, command);
+}
+} // namespace
+
+Host::Host(uint16_t port, uint32_t rules_version, std::string new_name, bool only_here) : listener(port, only_here), rules_version(rules_version), name(clean_text(std::move(new_name), max_name_size)) {}
+
+Host::~Host()
+{
+	for (Peer& peer : peers) peer.connection.close();
+}
+
+void Host::send(Peer& peer, const Message& message)
+{
+	peer.connection.send(write_message(message));
+}
+
+void Host::send_to_all(const Message& message)
+{
+	const std::vector<std::byte> data = write_message(message);
+	for (Peer& peer : peers)
+	{
+		if (peer.player != 0 && !peer.is_leaving) peer.connection.send(data);
+	}
+}
+
+void Host::update()
+{
+	const Clock::time_point now = Clock::now();
+	const float seconds = std::min(std::chrono::duration<float>(now - last_update).count(), max_update_seconds);
+	last_update = now;
+	while (std::optional<Connection> connection = listener.accept())
+	{
+		if (peers.size() < max_peer_count) peers.push_back(Peer{.connection = std::move(*connection)});
+	}
+	seconds_until_ping -= seconds;
+	if (seconds_until_ping <= 0.0f)
+	{
+		seconds_until_ping = ping_interval;
+		send_to_all(Ping());
+	}
+	for (std::size_t i = 0; i < peers.size(); i++)
+	{
+		Peer& peer = peers[i];
+		peer.connection.update();
+		peer.silence += seconds;
+		while (!peer.is_leaving)
+		{
+			const std::optional<std::vector<std::byte>> data = peer.connection.take_message();
+			if (!data) break;
+			peer.silence = 0.0f;
+			try
+			{
+				handle(peer, read_message(*data));
+			}
+			catch (const std::runtime_error&)
+			{
+				// whoever sends something else isn't the game
+				drop(peer);
+			}
+		}
+		const float limit = peer.is_leaving || peer.player == 0 ? max_visit : is_started && !peer.is_loaded ? max_loading_silence : max_silence;
+		if (!peer.connection.is_open() || peer.silence > limit) drop(peer);
+		else peer.connection.update();
+	}
+	std::erase_if(peers, [](const Peer& peer) { return !peer.connection.is_open(); });
+}
+
+// It stays in the list until the end of the update.
+void Host::drop(Peer& peer)
+{
+	peer.connection.close();
+	const sim::PlayerId player = std::exchange(peer.player, sim::PlayerId(0));
+	peer.is_leaving = true;
+	if (player == 0) return;
+	events.push_back(Left{.player = player, .name = peer.name});
+	if (!is_started) send_lobby();
+}
+
+void Host::refuse(Peer& peer, const std::string& reason)
+{
+	send(peer, Refusal{.reason = reason});
+	peer.connection.update();
+	peer.is_leaving = true;
+	peer.silence = 0.0f;
+	const sim::PlayerId player = std::exchange(peer.player, sim::PlayerId(0));
+	if (player == 0) return;
+	events.push_back(Left{.player = player, .name = peer.name});
+	if (!is_started) send_lobby();
+}
+
+void Host::handle(Peer& peer, const Message& message)
+{
+	if (const Hello* const hello = std::get_if<Hello>(&message))
+	{
+		if (peer.player != 0) throw std::runtime_error("Somebody said hello twice");
+		welcome(peer, *hello);
+		return;
+	}
+	if (peer.player == 0) throw std::runtime_error("Somebody didn't say hello");
+	if (const Wish* const wish = std::get_if<Wish>(&message))
+	{
+		if (!is_started) events.push_back(Wished{.player = peer.player, .wish = *wish});
+	}
+	else if (const Chat* const chat = std::get_if<Chat>(&message))
+	{
+		if (!chat->text.empty()) send_chat(peer.player, chat->text);
+	}
+	else if (const Loaded* const loaded = std::get_if<Loaded>(&message))
+	{
+		if (!is_started) throw std::runtime_error("Somebody has started too early");
+		peer.is_loaded = true;
+		peer.loaded_hash = loaded->hash;
+	}
+	else if (const Commands* const wanted = std::get_if<Commands>(&message))
+	{
+		if (!is_started) return;
+		if (commands.size() + wanted->commands.size() > max_waiting_commands) throw std::runtime_error("Somebody does too much");
+		for (const sim::Command& command : wanted->commands)
+		{
+			// nobody plays for others or cheats
+			if (get_player(command) == peer.player && !std::holds_alternative<sim::CheatCommand>(command)) commands.push_back(command);
+		}
+	}
+	else if (const Progress* const progress = std::get_if<Progress>(&message)) check(peer, *progress);
+	else if (const Pause* const pause = std::get_if<Pause>(&message)) events.push_back(PauseWished{.player = peer.player, .is_paused = pause->is_paused});
+	else if (!std::holds_alternative<Ping>(message)) throw std::runtime_error("This is not for the host");
+}
+
+void Host::welcome(Peer& peer, const Hello& hello)
+{
+	if (hello.protocol != protocol_version || hello.rules_version != rules_version)
+	{
+		refuse(peer, "The host has another version of the game. Both need the same one.");
+		return;
+	}
+	if (is_started)
+	{
+		refuse(peer, "The game has already started");
+		return;
+	}
+	for (std::size_t i = 1; i < max_player_count; i++)
+	{
+		if (!is_for_person[i] || is_person(sim::PlayerId(i + 1))) continue;
+		peer.player = sim::PlayerId(i + 1);
+		peer.name = hello.name.empty() ? "Player " + std::to_string(i + 1) : hello.name;
+		events.push_back(Joined{.player = peer.player});
+		send_lobby();
+		return;
+	}
+	refuse(peer, "There is no room for another player");
+}
+
+void Host::check(Peer& peer, const Progress& progress)
+{
+	if (progress.tick_count > sent_ticks || progress.tick_count < peer.tick_count) throw std::runtime_error("Somebody is somewhere else");
+	peer.tick_count = progress.tick_count;
+	if (!progress.hash) return;
+	const auto own = hashes.find(progress.tick_count);
+	if (own == hashes.end() || own->second == *progress.hash) return;
+	events.push_back(Differed{.player = peer.player, .tick_count = progress.tick_count});
+	refuse(peer, "Your game isn't the same as the host's anymore. This is a bug; the replay of the game may help to find it.");
+}
+
+void Host::send_lobby()
+{
+	Lobby lobby{.settings = settings, .names = get_names()};
+	for (Peer& peer : peers)
+	{
+		if (peer.player == 0 || peer.is_leaving) continue;
+		lobby.player = peer.player;
+		send(peer, lobby);
+	}
+}
+
+void Host::set_lobby(std::string new_settings, const std::array<bool, max_player_count>& new_is_for_person)
+{
+	if (is_started || (settings == new_settings && is_for_person == new_is_for_person)) return;
+	settings = std::move(new_settings);
+	is_for_person = new_is_for_person;
+	for (Peer& peer : peers)
+	{
+		if (peer.player != 0 && !is_for_person[peer.player - 1u]) refuse(peer, "The host has given your place to somebody else");
+	}
+	send_lobby();
+}
+
+std::array<std::string, max_player_count> Host::get_names() const
+{
+	std::array<std::string, max_player_count> names;
+	names[0] = name.empty() ? "Player 1" : name;
+	for (const Peer& peer : peers)
+	{
+		if (peer.player != 0) names[peer.player - 1u] = peer.name;
+	}
+	return names;
+}
+
+bool Host::is_person(sim::PlayerId player) const
+{
+	return player == 1 || (player != 0 && std::ranges::contains(peers, player, &Peer::player));
+}
+
+void Host::remove(sim::PlayerId player, const std::string& reason)
+{
+	const auto peer = std::ranges::find(peers, player, &Peer::player);
+	if (player != 0 && peer != peers.end()) refuse(*peer, reason);
+}
+
+void Host::start()
+{
+	if (is_started) return;
+	is_started = true;
+	send_to_all(Start{.settings = settings});
+}
+
+bool Host::are_all_loaded(uint64_t hash)
+{
+	for (Peer& peer : peers)
+	{
+		if (peer.player == 0 || !peer.is_loaded || peer.loaded_hash == hash) continue;
+		// such as another edition of the game
+		refuse(peer, "Your copy of Empire Earth has other data than the host's");
+	}
+	return std::ranges::all_of(peers, [](const Peer& peer) { return peer.player == 0 || peer.is_loaded; });
+}
+
+std::vector<std::string> Host::get_loading_names() const
+{
+	std::vector<std::string> names;
+	for (const Peer& peer : peers)
+	{
+		if (peer.player != 0 && !peer.is_loaded) names.push_back(peer.name);
+	}
+	return names;
+}
+
+void Host::send_tick(const std::vector<sim::Command>& tick_commands)
+{
+	sent_ticks++;
+	send_to_all(Commands{.commands = tick_commands});
+}
+
+void Host::add_hash(uint64_t tick_count, uint64_t hash)
+{
+	hashes.emplace(tick_count, hash);
+	// what everybody has passed isn't needed anymore
+	uint64_t last = tick_count;
+	for (const Peer& peer : peers)
+	{
+		if (peer.player != 0) last = std::min(last, peer.tick_count);
+	}
+	hashes.erase(hashes.begin(), hashes.lower_bound(last));
+}
+
+Host::Lag Host::get_lag() const
+{
+	Lag lag;
+	for (const Peer& peer : peers)
+	{
+		if (peer.player != 0 && sent_ticks - peer.tick_count > lag.ticks) lag = {.ticks = sent_ticks - peer.tick_count, .name = peer.name};
+	}
+	return lag;
+}
+
+void Host::set_paused(bool is_paused)
+{
+	send_to_all(Pause{.is_paused = is_paused});
+}
+
+void Host::set_speed(uint32_t speed)
+{
+	send_to_all(Speed{.speed = speed});
+}
+
+void Host::send_chat(sim::PlayerId player, const std::string& text)
+{
+	const Chat chat{.player = player, .text = clean_text(text, max_chat_size)};
+	send_to_all(chat);
+	events.push_back(chat);
+}
+} // namespace net

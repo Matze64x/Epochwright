@@ -65,6 +65,11 @@ private:
 // Plays it again. Returns the first checkpoint at which the state differs, or none if all of them match.
 std::optional<Replay::Checkpoint> find_difference(const Setup& setup, const Replay& replay);
 
+// only the commands, to send them somewhere
+std::vector<std::byte> write_commands(std::span<const Command> commands);
+// throws a std::runtime_error if the data is something else
+std::vector<Command> read_commands(std::span<const std::byte> data);
+
 std::vector<std::byte> write_replay(const Replay& replay);
 // throws a std::runtime_error if the data is not a replay
 Replay read_replay(std::span<const std::byte> data);

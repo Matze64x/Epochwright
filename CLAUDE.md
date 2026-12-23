@@ -35,6 +35,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/ai`: the computer player; `air_force.cpp` is what it does with aircraft and against them. It only sees `sim::World` and only gives commands, so replays don't need it.
 - `src/music`: puts the game's music together from its patterns and plays it with its instruments, without SDL. Only `src/app` knows the
   sound device (`music_box`).
+- `src/net`: multiplayer over TCP, without SDL. The `Host` orders the commands of everybody and sends them out tick by tick; each `Client` only simulates
+  what it gets. Computer players run on the host. `net::protocol_version` has to be raised when the messages change. What arrives is never trusted.
 - `src/update`: how an installed program updates itself (Windows only): reads the newest release's signed manifest, loads the installer
   and starts it when the program ends. `src/app/updates` decides when. `cmake/installer.iss.in` is the installer's part of it.
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives. `asset_tool music` writes a piece of music as a WAV file.

@@ -14,7 +14,7 @@
 namespace net
 {
 // raise it whenever the messages change
-constexpr uint32_t protocol_version = 1;
+constexpr uint32_t protocol_version = 2;
 constexpr std::size_t max_player_count = 8;
 constexpr std::size_t max_name_size = 24;
 constexpr std::size_t max_chat_size = 200;
@@ -71,6 +71,8 @@ struct Chat
 struct Start
 {
 	std::string settings;
+	// who comes back after losing the connection shows it
+	uint64_t token = 0;
 	bool operator==(const Start&) const = default;
 };
 
@@ -111,13 +113,39 @@ struct Speed
 	bool operator==(const Speed&) const = default;
 };
 
-// that the other side is still there
+// That the other side is still there. The host tells how many messages with commands it has got, which the client doesn't need to keep.
 struct Ping
 {
+	uint64_t command_count = 0;
 	bool operator==(const Ping&) const = default;
 };
 
-using Message = std::variant<Hello, Refusal, Lobby, Wish, Chat, Start, Loaded, Commands, Progress, Pause, Speed, Ping>;
+// the first one of a client that has lost the connection during the game
+struct Resume
+{
+	uint32_t protocol = protocol_version;
+	uint32_t rules_version = 0;
+	uint64_t token = 0;
+	// how many have arrived
+	uint64_t tick_count = 0;
+	bool operator==(const Resume&) const = default;
+};
+
+// the answer, before the missing ticks
+struct Resumed
+{
+	// how many messages with commands the host has got
+	uint64_t command_count = 0;
+	bool operator==(const Resumed&) const = default;
+};
+
+// a client doesn't come back
+struct Leave
+{
+	bool operator==(const Leave&) const = default;
+};
+
+using Message = std::variant<Hello, Refusal, Lobby, Wish, Chat, Start, Loaded, Commands, Progress, Pause, Speed, Ping, Resume, Resumed, Leave>;
 
 std::vector<std::byte> write_message(const Message& message);
 // throws a std::runtime_error if it isn't a message

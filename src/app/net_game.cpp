@@ -117,6 +117,8 @@ void NetGame::handle(const net::Host::Event& event)
 		send_settings();
 		host->send_chat(0, left->name + " has left");
 	}
+	else if (const net::Host::Lost* const lost = std::get_if<net::Host::Lost>(&event)) host->send_chat(0, get_name(lost->player) + " has lost the connection");
+	else if (const net::Host::Returned* const returned = std::get_if<net::Host::Returned>(&event)) host->send_chat(0, get_name(returned->player) + " is back");
 	else if (const net::Host::Wished* const wished = std::get_if<net::Host::Wished>(&event)) grant(wished->player, wished->wish);
 	else if (const net::Host::PauseWished* const wanted = std::get_if<net::Host::PauseWished>(&event))
 	{
@@ -198,15 +200,50 @@ void NetGame::set_loaded(uint64_t hash)
 
 std::string NetGame::get_waiting_text() const
 {
-	if (!host) return client->get_waiting_tick_count() == 0 && !paused ? "Waiting for the host" : "";
+	if (!host)
+	{
+		if (client->get_lost_seconds()) return "The connection is lost. Trying to get it back...";
+		return client->get_waiting_tick_count() == 0 && !paused ? "Waiting for the host" : "";
+	}
 	if (!are_all_loaded)
 	{
 		std::string names;
 		for (const std::string& name : host->get_loading_names()) names += (names.empty() ? "" : ", ") + name;
 		return "Waiting until everybody has loaded the map" + (names.empty() ? std::string() : ": " + names);
 	}
+	if (get_lag_seconds() <= told_lag_seconds) return "";
 	const net::Host::Lag lag = host->get_lag();
-	return lag.ticks > max_lag ? "Waiting for " + lag.name : "";
+	return "Waiting for " + lag.name + (lag.is_away ? ", who has lost the connection" : "");
+}
+
+float NetGame::get_lag_seconds() const
+{
+	return float(get_lag()) / float(sim::ticks_per_second * speed);
+}
+
+float NetGame::get_pace() const
+{
+	// what is usual with a slow connection
+	constexpr float usual_lag_seconds = 1.5f;
+	constexpr float min_pace = 0.1f;
+	return std::clamp(1.0f - (get_lag_seconds() - usual_lag_seconds) / (max_lag_seconds - usual_lag_seconds), min_pace, 1.0f);
+}
+
+sim::PlayerId NetGame::get_awaited_player() const
+{
+	if (!host) return 0;
+	if (!are_all_loaded) return host->get_loading_player();
+	return get_lag_seconds() > told_lag_seconds ? host->get_lag().player : sim::PlayerId(0);
+}
+
+void NetGame::remove(sim::PlayerId player)
+{
+	if (host) host->remove(player, "The host has removed you from the game");
+}
+
+void NetGame::leave()
+{
+	if (client) client->close("");
 }
 
 void NetGame::toggle_pause()

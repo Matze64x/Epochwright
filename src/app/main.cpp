@@ -195,7 +195,11 @@ public:
 	Shell(const app::Options& options, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys) : options(options), renderer(renderer), display(display), keys(keys), gpu_name(renderer.get_gpu_name())
 	{
 		if (options.input_path) input_script.emplace(*options.input_path);
+		SDL_AddEventWatch(&Shell::watch, this);
 	}
+	~Shell() { SDL_RemoveEventWatch(&Shell::watch, this); }
+	Shell(const Shell&) = delete;
+	Shell& operator=(const Shell&) = delete;
 
 	// one frame, unless the viewer is done; returns false if the program should end
 	bool show(app::Viewer& viewer)
@@ -204,6 +208,10 @@ public:
 		keys.begin_frame();
 		if (input_script) input_script->play(drawn_frames, [&](const std::string& path) { renderer.request_screenshot(path); });
 		SDL_Event event;
+		// some events only return when the player lets go of the window
+		polling_viewer = &viewer;
+		const auto stop_watching = [&](void*) { polling_viewer = nullptr; };
+		const std::unique_ptr<void, decltype(stop_watching)> guard(this, stop_watching);
 		while (SDL_PollEvent(&event))
 		{
 			if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return false;
@@ -242,6 +250,18 @@ public:
 	void restart_time() { last_time = std::chrono::steady_clock::now(); }
 
 private:
+	// While the window is moved or resized, SDL only calls this, many times a second and within SDL_PollEvent().
+	static bool SDLCALL watch(void* shell, SDL_Event* event)
+	{
+		Shell& self = *static_cast<Shell*>(shell);
+		if (event->type != SDL_EVENT_WINDOW_EXPOSED || event->window.data1 != 1 || !self.polling_viewer) return true;
+		const std::chrono::steady_clock::time_point time = std::chrono::steady_clock::now();
+		self.polling_viewer->keep_going(std::chrono::duration<float>(time - self.last_time).count());
+		self.last_time = time;
+		return true;
+	}
+
+	app::Viewer* polling_viewer = nullptr;
 	const app::Options& options;
 	render::Renderer& renderer;
 	app::Display& display;
@@ -756,7 +776,7 @@ void simulate_net(const app::Options& options)
 		if (net->is_host())
 		{
 			for (const sim::PlayerId player : net->take_leavers()) app::replace_person(match, player, uint32_t(game.get_world().get_tick_count()));
-			if (!net->get_waiting_text().empty())
+			if (net->is_blocked())
 			{
 				wait();
 				continue;

@@ -144,6 +144,8 @@ void Connection::send(std::span<const std::byte> message)
 	}
 	for (std::size_t i = 0; i < length_size; i++) outgoing.push_back(std::byte(message.size() >> (8 * i) & 0xff));
 	outgoing.insert(outgoing.end(), message.begin(), message.end());
+	// not only in the next frame
+	flush();
 }
 
 void Connection::flush()
@@ -214,6 +216,8 @@ std::optional<std::vector<std::byte>> Connection::take_message()
 void Connection::close()
 {
 	flush();
+	// if something is left there, the other side may not get the last message
+	if (is_open()) receive();
 	// what is still on its way arrives
 #ifdef _WIN32
 	if (is_open()) shutdown(to_native(socket), SD_SEND);

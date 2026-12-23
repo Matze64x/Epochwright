@@ -42,6 +42,8 @@ constexpr float seconds_per_tick = 1.0f / float(sim::ticks_per_second);
 constexpr int max_speed = 8;
 // if the machine is too slow, the game slows down instead of falling behind more and more
 constexpr int max_ticks_per_frame = 16;
+// a client without a connection can go on alone from then on, but it still tries to get it back
+constexpr float lost_seconds_to_tell = 5.0f;
 // of a cinematic that nobody wants to see
 constexpr int skipped_ticks_per_frame = 40;
 // how far away from a unit a click still selects it, in window coordinates
@@ -181,6 +183,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	net(start.net),
 	is_net_game(start.net != nullptr),
 	chat(ui),
+	pacer(seconds_per_tick),
 	options(options),
 	saved_games(ui, start.save_directory),
 	selection_model_index(renderer.add_model(make_ring()))
@@ -228,6 +231,8 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 GameView::~GameView()
 {
 	music_box.set_mood(music::Mood::Calm);
+	// for whoever wonders about a game that stuttered
+	if (is_net_game) spdlog::info("Multiplayer: {} ticks, {} gaps, {:.2f} s at most", get_world().get_tick_count(), pacer.get_gap_count(), pacer.get_longest_gap());
 	if (!start.record_path) return;
 	try
 	{
@@ -811,6 +816,13 @@ void GameView::select_idle_worker()
 	}
 }
 
+void GameView::keep_going(float seconds)
+{
+	if (!net) return;
+	net->update();
+	run_net_ticks(seconds);
+}
+
 bool GameView::is_worth_saving() const
 {
 	constexpr uint64_t min_ticks = 30 * uint64_t(sim::ticks_per_second);
@@ -849,6 +861,8 @@ std::vector<sim::Command> GameView::take_computer_commands()
 // Everybody runs the ticks that the host sends. The commands of whoever is here go to the host first, unless it is here.
 void GameView::run_net_ticks(float seconds)
 {
+	// the newest there is
+	net->update();
 	is_paused = net->is_paused();
 	speed = net->get_speed();
 	// what has already arrived still counts
@@ -874,9 +888,9 @@ void GameView::run_net_ticks(float seconds)
 				spdlog::error("The game of somebody differs, and there is no replay: {}", e.what());
 			}
 		}
-		is_starved = !waiting_text.empty();
+		is_starved = net->is_blocked();
 		if (is_paused || is_starved) return;
-		tick_seconds = std::min(tick_seconds + seconds * float(speed), seconds_per_tick * float(max_ticks_per_frame));
+		tick_seconds = std::min(tick_seconds + seconds * float(speed) * net->get_pace(), seconds_per_tick * float(max_ticks_per_frame));
 		for (; tick_seconds >= seconds_per_tick; tick_seconds -= seconds_per_tick)
 		{
 			std::vector<sim::Command> commands = std::exchange(pending_commands, {});
@@ -884,17 +898,15 @@ void GameView::run_net_ticks(float seconds)
 			std::ranges::move(take_computer_commands(), std::back_inserter(commands));
 			net->send_tick(commands);
 			run_tick(std::move(commands));
-			net->report(get_world().get_tick_count(), [&] { return get_world().get_hash(); });
+			net->report(get_world().get_tick_count(), [&] { return game.get_hash(); });
 		}
 		return;
 	}
-	// They don't arrive evenly. After a gap it waits for some more, and it goes a little faster if there are many.
-	const std::size_t waiting_ticks = net->get_waiting_tick_count();
-	const std::size_t usual_ticks = std::size_t(speed) + 1;
-	if (is_starved && waiting_ticks < usual_ticks && !is_closed) return;
-	is_starved = false;
-	const float surplus = waiting_ticks > 3 * usual_ticks ? float(waiting_ticks - 3 * usual_ticks) : 0.0f;
-	tick_seconds = std::min(tick_seconds + seconds * float(speed) * (1.0f + 0.1f * surplus), seconds_per_tick * float(max_ticks_per_frame));
+	const float passed = is_closed ? seconds_per_tick * float(max_ticks_per_frame) : pacer.advance(seconds, tick_seconds, net->get_waiting_tick_count(), uint32_t(speed));
+	is_starved = pacer.is_starved() && !is_closed;
+	// also those that are there wait until there are enough
+	if (is_starved) return;
+	tick_seconds = std::min(tick_seconds + passed, seconds_per_tick * float(max_ticks_per_frame));
 	for (; tick_seconds >= seconds_per_tick; tick_seconds -= seconds_per_tick)
 	{
 		std::optional<std::vector<sim::Command>> commands = net->take_tick();
@@ -902,11 +914,12 @@ void GameView::run_net_ticks(float seconds)
 		{
 			// everything stays where the last tick has brought it
 			tick_seconds = seconds_per_tick;
+			if (!is_paused) pacer.starve();
 			is_starved = !is_paused;
 			return;
 		}
 		run_tick(std::move(*commands));
-		net->report(get_world().get_tick_count(), [&] { return get_world().get_hash(); });
+		net->report(get_world().get_tick_count(), [&] { return game.get_hash(); });
 	}
 }
 
@@ -1873,7 +1886,7 @@ void GameView::draw_overlay()
 	if (cheat_actions.reveals_map) fog.disable();
 	if (saved_games.is_open()) draw_saved_games();
 	else if (options.is_open()) options.draw();
-	else if (net && net->is_closed() && net->get_waiting_tick_count() == 0 && !get_world().get_winner()) draw_lost_game();
+	else if (net && (net->is_closed() || net->get_lost_seconds().value_or(0.0f) > lost_seconds_to_tell) && net->get_waiting_tick_count() == 0 && !get_world().get_winner()) draw_lost_game();
 	else if (is_menu_open) draw_menu();
 	else draw_result();
 	if (net && !net->is_closed()) draw_waiting();
@@ -1976,6 +1989,20 @@ void GameView::draw_waiting()
 	list->AddRectFilled(ImVec2(position.x - margin.x, position.y - margin.y), ImVec2(position.x + size.x + margin.x, position.y + size.y + margin.y), IM_COL32(30, 22, 14, 225), 8.0f * scale);
 	list->AddText(position, IM_COL32(255, 225, 155, 255), text.c_str());
 	ImGui::PopFont();
+	const sim::PlayerId awaited = is_paused ? sim::PlayerId(0) : net->get_awaited_player();
+	if (awaited == 0) return;
+	// nobody has to wait forever
+	ImGui::PushFont(ui.get_text_font());
+	const std::string label = std::format("Let the computer play for {}", net->get_name(awaited));
+	const ImVec2 button(ImGui::CalcTextSize(label.c_str()).x + 40.0f * scale, ImGui::GetTextLineHeight() + 20.0f * scale);
+	ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x / 2.0f, position.y + size.y + margin.y + 10.0f * scale), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+	ImGui::Begin("awaited", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
+	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(145, 105, 52, 255));
+	if (ImGui::Button(label.c_str(), button)) net->remove(awaited);
+	ImGui::PopStyleColor(2);
+	ImGui::End();
+	ImGui::PopFont();
 }
 
 // the host is gone or doesn't want this player anymore
@@ -1993,7 +2020,7 @@ void GameView::draw_lost_game()
 	ImGui::PushFont(ui.get_text_font());
 	ImGui::SetCursorPos(ImVec2(margin, 36.0f * scale));
 	ImGui::PushTextWrapPos(size.x - margin);
-	ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", net->get_error().c_str());
+	ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", net->is_closed() ? net->get_error().c_str() : "The connection to the host is lost. Trying to get it back...");
 	ImGui::SetCursorPosX(margin);
 	ImGui::TextUnformatted("You can go on without the others. The computer plays for them.");
 	ImGui::PopTextWrapPos();
@@ -2014,6 +2041,7 @@ void GameView::draw_lost_game()
 	{
 		if (player != match.human) replace_person(match, player, uint32_t(get_world().get_tick_count()));
 	}
+	net->leave();
 	net = nullptr;
 	is_paused = false;
 	is_starved = false;

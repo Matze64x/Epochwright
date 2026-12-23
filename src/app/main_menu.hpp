@@ -38,6 +38,10 @@ public:
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
+	void keep_going(float) override
+	{
+		if (net_game) net_game->update();
+	}
 	void draw_debug_ui() override {}
 	void draw_overlay() override;
 

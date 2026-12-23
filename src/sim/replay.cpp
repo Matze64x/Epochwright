@@ -295,6 +295,12 @@ void Recorder::tick(std::vector<Command> commands)
 	if (world.get_tick_count() % checkpoint_interval == 0) replay.checkpoints.push_back({.tick_count = world.get_tick_count(), .hash = world.get_hash()});
 }
 
+uint64_t Recorder::get_hash() const
+{
+	const Replay::Checkpoint& last = replay.checkpoints.back();
+	return last.tick_count == world.get_tick_count() ? last.hash : world.get_hash();
+}
+
 Replay Recorder::get_replay() const
 {
 	Replay result = replay;

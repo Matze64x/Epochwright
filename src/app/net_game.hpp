@@ -27,8 +27,10 @@ public:
 	};
 	// of the simulation: how often the machines compare their worlds, and how far the others can be behind until the host waits for them
 	static constexpr uint64_t ticks_between_hashes = 10 * sim::ticks_per_second;
-	static constexpr uint64_t ticks_between_reports = sim::ticks_per_second;
-	static constexpr uint64_t max_lag = 5 * sim::ticks_per_second;
+	static constexpr uint64_t ticks_between_reports = sim::ticks_per_second / 4;
+	static constexpr float max_lag_seconds = 5.0f;
+	// from when on the players are told why the game is slow
+	static constexpr float told_lag_seconds = 3.0f;
 
 	// Hosts one, where whoever isn't a computer has to join; only_here is for trying it out on one machine. Throws a std::runtime_error if the
 	// port can't be used.
@@ -43,6 +45,10 @@ public:
 	// that it is over for this machine, and why
 	bool is_closed() const { return client && client->get_state() == net::Client::State::Closed; }
 	const std::string& get_error() const { return client ? client->get_error() : no_error; }
+	// how long this client has been without a connection, if it is; it tries to get it back
+	std::optional<float> get_lost_seconds() const { return client ? client->get_lost_seconds() : std::nullopt; }
+	// a client goes on without the others
+	void leave();
 	// whoever is at this machine
 	sim::PlayerId get_player() const { return host ? sim::PlayerId(1) : client->get_lobby().player; }
 	// by player - 1; empty for the computer
@@ -70,12 +76,20 @@ public:
 
 	// during the game
 	void set_loaded(uint64_t hash);
-	// whom everybody waits for; empty if the game can go on
+	// whom everybody waits for; empty if nobody has to
 	std::string get_waiting_text() const;
+	// for the host: whether the next tick has to wait
+	bool is_blocked() const { return !are_all_loaded || get_lag_seconds() > max_lag_seconds; }
+	// for the host: who that is, or 0; and the computer takes over for them
+	sim::PlayerId get_awaited_player() const;
+	void remove(sim::PlayerId player);
+	// For the host: how fast the game goes compared to its speed. It gets slower if somebody can't follow, instead of stopping again and again.
+	float get_pace() const;
 	// how many ticks the slowest one is behind
 	uint64_t get_lag() const { return host ? host->get_lag().ticks : 0; }
 	bool is_paused() const { return paused; }
 	void toggle_pause();
+	std::string get_name(sim::PlayerId player) const;
 	int get_speed() const { return speed; }
 	void set_speed(int new_speed);
 	// for clients: how many ticks have arrived, and the next one
@@ -119,7 +133,7 @@ private:
 	std::optional<uint64_t> loaded_hash;
 	bool are_all_loaded = false;
 
-	std::string get_name(sim::PlayerId player) const;
+	float get_lag_seconds() const;
 	void add_line(std::string text, sim::PlayerId player = 0);
 	void handle(const net::Host::Event& event);
 	void grant(sim::PlayerId player, const net::Wish& wish);

@@ -97,7 +97,11 @@ void write(Writer& writer, const Chat& message)
 	writer.add(message.player);
 	writer.add(message.text);
 }
-void write(Writer& writer, const Start& message) { writer.add(message.settings); }
+void write(Writer& writer, const Start& message)
+{
+	writer.add(message.settings);
+	writer.add(message.token);
+}
 void write(Writer& writer, const Loaded& message) { writer.add(message.hash); }
 void write(Writer& writer, const Commands& message)
 {
@@ -112,7 +116,16 @@ void write(Writer& writer, const Progress& message)
 }
 void write(Writer& writer, const Pause& message) { writer.add(message.is_paused); }
 void write(Writer& writer, const Speed& message) { writer.add(message.speed); }
-void write(Writer&, const Ping&) {}
+void write(Writer& writer, const Ping& message) { writer.add(message.command_count); }
+void write(Writer& writer, const Resume& message)
+{
+	writer.add(message.protocol);
+	writer.add(message.rules_version);
+	writer.add(message.token);
+	writer.add(message.tick_count);
+}
+void write(Writer& writer, const Resumed& message) { writer.add(message.command_count); }
+void write(Writer&, const Leave&) {}
 
 void read(Reader& reader, Hello& message)
 {
@@ -146,7 +159,11 @@ void read(Reader& reader, Chat& message)
 	if (message.player > max_player_count) throw std::runtime_error("A message has an unknown player");
 	message.text = clean_text(reader.read_text(max_settings_size), max_chat_size);
 }
-void read(Reader& reader, Start& message) { message.settings = reader.read_text(max_settings_size); }
+void read(Reader& reader, Start& message)
+{
+	message.settings = reader.read_text(max_settings_size);
+	message.token = reader.read_u64();
+}
 void read(Reader& reader, Loaded& message) { message.hash = reader.read_u64(); }
 void read(Reader& reader, Commands& message) { message.commands = sim::read_commands(reader.take_rest()); }
 void read(Reader& reader, Progress& message)
@@ -160,7 +177,16 @@ void read(Reader& reader, Speed& message)
 	message.speed = reader.read_u32();
 	if (message.speed == 0 || message.speed > 16) throw std::runtime_error("A message has an invalid speed");
 }
-void read(Reader&, Ping&) {}
+void read(Reader& reader, Ping& message) { message.command_count = reader.read_u64(); }
+void read(Reader& reader, Resume& message)
+{
+	message.protocol = reader.read_u32();
+	message.rules_version = reader.read_u32();
+	message.token = reader.read_u64();
+	message.tick_count = reader.read_u64();
+}
+void read(Reader& reader, Resumed& message) { message.command_count = reader.read_u64(); }
+void read(Reader&, Leave&) {}
 
 template<std::size_t... indices>
 Message make_message(std::size_t index, std::index_sequence<indices...>)

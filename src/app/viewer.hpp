@@ -12,6 +12,8 @@ public:
 	virtual ~Viewer() = default;
 	virtual void handle_input(const vkte::EventHandler& event_handler, float seconds) = 0;
 	virtual render::View get_view(vk::Extent2D resolution) const = 0;
+	// While Windows doesn't let the program draw, such as while its window is moved. Only what others depend on goes on.
+	virtual void keep_going(float) {}
 	virtual void draw_debug_ui() = 0;
 	// on top of everything, with ImGui's draw lists, even while the debug window is hidden
 	virtual void draw_overlay() {}

@@ -2,6 +2,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -12,6 +13,7 @@
 
 #include "net/client.hpp"
 #include "net/host.hpp"
+#include "net/pacer.hpp"
 #include "sim/world.hpp"
 
 namespace
@@ -77,8 +79,8 @@ TEST_CASE("messages can be read again, and damaged ones are rejected")
 {
 	const std::vector<net::Message> messages{
 		net::Hello{.rules_version = 3, .name = "Anna"}, net::Refusal{.reason = "full"}, net::Lobby{.settings = "skirmish:1,2", .names = {"Anna", "", "Ben"}, .player = 3}, net::Wish{.color = 1, .team = 2, .civilization = 3},
-		net::Chat{.player = 2, .text = "hello"}, net::Start{.settings = "skirmish:1,2"}, net::Loaded{.hash = 0x123456789abcdef0}, net::Commands{.commands = {make_move(2, 1, 5), sim::StopCommand{.player = 1, .entities = {3}}}},
-		net::Progress{.tick_count = 400, .hash = 77}, net::Progress{.tick_count = 400, .hash = std::nullopt}, net::Pause{.is_paused = true}, net::Speed{.speed = 4}, net::Ping()
+		net::Chat{.player = 2, .text = "hello"}, net::Start{.settings = "skirmish:1,2", .token = 0xfedcba9876543210}, net::Loaded{.hash = 0x123456789abcdef0}, net::Commands{.commands = {make_move(2, 1, 5), sim::StopCommand{.player = 1, .entities = {3}}}},
+		net::Progress{.tick_count = 400, .hash = 77}, net::Progress{.tick_count = 400, .hash = std::nullopt}, net::Pause{.is_paused = true}, net::Speed{.speed = 4}, net::Ping{.command_count = 12}, net::Resume{.rules_version = 3, .token = 99, .tick_count = 1200}, net::Resumed{.command_count = 7}, net::Leave()
 	};
 	for (const net::Message& message : messages)
 	{
@@ -338,6 +340,169 @@ TEST_CASE("a port can be used again although somebody doesn't notice that the la
 	accepted->close();
 	listener.reset();
 	CHECK_NOTHROW(net::Listener(port, true));
+}
+
+TEST_CASE("whoever loses the connection comes back and misses nothing")
+{
+	Session session;
+	session.add_client("Ben");
+	REQUIRE(session.are_in_lobby());
+	session.host.start();
+	net::Client& client = *session.clients[0];
+	REQUIRE(session.wait_for([&] { return client.take_start().has_value(); }));
+	const sim::Setup setup = make_setup();
+	sim::World host_world(setup);
+	sim::World world(setup);
+	client.send_loaded(world.get_hash());
+	REQUIRE(session.wait_for([&] { return session.host.are_all_loaded(host_world.get_hash()); }));
+	std::vector<sim::Command> arrived;
+	const auto play = [&](int tick_count)
+	{
+		for (int i = 0; i < tick_count; i++)
+		{
+			const std::vector<sim::Command> commands = session.host.take_commands();
+			arrived.insert(arrived.end(), commands.begin(), commands.end());
+			session.host.send_tick(commands);
+			host_world.tick(commands);
+			if (host_world.get_tick_count() % 20 == 0) session.host.add_hash(host_world.get_tick_count(), host_world.get_hash());
+			session.update();
+			while (const std::optional<std::vector<sim::Command>> tick = client.take_tick())
+			{
+				world.tick(*tick);
+				if (world.get_tick_count() % 20 == 0) client.send_progress(world.get_tick_count(), world.get_hash());
+			}
+			// some of it is on its way whenever the connection is lost
+			if (i % 5 == 0) client.send_commands({make_move(2, sim::EntityId(1 + 3 * (arrived.size() % 4)), int64_t(5 + i % 30))});
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	};
+	std::size_t sent_count = 0;
+	for (int round = 0; round < 5; round++)
+	{
+		play(53);
+		sent_count += 11;
+		client.lose_connection();
+		CHECK(client.get_lost_seconds());
+		play(40);
+		sent_count += 8;
+		REQUIRE(session.wait_for([&] { return !client.get_lost_seconds(); }));
+	}
+	REQUIRE(session.wait_for([&]
+	{
+		play(1);
+		sent_count++;
+		return world.get_tick_count() == host_world.get_tick_count() && arrived.size() + 1 >= sent_count;
+	}));
+	CHECK(world.get_hash() == host_world.get_hash());
+	CHECK(arrived.size() <= sent_count);
+	CHECK(session.count<net::Host::Lost>() == 5);
+	CHECK(session.count<net::Host::Returned>() == 5);
+	CHECK(session.count<net::Host::Left>() == 0);
+	CHECK(session.count<net::Host::Differed>() == 0);
+
+	SECTION("and the host learns how far they are, although nothing else happens")
+	{
+		client.lose_connection();
+		client.send_progress(world.get_tick_count(), std::nullopt);
+		REQUIRE(session.wait_for([&] { return !client.get_lost_seconds() && session.host.get_lag().ticks == 0; }));
+	}
+	SECTION("but not after leaving")
+	{
+		client.close("");
+		REQUIRE(session.wait_for([&] { return session.count<net::Host::Left>() == 1; }));
+		CHECK(session.count<net::Host::Lost>() == 5);
+	}
+	SECTION("and not if the host has removed them")
+	{
+		client.lose_connection();
+		session.host.remove(2, "out");
+		REQUIRE(session.wait_for([&] { return client.get_state() == net::Client::State::Closed; }));
+		CHECK(client.get_error() == "The computer has already taken your place");
+	}
+}
+
+TEST_CASE("nobody else gets the place of somebody who is away")
+{
+	Session session;
+	session.add_client("Ben");
+	REQUIRE(session.are_in_lobby());
+	session.host.start();
+	REQUIRE(session.wait_for([&] { return session.clients[0]->take_start().has_value(); }));
+	net::Connector connector("127.0.0.1:" + std::to_string(session.host.get_port()));
+	REQUIRE(session.wait_for([&] { return connector.is_done(); }));
+	std::optional<net::Connection> stranger = connector.take();
+	REQUIRE(stranger);
+	stranger->send(net::write_message(net::Resume{.rules_version = rules_version, .token = 0, .tick_count = 0}));
+	std::optional<std::vector<std::byte>> answer;
+	REQUIRE(session.wait_for([&]
+	{
+		stranger->update();
+		if (!answer) answer = stranger->take_message();
+		return answer.has_value();
+	}));
+	CHECK(std::holds_alternative<net::Refusal>(net::read_message(*answer)));
+	CHECK(session.host.is_person(2));
+	CHECK(session.clients[0]->get_state() == net::Client::State::Game);
+}
+
+TEST_CASE("ticks that arrive unevenly are run evenly")
+{
+	constexpr float tick_length = 0.05f;
+	constexpr float frame = 1.0f / 60.0f;
+	struct Network
+	{
+		float jitter;
+		// how often something is late by a third of a second, as after a lost packet
+		int ticks_between_gaps;
+		uint32_t speed;
+		int max_gaps;
+		float max_delay;
+	};
+	for (const Network& network : {Network{0.005f, 0, 1, 1, 0.13f}, Network{0.06f, 0, 1, 6, 0.2f}, Network{0.03f, 400, 1, 20, 0.35f}, Network{0.03f, 0, 4, 6, 0.15f}})
+	{
+		CAPTURE(network.jitter, network.ticks_between_gaps, network.speed);
+		std::mt19937 random(3);
+		constexpr int minutes = 5;
+		std::vector<float> arrivals;
+		float last = 0.0f;
+		for (int i = 0; i < minutes * 60 * 20 * int(network.speed); i++)
+		{
+			const float late = network.ticks_between_gaps > 0 && i % network.ticks_between_gaps == network.ticks_between_gaps - 1 ? 0.33f : 0.0f;
+			// never before the one before it
+			last = std::max(last, float(i) * tick_length / float(network.speed) + network.jitter * float(random() % 1000) / 1000.0f + late);
+			arrivals.push_back(last);
+		}
+		net::Pacer pacer(tick_length);
+		float tick_seconds = 0.0f;
+		std::size_t arrived = 0;
+		std::size_t run = 0;
+		int gap_count = 0;
+		double delay = 0.0;
+		int delay_count = 0;
+		for (int i = 0; float(i) * frame < float(minutes) * 60.0f - 1.0f; i++)
+		{
+			const float time = float(i) * frame;
+			while (arrived < arrivals.size() && arrivals[arrived] <= time) arrived++;
+			tick_seconds += pacer.advance(frame, tick_seconds, arrived - run, network.speed);
+			for (; tick_seconds >= tick_length && !pacer.is_starved(); tick_seconds -= tick_length)
+			{
+				if (run == arrived)
+				{
+					tick_seconds = tick_length;
+					pacer.starve();
+					gap_count++;
+					break;
+				}
+				run++;
+			}
+			// the first seconds are for getting to know the network
+			if (time < 10.0f) gap_count = 0;
+			delay += time - double(run) * tick_length / network.speed;
+			delay_count++;
+		}
+		CHECK(gap_count <= network.max_gaps);
+		CHECK(delay / delay_count < network.max_delay);
+	}
 }
 
 TEST_CASE("another edition of the game is noticed")

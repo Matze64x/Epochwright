@@ -31,6 +31,7 @@
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
 #include "app/viewer.hpp"
+#include "net/pacer.hpp"
 #include "sim/replay.hpp"
 
 namespace app
@@ -67,6 +68,7 @@ public:
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
+	void keep_going(float seconds) override;
 	void draw_debug_ui() override;
 	void draw_overlay() override;
 	bool is_done() const override { return is_closing; }
@@ -149,7 +151,9 @@ private:
 	NetGame* net;
 	const bool is_net_game;
 	ChatBox chat;
-	// too few ticks have arrived from the host to go on smoothly
+	// for clients
+	net::Pacer pacer;
+	// the host waits for somebody, or a client for the host
 	bool is_starved = false;
 	float waiting_seconds = 0.0f;
 	bool is_menu_open = false;

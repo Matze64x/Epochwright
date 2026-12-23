@@ -8,16 +8,21 @@ namespace net
 namespace
 {
 constexpr float ping_interval = 1.0f;
-// the host also loads the game
-constexpr float max_silence = 120.0f;
+// before the first tick, the host also loads the game
+constexpr float max_loading_silence = 120.0f;
+// The host tells every second that it is there.
+constexpr float max_silence = 8.0f;
 constexpr float max_update_seconds = 0.25f;
+constexpr float seconds_between_attempts = 1.0f;
+// a little longer than the host keeps the place
+constexpr float max_lost_seconds = 65.0f;
 } // namespace
 
-Client::Client(std::string_view address, uint32_t rules_version, std::string new_name) : connector(address), rules_version(rules_version), name(clean_text(std::move(new_name), max_name_size)) {}
+Client::Client(std::string_view address, uint32_t rules_version, std::string new_name) : address(address), connector(std::in_place, address), rules_version(rules_version), name(clean_text(std::move(new_name), max_name_size)) {}
 
 Client::~Client()
 {
-	if (connection) connection->close();
+	close("");
 }
 
 void Client::send(const Message& message)
@@ -30,7 +35,53 @@ void Client::close(std::string reason)
 	if (state == State::Closed) return;
 	state = State::Closed;
 	error = std::move(reason);
-	if (connection) connection->close();
+	lost_seconds.reset();
+	connector.reset();
+	if (!connection) return;
+	send(Leave());
+	connection->close();
+}
+
+void Client::lose_connection()
+{
+	connection.reset();
+	if (state != State::Game)
+	{
+		close("The host is gone");
+		return;
+	}
+	if (!lost_seconds) lost_seconds = 0.0f;
+	seconds_until_attempt = 0.0f;
+}
+
+bool Client::connect(float seconds)
+{
+	if (connection) return true;
+	if (lost_seconds)
+	{
+		*lost_seconds += seconds;
+		if (*lost_seconds > max_lost_seconds)
+		{
+			close("The connection to the host is lost");
+			return false;
+		}
+		seconds_until_attempt -= seconds;
+		if (!connector && seconds_until_attempt <= 0.0f) connector.emplace(address);
+	}
+	if (!connector || !connector->is_done()) return false;
+	connection = connector->take();
+	const std::string problem = connector->get_error();
+	connector.reset();
+	silence = 0.0f;
+	if (!connection)
+	{
+		if (lost_seconds) seconds_until_attempt = seconds_between_attempts;
+		else close(problem);
+		return false;
+	}
+	if (lost_seconds) send(Resume{.rules_version = rules_version, .token = token, .tick_count = received_ticks});
+	else send(Hello{.rules_version = rules_version, .name = name});
+	return true;
 }
 
 void Client::update()
@@ -38,20 +89,10 @@ void Client::update()
 	const Clock::time_point now = Clock::now();
 	const float seconds = std::min(std::chrono::duration<float>(now - last_update).count(), max_update_seconds);
 	last_update = now;
-	if (state == State::Closed) return;
-	if (!connection)
-	{
-		if (!connector.is_done()) return;
-		connection = connector.take();
-		if (!connection)
-		{
-			close(connector.get_error());
-			return;
-		}
-		send(Hello{.rules_version = rules_version, .name = name});
-	}
+	if (state == State::Closed || !connect(seconds)) return;
+	if (lost_seconds) *lost_seconds += seconds;
 	seconds_until_ping -= seconds;
-	if (seconds_until_ping <= 0.0f)
+	if (seconds_until_ping <= 0.0f && !lost_seconds)
 	{
 		seconds_until_ping = ping_interval;
 		send(Ping());
@@ -73,8 +114,32 @@ void Client::update()
 		}
 	}
 	if (state == State::Closed) return;
-	if (!connection->is_open()) close("The host is gone");
-	else if (silence > max_silence) close("The host doesn't answer anymore");
+	const float limit = received_ticks == 0 ? max_loading_silence : max_silence;
+	if (!connection->is_open() || silence > limit) lose_connection();
+}
+
+void Client::send_loaded(uint64_t hash)
+{
+	loaded_hash = hash;
+	send(Loaded{.hash = hash});
+}
+
+void Client::send_commands(std::vector<sim::Command> commands)
+{
+	sent_commands.push_back(write_message(Commands{.commands = std::move(commands)}));
+	// otherwise as soon as it is back
+	if (connection && !lost_seconds) connection->send(sent_commands.back());
+}
+
+void Client::send_progress(uint64_t tick_count, std::optional<uint64_t> hash)
+{
+	progress = {.tick_count = tick_count, .hash = hash};
+	if (!lost_seconds) send(progress);
+}
+
+void Client::confirm_commands(uint64_t count)
+{
+	for (; confirmed_commands < count && !sent_commands.empty(); confirmed_commands++) sent_commands.pop_front();
 }
 
 void Client::handle(Message message)
@@ -91,16 +156,29 @@ void Client::handle(Message message)
 	{
 		if (state != State::Lobby) throw std::runtime_error("The game has started twice");
 		start = std::move(new_start->settings);
+		token = new_start->token;
 		state = State::Game;
 	}
 	else if (Commands* const tick = std::get_if<Commands>(&message))
 	{
 		if (state != State::Game) throw std::runtime_error("The game hasn't started");
 		ticks.push_back(std::move(tick->commands));
+		received_ticks++;
 	}
 	else if (const Pause* const pause = std::get_if<Pause>(&message)) paused = pause->is_paused;
 	else if (const Speed* const new_speed = std::get_if<Speed>(&message)) speed = new_speed->speed;
-	else if (!std::holds_alternative<Ping>(message)) throw std::runtime_error("This is not for a client");
+	else if (const Ping* const ping = std::get_if<Ping>(&message)) confirm_commands(ping->command_count);
+	else if (const Resumed* const resumed = std::get_if<Resumed>(&message))
+	{
+		if (!lost_seconds) throw std::runtime_error("Nothing was lost");
+		lost_seconds.reset();
+		confirm_commands(resumed->command_count);
+		if (loaded_hash) send(Loaded{.hash = *loaded_hash});
+		// the host may be waiting for the one that got lost
+		send(progress);
+		for (const std::vector<std::byte>& data : sent_commands) connection->send(data);
+	}
+	else throw std::runtime_error("This is not for a client");
 }
 
 std::optional<std::vector<sim::Command>> Client::take_tick()

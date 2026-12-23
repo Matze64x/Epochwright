@@ -54,6 +54,8 @@ public:
 
 	void tick(std::vector<Command> commands);
 	const World& get_world() const { return world; }
+	// of the world; free after the ticks of checkpoints, which have it already
+	uint64_t get_hash() const;
 	// up to now
 	Replay get_replay() const;
 

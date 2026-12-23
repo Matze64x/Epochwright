@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <optional>
 #include <string>
@@ -33,6 +34,15 @@ public:
 		sim::PlayerId player;
 		Wish wish;
 	};
+	// Somebody's connection is gone during the game. The place is kept for a while.
+	struct Lost
+	{
+		sim::PlayerId player;
+	};
+	struct Returned
+	{
+		sim::PlayerId player;
+	};
 	// somebody wants the game to stop or to go on
 	struct PauseWished
 	{
@@ -45,7 +55,7 @@ public:
 		sim::PlayerId player;
 		uint64_t tick_count;
 	};
-	using Event = std::variant<Joined, Left, Wished, PauseWished, Differed, Chat>;
+	using Event = std::variant<Joined, Left, Lost, Returned, Wished, PauseWished, Differed, Chat>;
 
 	// see Listener
 	Host(uint16_t port, uint32_t rules_version, std::string name, bool only_here = false);
@@ -71,6 +81,8 @@ public:
 	bool are_all_loaded(uint64_t hash);
 	// who isn't yet
 	std::vector<std::string> get_loading_names() const;
+	// any of them, or 0
+	sim::PlayerId get_loading_player() const;
 
 	// what the others want to do, only for their own players
 	std::vector<sim::Command> take_commands();
@@ -82,11 +94,14 @@ public:
 	struct Lag
 	{
 		uint64_t ticks = 0;
+		sim::PlayerId player = 0;
 		std::string name;
+		// without a connection
+		bool is_away = false;
 	};
 	Lag get_lag() const;
 	void set_paused(bool is_paused);
-	void set_speed(uint32_t speed);
+	void set_speed(uint32_t new_speed);
 	// from player 1, or the game itself if it is 0; it is an event here as well
 	void send_chat(sim::PlayerId player, const std::string& text);
 
@@ -109,6 +124,13 @@ private:
 		float silence = 0.0f;
 		// it only has to get the last message
 		bool is_leaving = false;
+		// removed at the end of the update
+		bool is_gone = false;
+		// how long the connection has been lost, in seconds
+		std::optional<float> away_seconds;
+		uint64_t token = 0;
+		// how many messages with commands have arrived
+		uint64_t command_count = 0;
 	};
 
 	Listener listener;
@@ -119,6 +141,10 @@ private:
 	std::array<bool, max_player_count> is_for_person{};
 	bool is_started = false;
 	uint64_t sent_ticks = 0;
+	// the messages of the last ones, as far as somebody may still need them
+	std::deque<std::vector<std::byte>> history;
+	bool paused = false;
+	uint32_t speed = 1;
 	// by the number of ticks, those that not everybody has confirmed yet
 	std::map<uint64_t, uint64_t> hashes;
 	std::vector<sim::Command> commands;
@@ -133,6 +159,8 @@ private:
 	void drop(Peer& peer);
 	void handle(Peer& peer, const Message& message, std::size_t size);
 	void welcome(Peer& peer, const Hello& hello);
+	void resume(Peer& peer, const Resume& wanted);
+	void wait_for(Peer& peer, float seconds);
 	void check(Peer& peer, const Progress& progress);
 };
 } // namespace net

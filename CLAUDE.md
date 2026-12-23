@@ -37,6 +37,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
   sound device (`music_box`).
 - `src/net`: multiplayer over TCP, without SDL. The `Host` orders the commands of everybody and sends them out tick by tick; each `Client` only simulates
   what it gets. Computer players run on the host. `net::protocol_version` has to be raised when the messages change. What arrives is never trusted.
+  A client that loses the connection during a game gets it back with its token (`Resume`) and then the ticks it missed; the host keeps its place for a minute, then the computer
+  takes over. `Pacer` decides how far a client stays behind the host, so that ticks that arrive unevenly are run evenly.
 - `src/update`: how an installed program updates itself (Windows only): reads the newest release's signed manifest, loads the installer
   and starts it when the program ends. `src/app/updates` decides when. `cmake/installer.iss.in` is the installer's part of it.
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives. `asset_tool music` writes a piece of music as a WAV file.
@@ -55,6 +57,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   key's name from there. In `hud`, what can be trained or built is in a strip above the panel, with each unit's upgrade
   above it and buildings in groups (`find_building_group`), and research is at the right of the screen; in the panel are the behavior (first row) and what improves the selected thing itself (last row). Scripts with `--input` have the usual keys, unless they have `--user-data`.
   `net_game` is a game with other people from the lobby (in `main_menu`) to its end; `GameView` gets its ticks from there, and `chat_box` shows what they write.
+  While Windows moves a window, only `Viewer::keep_going` is called, which keeps a game with others running.
   Saved games (`saved_games`) are replays that are run again, so they only work as long as the rules and the computer player don't change.
   A game that is left without saving is kept as "Autosave".
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.

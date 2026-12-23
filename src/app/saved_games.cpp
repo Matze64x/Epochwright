@@ -70,6 +70,37 @@ std::string suggest_name(const std::filesystem::path& directory, std::string_vie
 	return result;
 }
 
+namespace
+{
+// throws a std::runtime_error if that isn't possible
+void write(const sim::Replay& replay, const std::filesystem::path& path)
+{
+	std::filesystem::create_directories(path.parent_path());
+	// a game that is overwritten survives if this fails
+	std::filesystem::path new_path = path;
+	new_path += ".new";
+	save_replay(replay, new_path);
+	std::filesystem::rename(new_path, path);
+}
+} // namespace
+
+std::filesystem::path get_autosave_path(const std::filesystem::path& directory)
+{
+	return directory / ("Autosave" + std::string(extension));
+}
+
+void write_autosave(const sim::Replay& replay, const std::filesystem::path& directory)
+{
+	try
+	{
+		write(replay, get_autosave_path(directory));
+	}
+	catch (const std::exception& e)
+	{
+		spdlog::error("The game that was left isn't saved: {}", e.what());
+	}
+}
+
 void SavedGames::open_for_loading()
 {
 	open(Mode::Load);
@@ -144,13 +175,7 @@ void SavedGames::write_game(const sim::Replay& replay)
 {
 	try
 	{
-		std::filesystem::create_directories(directory);
-		// a game that is overwritten survives if this fails
-		const std::filesystem::path path = get_path();
-		std::filesystem::path new_path = path;
-		new_path += ".new";
-		save_replay(replay, new_path);
-		std::filesystem::rename(new_path, path);
+		write(replay, get_path());
 		close();
 	}
 	catch (const std::exception& e)

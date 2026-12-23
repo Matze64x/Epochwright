@@ -56,6 +56,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   above it and buildings in groups (`find_building_group`), and research is at the right of the screen; in the panel are the behavior (first row) and what improves the selected thing itself (last row). Scripts with `--input` have the usual keys, unless they have `--user-data`.
   `net_game` is a game with other people from the lobby (in `main_menu`) to its end; `GameView` gets its ticks from there, and `chat_box` shows what they write.
   Saved games (`saved_games`) are replays that are run again, so they only work as long as the rules and the computer player don't change.
+  A game that is left without saving is kept as "Autosave".
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
 Add a library (own directory, own CMake target) when its first code exists, not before. The simulation stays

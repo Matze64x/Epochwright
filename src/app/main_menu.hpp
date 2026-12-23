@@ -93,6 +93,7 @@ private:
 	SkirmishSettings settings;
 	bool is_loading_shown = false;
 	bool is_quitting = false;
+	bool asks_to_quit = false;
 	bool is_changing_game = false;
 	SavedGames saved_games;
 	std::optional<std::filesystem::path> chosen_game;
@@ -109,6 +110,7 @@ private:
 	std::string message;
 
 	void draw_title();
+	void draw_quit_question();
 	void draw_installation();
 	void draw_updates();
 	void draw_message();

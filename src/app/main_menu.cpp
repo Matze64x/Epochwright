@@ -108,7 +108,7 @@ void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
 		}
 		else if (screen == Screen::Skirmish && net_game) leave_lobby("");
 		else if (screen == Screen::Skirmish || screen == Screen::Multiplayer || screen == Screen::Load || screen == Screen::Campaigns) screen = Screen::Title;
-		else if (screen == Screen::Title) is_quitting = true;
+		else if (screen == Screen::Title) asks_to_quit = !asks_to_quit;
 	}
 }
 
@@ -285,6 +285,34 @@ void MainMenu::draw_title()
 	draw_installation();
 	if (updates) draw_updates();
 	draw_message();
+	if (asks_to_quit) draw_quit_question();
+}
+
+// after Escape, which is often pressed once too much
+void MainMenu::draw_quit_question()
+{
+	const float scale = Ui::get_scale();
+	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
+	const ImVec2 button(300.0f * scale, 80.0f * scale);
+	const ImVec2 size(2.0f * button.x + 90.0f * scale, 230.0f * scale);
+	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	ImGui::SetNextWindowFocus();
+	ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(size);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 250));
+	ImGui::Begin("quit", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PushFont(ui.get_title_font());
+	const char* const text = "Do you want to quit?";
+	ImGui::SetCursorPos(ImVec2((size.x - ImGui::CalcTextSize(text).x) / 2.0f, 36.0f * scale));
+	ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", text);
+	const float y = size.y - button.y - 30.0f * scale;
+	ImGui::SetCursorPos(ImVec2(30.0f * scale, y));
+	if (ui.draw_button("Stay", button)) asks_to_quit = false;
+	ImGui::SetCursorPos(ImVec2(size.x - button.x - 30.0f * scale, y));
+	if (ui.draw_button("Quit", button)) is_quitting = true;
+	ImGui::PopFont();
+	ImGui::End();
+	ImGui::PopStyleColor();
 }
 
 // what went wrong, at the bottom

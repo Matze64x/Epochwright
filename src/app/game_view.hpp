@@ -82,6 +82,9 @@ public:
 	// whether the player has won what the match is about, once
 	bool take_victory() { return std::exchange(has_new_victory, false); }
 	const std::string& get_match_name() const { return match.name; }
+	// for a player who leaves; not after the end, nor games with others
+	bool is_worth_saving() const;
+	sim::Replay get_replay() const { return game.get_replay(); }
 	// the player wants to continue this one instead, once
 	std::optional<std::filesystem::path> take_saved_game() { return std::exchange(chosen_game, std::nullopt); }
 

@@ -24,6 +24,11 @@ struct SavedGame
 	bool is_usable = false;
 };
 
+// where the game is kept that the player has left without saving it; each one replaces the last one
+std::filesystem::path get_autosave_path(const std::filesystem::path& directory);
+// only tells the log if it isn't possible
+void write_autosave(const sim::Replay& replay, const std::filesystem::path& directory);
+
 // The window in which the player saves games under a name of their choice, and loads and deletes them.
 class SavedGames
 {

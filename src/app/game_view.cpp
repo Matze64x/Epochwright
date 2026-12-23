@@ -811,6 +811,18 @@ void GameView::select_idle_worker()
 	}
 }
 
+bool GameView::is_worth_saving() const
+{
+	constexpr uint64_t min_ticks = 30 * uint64_t(sim::ticks_per_second);
+	if (!match.human || start.replay || is_net_game || get_world().get_tick_count() < min_ticks) return false;
+	if (mission)
+	{
+		const sim::ScriptState::Player& result = get_world().get_script_state().players[*match.human];
+		return !result.has_won && !result.has_lost;
+	}
+	return !get_world().get_winner() && !get_world().get_players()[*match.human].is_defeated;
+}
+
 void GameView::toggle_pause()
 {
 	if (net) net->toggle_pause();
@@ -1917,7 +1929,8 @@ void GameView::draw_menu()
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 button(460.0f * scale, 84.0f * scale);
 	const bool ends_for_all = net && net->is_host();
-	const ImVec2 size(button.x + 60.0f * scale, 5.0f * button.y + (ends_for_all ? 135.0f : 90.0f) * scale);
+	const bool has_note = ends_for_all || is_worth_saving();
+	const ImVec2 size(button.x + 60.0f * scale, 5.0f * button.y + (has_note ? 135.0f : 90.0f) * scale);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
@@ -1936,11 +1949,11 @@ void GameView::draw_menu()
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
 	ImGui::PopFont();
-	if (ends_for_all)
+	if (has_note)
 	{
 		ImGui::PushFont(ui.get_text_font());
 		ImGui::SetCursorPosX(30.0f * scale);
-		ImGui::TextUnformatted("This ends the game for everybody.");
+		ImGui::TextUnformatted(ends_for_all ? "This ends the game for everybody." : "The game is kept as \"Autosave\".");
 		ImGui::PopFont();
 	}
 	ImGui::End();

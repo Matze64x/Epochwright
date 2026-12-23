@@ -373,6 +373,11 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	}
 	shell.restart_time();
 
+	// before the player leaves a game; not for those of scripts, unless they have a directory of their own
+	const auto keep_game = [&]
+	{
+		if (game_view && game_view->is_worth_saving() && uses_graphics_settings(options)) app::write_autosave(game_view->get_replay(), save_directory);
+	};
 	PlayResult result;
 	while (shell.show(*viewer))
 	{
@@ -384,6 +389,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		{
 			const std::string last_match = game_view ? game_view->get_match_name() : std::string();
 			const std::optional<app::GameView::Continuation> next = game_view ? game_view->take_continuation() : std::nullopt;
+			keep_game();
 			result.wants_other_game = menu && menu->wants_other_game();
 			if (menu || !starts_with_menu) break;
 			show_menu();
@@ -412,6 +418,8 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 				game_view->tell(e.what());
 				continue;
 			}
+			// it would replace the one that is loaded
+			if (*saved_game != app::get_autosave_path(save_directory)) keep_game();
 			show_menu();
 			menu->load(std::move(*saved_game));
 		}
@@ -462,6 +470,8 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		}
 		shell.restart_time();
 	}
+	// the window was closed, as otherwise there is a menu now
+	if (!viewer->is_done()) keep_game();
 	// a resolution that is only tried out isn't kept
 	options_window.close();
 	app::Settings new_settings = settings;

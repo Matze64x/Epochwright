@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <random>
@@ -780,9 +781,24 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 	const float swatch = 36.0f * scale;
 	const float column_gap = 12.0f * scale;
 	const float first_field = margin + swatch + (net_game ? 200.0f : 130.0f) * scale;
-	// of the whole width
-	constexpr std::array<float, 4> column_parts{0.2f, 0.21f, 0.18f, 0.41f};
-	const float fields_width = size.x - first_field - margin - float(column_parts.size() - 1) * column_gap;
+	const auto get_difficulty = [&](uint32_t difficulty) { return data.get_text(difficulty_texts[difficulty], "?"); };
+	// Difficulty, color and team are as wide as their longest text, as fonts differ a lot between systems. The civilization gets the rest.
+	std::array<float, 4> column_widths{};
+	const auto fit = [&](std::size_t column, const std::string& text)
+	{
+		// with the arrow
+		const float width = ImGui::CalcTextSize(text.c_str()).x + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetFrameHeight();
+		column_widths[column] = std::max(column_widths[column], std::ceil(width));
+	};
+	for (uint32_t i = 0; i < difficulty_texts.size(); i++) fit(0, get_difficulty(i));
+	if (net_game) fit(0, "Person");
+	for (uint32_t i = 0; i < player_color_count; i++) fit(1, get_color_name(data, i));
+	for (uint32_t i = 1; i <= max_player_count; i++) fit(2, std::format("Team {}", i));
+	const float fields_width = size.x - first_field - margin - float(column_widths.size() - 1) * column_gap;
+	fit(3, "Random civilization");
+	// if there isn't enough space, long names of colors are cut off
+	column_widths[1] = std::min(column_widths[1], std::max(fields_width - column_widths[0] - column_widths[2] - column_widths[3], 0.15f * fields_width));
+	column_widths[3] = fields_width - column_widths[0] - column_widths[1] - column_widths[2];
 	const uint32_t own_index = net_game ? net_game->get_player() - 1u : 0;
 	const bool is_host = !net_game || net_game->is_host();
 	const std::array<std::string, net::max_player_count> names = net_game ? net_game->get_names() : std::array<std::string, net::max_player_count>();
@@ -800,9 +816,9 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 		const auto start_field = [&](uint32_t column)
 		{
 			float x = first_field;
-			for (uint32_t j = 0; j < column; j++) x += column_parts[j] * fields_width + column_gap;
+			for (uint32_t j = 0; j < column; j++) x += column_widths[j] + column_gap;
 			ImGui::SetCursorPos(ImVec2(x, y));
-			ImGui::SetNextItemWidth(column_parts[column] * fields_width);
+			ImGui::SetNextItemWidth(column_widths[column]);
 		};
 		ImGui::PushID(int(i));
 		ImGui::SetCursorPos(ImVec2(margin, y));
@@ -816,7 +832,6 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 		ImGui::PopClipRect();
 		ImGui::BeginDisabled(!is_host && i != own_index);
 		start_field(0);
-		const auto get_difficulty = [&](uint32_t difficulty) { return data.get_text(difficulty_texts[difficulty], "?"); };
 		using Kind = PlayerSettings::Kind;
 		const bool is_computer = !net_game || player.kind == Kind::Computer;
 		ImGui::BeginDisabled(!is_host);

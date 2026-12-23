@@ -25,6 +25,8 @@ add_executable(engine
 	game_view.cpp
 	game_view.hpp
 	hud.cpp
+	key_bindings.cpp
+	key_bindings.hpp
 	hud.hpp
 	input_script.cpp
 	input_script.hpp

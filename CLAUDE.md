@@ -25,7 +25,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   What a file format looks like is documented in `docs/formats/`.
 - `src/sim`: the state of a game and its rules, without any dependencies. Fixed tick of 20 per second, fixed-point numbers, and
   every order is a command, so that a replay gives the same state on every machine. `flight.cpp` is how planes move, which live in
-  hangars; helicopters move like units on land. The expected hashes in
+  hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. The expected hashes in
   `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
 - `src/ai`: the computer player. It only sees `sim::World` and only gives commands, so replays don't need it.
 - `src/music`: puts the game's music together from its patterns and plays it with its instruments, without SDL. Only `src/app` knows the
@@ -41,6 +41,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have
   has to be asked from `sim::World` (`get_costs`, `get_ticks`, `get_type`), not from the rules.
+  What a player can do with a key is a `KeyAction` in `key_bindings`, never a key in the code, so that it can be remapped; texts get the
+  key's name from there. Scripts with `--input` have the usual keys, unless they have `--user-data`.
   Saved games (`saved_games`) are replays that are run again, so they only work as long as the rules and the computer player don't change.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 

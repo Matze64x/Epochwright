@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <optional>
 
+#include "app/key_bindings.hpp"
+
 namespace app
 {
 struct ScreenSize
@@ -48,6 +50,7 @@ struct Settings
 	// whether an installed program looks for newer versions and installs them
 	bool updates_automatically = true;
 	GraphicsSettings graphics;
+	KeyMap keys = get_usual_keys();
 
 	bool operator==(const Settings&) const = default;
 };

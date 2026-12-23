@@ -23,6 +23,8 @@ constexpr std::string_view fullscreen_size_prefix = "fullscreen_size=";
 constexpr std::string_view shadows_prefix = "shadows=";
 constexpr std::string_view antialiasing_prefix = "antialiasing=";
 constexpr std::string_view frame_limit_prefix = "frame_limit=";
+// followed by KeyActionInfo::id; the value is one key or two of them
+constexpr std::string_view key_prefix = "key_";
 // by ShadowQuality
 constexpr std::array<std::string_view, 3> shadow_names{"off", "low", "high"};
 
@@ -32,6 +34,22 @@ void read_volume(std::string_view text, float& volume)
 	float value = 0.0f;
 	const std::from_chars_result result = std::from_chars(text.data(), text.data() + text.size(), value);
 	if (result.ec == std::errc() && value >= 0.0f && value <= 1.0f) volume = value;
+}
+
+// such as "menu=27" or "move_up=1073741906,119"
+void read_keys(std::string_view text, KeyMap& keys)
+{
+	const std::size_t separator = text.find('=');
+	const auto action = std::ranges::find(key_actions, text.substr(0, separator), &KeyActionInfo::id);
+	if (separator == std::string_view::npos || action == key_actions.end()) return;
+	std::array<KeyCode, 2> values{};
+	const char* const end = text.data() + text.size();
+	const std::from_chars_result first = std::from_chars(text.data() + separator + 1, end, values[0]);
+	if (first.ec != std::errc()) return;
+	if (first.ptr != end && std::from_chars(first.ptr + 1, end, values[1]).ec != std::errc()) return;
+	// nobody could get to the options in a game without it
+	if (action == key_actions.begin() && values == std::array<KeyCode, 2>{}) return;
+	keys[std::size_t(action - key_actions.begin())] = values;
 }
 
 // such as "1920x1080"
@@ -71,6 +89,7 @@ Settings load_settings(const std::filesystem::path& path)
 			std::from_chars(line.data() + antialiasing_prefix.size(), line.data() + line.size(), count);
 			if (std::ranges::contains(counts, count)) settings.graphics.sample_count = count;
 		}
+		else if (line.starts_with(key_prefix)) read_keys(std::string_view(line).substr(key_prefix.size()), settings.keys);
 		else if (line.starts_with(shadows_prefix))
 		{
 			const auto name = std::ranges::find(shadow_names, std::string_view(line).substr(shadows_prefix.size()));
@@ -91,6 +110,11 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';
 	if (graphics.fullscreen_size) file << fullscreen_size_prefix << graphics.fullscreen_size->width << 'x' << graphics.fullscreen_size->height << '\n';
 	file << shadows_prefix << shadow_names[std::size_t(graphics.shadows)] << '\n' << antialiasing_prefix << graphics.sample_count << '\n' << frame_limit_prefix << (graphics.limits_frame_rate ? "on" : "off") << '\n';
+	// only what the player has changed
+	for (std::size_t i = 0; i < key_action_count; i++)
+	{
+		if (settings.keys[i] != key_actions[i].usual_keys) file << key_prefix << key_actions[i].id << '=' << settings.keys[i][0] << ',' << settings.keys[i][1] << '\n';
+	}
 	file.close();
 	if (!file) throw std::runtime_error("The settings can't be saved in " + path.string());
 }

@@ -66,8 +66,12 @@ void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
 {
 	if (event_handler.was_key_pressed(vkte::Key::Escape))
 	{
-		if (screen == Screen::Options) options.close();
-		if (screen == Screen::Options || screen == Screen::Skirmish || screen == Screen::Load) screen = Screen::Title;
+		if (screen == Screen::Options)
+		{
+			options.go_back();
+			if (!options.is_open()) screen = Screen::Title;
+		}
+		else if (screen == Screen::Skirmish || screen == Screen::Load) screen = Screen::Title;
 		else if (screen == Screen::Title) is_quitting = true;
 	}
 }

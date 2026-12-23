@@ -52,7 +52,8 @@ CheatWindow::Actions CheatWindow::draw(const sim::World& world, sim::PlayerId pl
 	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(145, 105, 52, 255));
 	ImGui::PushFont(ui.get_text_font());
-	if (ImGui::Begin("Cheats (F2)", &is_open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse))
+	const std::string key = ui.get_keys().get_name(KeyAction::Cheats);
+	if (ImGui::Begin((key.empty() ? "Cheats###cheats" : "Cheats (" + key + ")###cheats").c_str(), &is_open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse))
 	{
 		ImGui::TextUnformatted("For");
 		ImGui::SameLine(60.0f * scale);

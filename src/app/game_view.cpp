@@ -148,6 +148,7 @@ glm::vec2 to_window(const glm::mat4& view_projection, glm::vec3 position)
 GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start) :
 	renderer(renderer),
 	ui(ui),
+	keys(ui.get_keys()),
 	rules(rules),
 	match(std::move(new_match)),
 	start(std::move(new_start)),
@@ -209,12 +210,12 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	if (mouse_position != glm::vec2(0.0f)) is_mouse_known = true;
 	elapsed_seconds += seconds;
 	remove_dead_from_selection();
-	if (event_handler.was_key_pressed(vkte::Key::Escape))
+	if (keys.was_pressed(KeyAction::Menu))
 	{
 		if (building_tech) stop_placing();
 		else if (cheats.get_creation()) cheats.stop_creating();
 		else if (saved_games.is_open()) saved_games.close();
-		else if (options.is_open()) options.close();
+		else if (options.is_open()) options.go_back();
 		else is_menu_open = !is_menu_open;
 		selection_start.reset();
 	}
@@ -224,7 +225,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		give_commands(event_handler);
 	}
 	run_ticks(seconds);
-	hovered_order = !is_menu_open && !building_tech && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, event_handler.is_key_down(vkte::Key::Shift)) : FoundOrder();
+	hovered_order = !is_menu_open && !building_tech && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, keys.is_down(KeyAction::Add)) : FoundOrder();
 	fog.animate(seconds);
 	sound_player.update();
 	music_box.set_mood(sounds.get_mood());
@@ -250,15 +251,10 @@ bool GameView::can_command() const
 
 void GameView::move_camera(const vkte::EventHandler& event_handler, float seconds)
 {
-	const auto get_direction = [&](vkte::Key positive, vkte::Key other_positive, vkte::Key negative, vkte::Key other_negative)
-	{
-		const bool is_positive = event_handler.is_key_down(positive) || event_handler.is_key_down(other_positive);
-		const bool is_negative = event_handler.is_key_down(negative) || event_handler.is_key_down(other_negative);
-		return float(is_positive) - float(is_negative);
-	};
-	const glm::vec2 direction(get_direction(vkte::Key::Right, vkte::Key::D, vkte::Key::Left, vkte::Key::A), get_direction(vkte::Key::Up, vkte::Key::W, vkte::Key::Down, vkte::Key::S));
+	const auto get_direction = [&](KeyAction positive, KeyAction negative) { return float(keys.is_down(positive)) - float(keys.is_down(negative)); };
+	const glm::vec2 direction(get_direction(KeyAction::MoveRight, KeyAction::MoveLeft), get_direction(KeyAction::MoveUp, KeyAction::MoveDown));
 	camera.move(direction * (seconds * move_per_second));
-	if (event_handler.is_key_down(vkte::Key::MouseMiddle))
+	if (keys.is_down(KeyAction::DragCamera))
 	{
 		const vkte::MouseVector motion = event_handler.get_mouse_motion();
 		camera.move(glm::vec2(-motion.x, motion.y) * move_per_pixel);
@@ -271,24 +267,24 @@ void GameView::move_camera(const vkte::EventHandler& event_handler, float second
 		camera.move(edge * (seconds * move_per_second));
 	}
 	camera.zoom(event_handler.get_mouse_wheel_motion().y);
-	if (event_handler.was_key_pressed(vkte::Key::Space)) camera.show_all();
+	if (keys.was_pressed(KeyAction::ShowAll)) camera.show_all();
 }
 
 void GameView::give_commands(const vkte::EventHandler& event_handler)
 {
-	if (event_handler.was_key_pressed(vkte::Key::P)) is_paused = !is_paused;
-	if (event_handler.was_key_pressed(vkte::Key::Plus)) speed = std::min(speed * 2, max_speed);
-	if (event_handler.was_key_pressed(vkte::Key::Minus)) speed = std::max(speed / 2, 1);
+	if (keys.was_pressed(KeyAction::Pause)) is_paused = !is_paused;
+	if (keys.was_pressed(KeyAction::Faster)) speed = std::min(speed * 2, max_speed);
+	if (keys.was_pressed(KeyAction::Slower)) speed = std::max(speed / 2, 1);
 
-	if (event_handler.was_key_pressed(vkte::Key::Tab)) select_idle_worker();
+	if (keys.was_pressed(KeyAction::IdleCitizen)) select_idle_worker();
 	// a replay has its own commands
-	if (event_handler.was_key_pressed(vkte::Key::F2) && !start.replay) cheats.toggle();
+	if (keys.was_pressed(KeyAction::Cheats) && !start.replay) cheats.toggle();
 
-	const bool is_shift_down = event_handler.is_key_down(vkte::Key::Shift);
+	const bool is_shift_down = keys.is_down(KeyAction::Add);
 	for (std::size_t i = 0; i < groups.size(); i++)
 	{
-		if (!event_handler.was_key_pressed(vkte::Key(uint32_t(vkte::Key::Zero) + uint32_t(i)))) continue;
-		if (event_handler.is_key_down(vkte::Key::Control)) groups[i] = selection;
+		if (!keys.was_pressed(KeyAction(std::size_t(KeyAction::Group0) + i))) continue;
+		if (keys.is_down(KeyAction::SetGroup)) groups[i] = selection;
 		else if (is_shift_down)
 		{
 			for (const sim::EntityId id : selection)
@@ -334,7 +330,7 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 			}
 		}
 		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) place_building(is_shift_down);
-		else if (is_placing_gate() && event_handler.was_key_pressed(vkte::Key::R))
+		else if (is_placing_gate() && keys.was_pressed(KeyAction::TurnGate))
 		{
 			const std::optional<GatePlace> gate = find_gate_place();
 			gate_direction = ((gate ? gate->direction : 0) + 1) % sim::World::gate_direction_count;
@@ -358,19 +354,24 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 		return;
 	}
 	if (event_handler.was_key_pressed(vkte::Key::MouseRight)) give_order(mouse_position, is_shift_down);
-	if (event_handler.was_key_pressed(vkte::Key::U))
+	if (keys.was_pressed(KeyAction::Unload))
 	{
 		if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) unload(to_sim(*ground));
 	}
 	// held for a while, so that it doesn't happen by accident
-	if (event_handler.was_key_pressed(vkte::Key::Delete)) destruction_start = elapsed_seconds;
-	if (!event_handler.is_key_down(vkte::Key::Delete)) destruction_start.reset();
+	if (keys.was_pressed(KeyAction::Destroy)) destruction_start = elapsed_seconds;
+	if (!keys.is_down(KeyAction::Destroy)) destruction_start.reset();
 	if (destruction_start && elapsed_seconds - *destruction_start >= destruction_seconds)
 	{
 		destruction_start.reset();
 		pending_commands.push_back(sim::DestroyCommand{.player = get_player(), .entities = selection});
 	}
-	if (event_handler.was_key_pressed(vkte::Key::X)) pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
+	if (keys.was_pressed(KeyAction::Stop)) pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
+	constexpr std::array<std::pair<KeyAction, sim::Stance>, 4> stances{{{KeyAction::Aggressive, sim::Stance::Aggressive}, {KeyAction::Guard, sim::Stance::Guard}, {KeyAction::HoldPosition, sim::Stance::Hold}, {KeyAction::Peaceful, sim::Stance::Peaceful}}};
+	for (const auto& [action, stance] : stances)
+	{
+		if (keys.was_pressed(action)) pending_commands.push_back(sim::StanceCommand{.player = get_player(), .entities = selection, .stance = stance});
+	}
 }
 
 std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId target_id) const
@@ -583,7 +584,11 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 	const std::optional<GatePlace> gate = type.is_gate ? find_gate_place() : std::nullopt;
 	const auto is_unknown = [&](sim::Vec2 cell) { return !world.get_grid().find_cell(cell) || !fog.is_explored(uint32_t(cell.x.floor()), uint32_t(cell.y.floor())); };
 	if (is_unknown(place)) return "Nobody has been there yet";
-	if (type.is_gate && gate && !world.can_build_gate(get_player(), type, place, gate->direction)) return "There is no room for it. R turns it.";
+	if (type.is_gate && gate && !world.can_build_gate(get_player(), type, place, gate->direction))
+	{
+		const std::string key = keys.get_name(KeyAction::TurnGate);
+		return "There is no room for it" + (key.empty() ? "" : ". " + key + " turns it.");
+	}
 	if (!type.is_gate && !world.can_build_at(type, place)) return type.medium == sim::Medium::Water ? "It has to be in the water, next to the coast" : "There is no room for it";
 	if (std::ranges::none_of(selection, [&](sim::EntityId id) { return world.can_reach(world.get_entities()[id], place, type.size); })) return "Nobody can get there";
 	return std::nullopt;
@@ -1206,7 +1211,7 @@ void GameView::show_message(std::string text)
 	message_end = elapsed_seconds + message_seconds;
 }
 
-// how long Delete has to be held on
+// how long the key has to be held on
 void GameView::draw_destruction()
 {
 	if (!destruction_start || selection.empty()) return;
@@ -1464,10 +1469,7 @@ void GameView::draw_debug_ui()
 		const auto count = [&](const auto& condition) { return std::ranges::count_if(world.get_entities(), [&](const sim::Entity& entity) { return entity.is_alive && entity.player == i && condition(world.get_type(entity)); }); };
 		ImGui::Text("Player %zu: epoch %u, %d workers, %d soldiers, %d buildings, food %u, wood %u, stone %u, gold %u, iron %u%s", i, player.epoch + 1, int(count([](const sim::EntityType& type) { return type.is_worker; })), int(count([](const sim::EntityType& type) { return !type.is_worker && type.damage > 0 && !type.is_building; })), int(count([](const sim::EntityType& type) { return type.is_building; })), player.resources[0], player.resources[1], player.resources[2], player.resources[3], player.resources[4], player.is_defeated ? ", defeated" : "");
 	}
-	ImGui::Text("Left click or drag selects, right click gives orders, with shift units attack on the way");
-	ImGui::Text("Tab selects an idle citizen, a double click everybody of a kind; F11 switches to the full screen");
-	ImGui::Text("X stops, Ctrl and a number keeps a group, shift adds to it, twice the number shows it; P pauses, + and - change the speed");
-	ImGui::Text("Arrows, WASD or the middle button move the camera, scroll to zoom, space shows the whole map; F2 opens the cheats");
+	ImGui::Text("Left click or drag selects, a double click everybody of a kind; right click gives orders; the keys are in the options");
 }
 
 void GameView::draw_overlay()
@@ -1492,7 +1494,7 @@ void GameView::draw_overlay()
 	for (sim::Command& command : actions.commands) pending_commands.push_back(std::move(command));
 	if (actions.building_tech) building_tech = actions.building_tech;
 	if (actions.camera_target) camera.look_at(*actions.camera_target);
-	if (actions.order_target && can_command()) give_ground_order(*actions.order_target, ImGui::GetIO().KeyShift);
+	if (actions.order_target && can_command()) give_ground_order(*actions.order_target, keys.is_down(KeyAction::Add));
 	if (!actions.selected_entities.empty()) selection = actions.selected_entities;
 	if (actions.message) show_message(*actions.message);
 	if (actions.wants_idle_worker) select_idle_worker();

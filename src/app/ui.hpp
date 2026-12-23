@@ -11,6 +11,7 @@
 #include <imgui.h>
 
 #include "app/game_data.hpp"
+#include "app/key_bindings.hpp"
 #include "app/mouse_pointer.hpp"
 #include "render/renderer.hpp"
 
@@ -42,9 +43,10 @@ struct UiFonts
 class Ui
 {
 public:
-	Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts);
+	Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts, const KeyBindings& keys);
 
 	const GameData& get_data() const { return data; }
+	const KeyBindings& get_keys() const { return keys; }
 	ImFont* get_title_font() const { return fonts.get_title(); }
 	ImFont* get_text_font() const { return fonts.get_text(); }
 	// everything is laid out for a height of 1080
@@ -65,6 +67,7 @@ public:
 	std::optional<UiImage> find_resource_icon(std::size_t index);
 
 private:
+	const KeyBindings& keys;
 	const GameData& data;
 	render::Renderer& renderer;
 	UiFonts fonts;

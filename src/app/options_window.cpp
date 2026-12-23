@@ -52,6 +52,15 @@ void OptionsWindow::close()
 	if (trial) display.apply(trial->old_settings);
 	trial.reset();
 	is_shown = false;
+	shows_keys = false;
+	stop_choosing_key();
+}
+
+void OptionsWindow::go_back()
+{
+	if (!shows_keys) close();
+	stop_choosing_key();
+	shows_keys = false;
 }
 
 void OptionsWindow::draw()
@@ -71,8 +80,18 @@ void OptionsWindow::draw()
 	ImGui::Begin("options", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::PushFont(ui.get_title_font());
 	ImGui::SetCursorPos(ImVec2(margin * scale, 26.0f * scale));
-	ImGui::TextUnformatted("Options");
+	ImGui::TextUnformatted(shows_keys ? "Keys" : "Options");
 	ImGui::PopFont();
+	if (shows_keys) draw_keys(size);
+	else draw_main_page(size);
+	ImGui::End();
+	ImGui::PopStyleVar(2);
+	ImGui::PopStyleColor(5);
+}
+
+void OptionsWindow::draw_main_page(ImVec2 size)
+{
+	const float scale = Ui::get_scale();
 
 	const float field_x = 330.0f * scale;
 	const float field_width = size.x - field_x - margin * scale;
@@ -88,13 +107,113 @@ void OptionsWindow::draw()
 	{
 		const ImVec2 button(360.0f * scale, 84.0f * scale);
 		ImGui::PushFont(ui.get_title_font());
-		ImGui::SetCursorPos(ImVec2((size.x - button.x) / 2.0f, size.y - button.y - 30.0f * scale));
+		ImGui::SetCursorPos(ImVec2(margin * scale, size.y - button.y - 30.0f * scale));
+		if (ui.draw_button("Keys", button))
+		{
+			shows_keys = true;
+			key_message.clear();
+		}
+		ImGui::SetCursorPos(ImVec2(size.x - button.x - margin * scale, size.y - button.y - 30.0f * scale));
 		if (ui.draw_button("Done", button)) close();
 		ImGui::PopFont();
 	}
-	ImGui::End();
+}
+
+void OptionsWindow::stop_choosing_key()
+{
+	keys.stop_choosing();
+	key_choice.reset();
+}
+
+void OptionsWindow::bind(KeyAction action, std::size_t index, KeyCode key)
+{
+	key_message.clear();
+	if (!keys.can_bind(action, index, key))
+	{
+		key_message = "The menu always needs a key. Give it another one first.";
+		return;
+	}
+	const std::optional<KeyAction> old_action = keys.bind(action, index, key);
+	if (!old_action) return;
+	const std::string left = keys.get_name(*old_action);
+	key_message = std::format("{} was \"{}\" before, which {}.", get_key_name(key), key_actions[std::size_t(*old_action)].name, left.empty() ? "has no key now" : "still has " + left);
+}
+
+void OptionsWindow::draw_keys(ImVec2 size)
+{
+	const float scale = Ui::get_scale();
+	if (const std::optional<KeyCode> key = keys.take_chosen_key(); key && key_choice)
+	{
+		bind(key_choice->action, key_choice->index, *key);
+		key_choice.reset();
+	}
+	const ImVec2 button(360.0f * scale, 84.0f * scale);
+	const float bottom = size.y - button.y - 30.0f * scale;
+	const float key_width = 200.0f * scale;
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * scale, 6.0f * scale));
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 6.0f * scale));
+	ImGui::SetCursorPos(ImVec2(margin * scale, 90.0f * scale));
+	ImGui::BeginChild("keys", ImVec2(size.x - margin * 1.5f * scale, bottom - 144.0f * scale));
+	const float key_x = ImGui::GetContentRegionAvail().x - 2.0f * key_width - 12.0f * scale;
+	bool has_clicked = false;
+	for (std::size_t i = 0; i < key_action_count; i++)
+	{
+		const KeyActionInfo& info = key_actions[i];
+		if (info.group)
+		{
+			if (i > 0) ImGui::Dummy(ImVec2(0.0f, 8.0f * scale));
+			ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.5f, 1.0f), "%s", info.group);
+		}
+		ImGui::PushID(int(i));
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(info.name);
+		for (std::size_t j = 0; j < 2; j++)
+		{
+			ImGui::SameLine(key_x + float(j) * (key_width + 8.0f * scale));
+			const bool is_chosen = key_choice && key_choice->action == KeyAction(i) && key_choice->index == j;
+			const std::string text = is_chosen ? "Press a key" : get_key_name(keys.get_map()[i][j]);
+			if (is_chosen) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(190, 130, 40, 255));
+			if (ImGui::Button(std::format("{}###{}", text, j).c_str(), ImVec2(key_width, 0.0f)))
+			{
+				has_clicked = true;
+				stop_choosing_key();
+				key_message.clear();
+				if (!is_chosen)
+				{
+					key_choice = KeyChoice{.action = KeyAction(i), .index = j};
+					keys.start_choosing();
+				}
+			}
+			else if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+			{
+				stop_choosing_key();
+				bind(KeyAction(i), j, 0);
+			}
+			if (is_chosen) ImGui::PopStyleColor();
+		}
+		ImGui::PopID();
+	}
+	ImGui::EndChild();
 	ImGui::PopStyleVar(2);
-	ImGui::PopStyleColor(5);
+	// somewhere else
+	if (!has_clicked && key_choice && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered()) stop_choosing_key();
+	ImGui::SetCursorPos(ImVec2(margin * scale, bottom - 42.0f * scale));
+	if (key_message.empty()) ImGui::TextDisabled("Click on a key to change it, right-click to remove it.");
+	else ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", key_message.c_str());
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_title_font());
+	// not where the button for this page was, so that a double click doesn't lose anything
+	ImGui::SetCursorPos(ImVec2(size.x - button.x - margin * scale, bottom));
+	if (ui.draw_button("Usual keys", button))
+	{
+		stop_choosing_key();
+		key_message.clear();
+		keys.reset();
+	}
+	ImGui::SetCursorPos(ImVec2(margin * scale, bottom));
+	if (ui.draw_button("Back", button)) go_back();
+	ImGui::PopFont();
 }
 
 void OptionsWindow::draw_graphics(float field_x, float field_width)

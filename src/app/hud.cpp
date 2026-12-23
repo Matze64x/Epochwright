@@ -186,7 +186,7 @@ void Hud::draw_resources(const State& state, Actions& actions)
 		const ImVec2 size(110.0f * scale, height - 14.0f * scale);
 		ImGui::SetCursorScreenPos(ImVec2(x, 8.0f * scale));
 		if (ImGui::InvisibleButton("idle", size)) actions.wants_idle_worker = true;
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select an idle citizen (Tab)");
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select an idle citizen%s", describe_key(KeyAction::IdleCitizen).c_str());
 		list->AddRectFilled(ImVec2(x, 8.0f * scale), ImVec2(x + size.x, 8.0f * scale + size.y), ImGui::IsItemHovered() ? IM_COL32(140, 88, 22, 255) : IM_COL32(115, 68, 14, 245), 4.0f);
 		list->AddText(ImVec2(x + 12.0f * scale, text_y), text_color, text.c_str());
 	}
@@ -440,7 +440,8 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	const int columns = get_columns(icon_size);
 	if (can_unload)
 	{
-		if (draw_text_button("Unload", position, "Here, or right-click on land for a ship.\nU unloads where the mouse is.")) actions.commands.push_back(sim::UnloadCommand{.player = state.player, .entities = {state.selection[0]}, .target = first.position});
+		const std::string unload_key = ui.get_keys().get_name(KeyAction::Unload);
+		if (draw_text_button("Unload", position, ("Here, or right-click on land for a ship" + (unload_key.empty() ? "" : ".\n" + unload_key + " unloads where the mouse is.")).c_str())) actions.commands.push_back(sim::UnloadCommand{.player = state.player, .entities = {state.selection[0]}, .target = first.position});
 		position.y += 54.0f * scale;
 	}
 	for (std::size_t i = 0; i < techs.size(); i++)
@@ -822,6 +823,12 @@ std::string Hud::get_tech_name(uint32_t tech) const
 std::string Hud::get_research_text(uint32_t tech) const
 {
 	return ui.get_data().get_text(rules.techs[tech]->description_string_id, rules.techs[tech]->name);
+}
+
+std::string Hud::describe_key(KeyAction action) const
+{
+	const std::string name = ui.get_keys().get_name(action);
+	return name.empty() ? "" : " (" + name + ")";
 }
 
 std::string Hud::get_type_name(uint32_t type) const

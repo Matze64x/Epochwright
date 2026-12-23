@@ -77,6 +77,7 @@ private:
 
 	render::Renderer& renderer;
 	Ui& ui;
+	const KeyBindings& keys;
 	const GameRules& rules;
 	Match match;
 	Start start;
@@ -95,7 +96,7 @@ private:
 	// given in the next tick
 	std::vector<sim::Command> pending_commands;
 	std::vector<sim::EntityId> selection;
-	std::array<std::vector<sim::EntityId>, 10> groups;
+	std::array<std::vector<sim::EntityId>, group_count> groups;
 	// where the left button went down, in window coordinates
 	std::optional<glm::vec2> selection_start;
 	glm::vec2 mouse_position{0.0f};
@@ -122,7 +123,7 @@ private:
 	uint64_t ways_tick = UINT64_MAX;
 	std::string message;
 	float message_end = 0.0f;
-	// since when Delete is held
+	// since when the key for it is held
 	std::optional<float> destruction_start;
 	bool is_result_hidden = false;
 	bool is_end_known = false;

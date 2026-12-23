@@ -129,7 +129,7 @@ ImFont* UiFonts::get_text() const
 	return choose_font(texts, text_size);
 }
 
-Ui::Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts) : data(data), renderer(renderer), fonts(fonts), pointer(data, renderer)
+Ui::Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts, const KeyBindings& keys) : keys(keys), data(data), renderer(renderer), fonts(fonts), pointer(data, renderer)
 {}
 
 float Ui::get_scale()

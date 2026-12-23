@@ -26,6 +26,7 @@
 #include "app/game_view.hpp"
 #include "app/input_script.hpp"
 #include "app/installation.hpp"
+#include "app/key_bindings.hpp"
 #include "app/main_menu.hpp"
 #include "app/match.hpp"
 #include "app/model_viewer.hpp"
@@ -135,6 +136,12 @@ bool uses_graphics_settings(const app::Options& options)
 	return !options.window_size && (options.user_directory || (!options.input_path && !options.frame_limit));
 }
 
+// scripts expect the usual ones
+bool uses_own_keys(const app::Options& options)
+{
+	return options.user_directory || !options.input_path;
+}
+
 app::GraphicsSettings load_graphics_settings(const app::Options& options)
 {
 	return uses_graphics_settings(options) ? app::load_settings(get_settings_path(options)).graphics : app::GraphicsSettings();
@@ -172,7 +179,7 @@ std::unique_ptr<render::Renderer> make_renderer(const app::Options& options, con
 class Shell
 {
 public:
-	Shell(const app::Options& options, render::Renderer& renderer, app::Display& display) : options(options), renderer(renderer), display(display), gpu_name(renderer.get_gpu_name())
+	Shell(const app::Options& options, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys) : options(options), renderer(renderer), display(display), keys(keys), gpu_name(renderer.get_gpu_name())
 	{
 		if (options.input_path) input_script.emplace(*options.input_path);
 	}
@@ -181,6 +188,7 @@ public:
 	bool show(app::Viewer& viewer)
 	{
 		event_handler.begin_frame();
+		keys.begin_frame();
 		if (input_script) input_script->play(drawn_frames, [&](const std::string& path) { renderer.request_screenshot(path); });
 		SDL_Event event;
 		while (SDL_PollEvent(&event))
@@ -189,10 +197,10 @@ public:
 			if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESTORED) renderer.request_resize();
 			if (event.type == SDL_EVENT_WINDOW_MINIMIZED) is_minimized = true;
 			if (event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_MAXIMIZED) is_minimized = false;
-			if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11 && !event.key.repeat) display.toggle_fullscreen();
-			event_handler.dispatch_event(event);
+			if (!keys.dispatch_event(event)) event_handler.dispatch_event(event);
 		}
-		if (event_handler.was_key_pressed(vkte::Key::F1)) show_debug_ui = !show_debug_ui;
+		if (keys.was_pressed(app::KeyAction::Fullscreen)) display.toggle_fullscreen();
+		if (keys.was_pressed(app::KeyAction::DebugWindow)) show_debug_ui = !show_debug_ui;
 		const std::chrono::steady_clock::time_point time = std::chrono::steady_clock::now();
 		viewer.handle_input(event_handler, std::chrono::duration<float>(time - last_time).count());
 		last_time = time;
@@ -206,7 +214,7 @@ public:
 			ImGui::Text("%s", gpu_name.c_str());
 			ImGui::Text("%u x %u, %.1f fps", resolution.width, resolution.height, double(ImGui::GetIO().Framerate));
 			viewer.draw_debug_ui();
-			ImGui::Text("F1 hides this window");
+			ImGui::Text("%s hides this window", keys.get_name(app::KeyAction::DebugWindow).c_str());
 			viewer.draw_overlay();
 		};
 		// it has no size to draw into
@@ -224,6 +232,7 @@ private:
 	const app::Options& options;
 	render::Renderer& renderer;
 	app::Display& display;
+	app::KeyBindings& keys;
 	std::string gpu_name;
 	// needs the renderer's UI, which gets the events first
 	vkte::EventHandler event_handler;
@@ -236,14 +245,14 @@ private:
 
 // the menu and the games that are started from it, or what the options tell; returns whether the player wants to choose another
 // installation of the game
-bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, const app::UiFonts& fonts, Shell& shell, app::Updates* updates)
+bool play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, const app::UiFonts& fonts, Shell& shell, app::Updates* updates)
 {
-	app::Ui ui(data, renderer, fonts);
+	app::Ui ui(data, renderer, fonts, keys);
 	const app::Settings settings = app::load_settings(get_settings_path(options));
 	app::SoundPlayer sound_player(data);
 	sound_player.set_volume(options.is_muted ? 0.0f : settings.sound_volume);
 	app::MusicBox music_box(data, options.is_muted ? 0.0f : settings.music_volume);
-	app::OptionsWindow options_window(ui, display, sound_player, music_box);
+	app::OptionsWindow options_window(ui, display, sound_player, music_box, keys);
 
 	const std::filesystem::path save_directory = get_save_directory(options);
 	std::unique_ptr<app::Viewer> viewer;
@@ -323,6 +332,7 @@ bool play(const app::Options& options, const app::GameData& data, const app::Gam
 		new_settings.music_volume = music_box.get_volume();
 	}
 	if (uses_graphics_settings(options)) new_settings.graphics = display.get_settings();
+	if (uses_own_keys(options)) new_settings.keys = keys.get_map();
 	if (updates) new_settings.updates_automatically = updates->is_automatic();
 	if (new_settings != settings) save_settings(new_settings, options);
 	return wants_other_game;
@@ -334,7 +344,8 @@ void run(const app::Options& options, app::Updates* updates)
 	const app::GraphicsSettings graphics = load_graphics_settings(options);
 	const std::unique_ptr<render::Renderer> renderer = make_renderer(options, graphics);
 	app::Display display(*renderer, graphics);
-	Shell shell(options, *renderer, display);
+	app::KeyBindings keys(uses_own_keys(options) ? app::load_settings(get_settings_path(options)).keys : app::get_usual_keys());
+	Shell shell(options, *renderer, display, keys);
 	const app::UiFonts fonts = app::UiFonts::load();
 
 	// whoever gives these wants no questions
@@ -388,7 +399,7 @@ void run(const app::Options& options, app::Updates* updates)
 			settings.game_directory = directory;
 			save_settings(settings, options);
 		}
-		if (!play(options, *data, *rules, *renderer, display, fonts, shell, updates)) return;
+		if (!play(options, *data, *rules, *renderer, display, keys, fonts, shell, updates)) return;
 		renderer->clear_models();
 		renderer->clear_ui_textures();
 		asks = true;

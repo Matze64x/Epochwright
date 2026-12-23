@@ -58,6 +58,52 @@ struct Improvement
 	std::array<uint32_t, stat_count> costs{};
 };
 
+// something that is done with an AbilityCommand and then has to recharge
+enum class Ability : uint8_t
+{
+	None,
+	// does more damage for a while, for some of its hit points
+	Frenzy,
+	// a worker becomes a soldier
+	Draft,
+	// it explodes after a while
+	PlantBomb,
+	// hits any place on the map
+	LaunchMissile,
+	// hides the buildings around for a while
+	Cloak,
+	// completes the first unit in its queue at once for half its price
+	Hurry,
+	// a plane lets soldiers jump off at a place; each one costs what he usually does
+	DropTroops
+};
+
+// what only some civilizations and units can do
+struct Skills
+{
+	Ability ability = Ability::None;
+	// what the soldier becomes, or whose damage the bomb or missile does
+	uint32_t ability_type = 0;
+	Resources ability_costs{};
+	// the epochs in which it can be used
+	uint32_t first_ability_epoch = 0;
+	uint32_t last_ability_epoch = UINT32_MAX;
+	// enemies can't see it, unless they are close or it attacks
+	bool is_cloaked = false;
+	// the same, but only after it hasn't done anything for a while
+	bool hides_when_idle = false;
+	bool passes_forests = false;
+	// converts the centers of towns as well, and learns what their owner knows
+	bool takes_towns = false;
+	// some of those that it defeats change sides
+	bool recruits_defeated = false;
+	bool sets_on_fire = false;
+	// they don't work for a while after it hits them
+	bool disables_buildings = false;
+
+	bool operator==(const Skills&) const = default;
+};
+
 // what a civilization does better than others with a type of unit or building, in percent
 struct Bonus
 {
@@ -72,6 +118,8 @@ struct Bonus
 	uint32_t sight = 0;
 	// not in percent: how many more can work there
 	uint32_t workers = 0;
+	// adds to those of the type
+	Skills skills{};
 };
 
 // what workers do to get resources
@@ -215,6 +263,7 @@ struct EntityType
 	bool is_wonder = false;
 	// sells and buys resources for gold
 	bool is_market = false;
+	Skills skills{};
 };
 
 // all that a player has of one type becomes the other one

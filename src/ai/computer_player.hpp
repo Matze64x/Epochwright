@@ -87,6 +87,7 @@ private:
 	uint32_t get_random(uint32_t count);
 	Overview look_around(const sim::World& world) const;
 	void train_workers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	void use_abilities(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void trade(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	// moves somebody to what is missing most
 	void rebalance(const sim::World& world, Overview& overview);

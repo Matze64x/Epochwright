@@ -104,6 +104,7 @@ private:
 	bool is_mouse_known = false;
 	// the building whose place is being chosen, in Rules::techs
 	std::optional<uint32_t> building_tech;
+	bool is_choosing_ability_target = false;
 	// chosen by the player instead of by what is around it
 	std::optional<uint32_t> gate_direction;
 	// of all other buildings, see World::get_building_facing
@@ -193,6 +194,8 @@ private:
 	void add_ring(glm::vec3 position, float radius, glm::vec3 color);
 	void add_ring(sim::EntityId id, glm::vec3 color);
 	void give_ground_order(glm::vec2 ground, bool attacks);
+	// where it is needed
+	void use_ability(glm::vec2 target);
 	void stop_placing();
 	bool can_place(sim::Vec2 place, uint32_t earlier_count) const { return !find_obstacle(place, earlier_count); }
 	// why a building can't be placed there

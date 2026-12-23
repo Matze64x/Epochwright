@@ -43,6 +43,7 @@ enum class KeyAction : uint8_t
 	Group9,
 	Stop,
 	Unload,
+	Ability,
 	Destroy,
 	TurnGate,
 	Aggressive,

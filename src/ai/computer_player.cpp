@@ -125,6 +125,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	fly(world, overview, commands);
 	fight(world, overview, commands);
 	trade(world, overview, commands);
+	use_abilities(world, overview, commands);
 	return commands;
 }
 
@@ -238,6 +239,60 @@ void ComputerPlayer::pay(const World& world, const Tech& tech)
 {
 	const sim::Resources costs = world.get_costs(player, tech);
 	for (std::size_t i = 0; i < sim::resource_count; i++) budget[i] -= costs[i];
+}
+
+void ComputerPlayer::use_abilities(const World& world, const Overview& overview, std::vector<Command>& commands)
+{
+	constexpr Fixed danger_distance = Fixed::from_int(14);
+	constexpr Fixed bomb_distance = Fixed::from_int(2);
+	constexpr uint32_t plenty = 1500;
+	const std::span<const Entity> entities = world.get_entities();
+	const std::vector<EntityType>& types = world.get_rules().types;
+	std::vector<EntityId> users;
+	for (EntityId id = 0; id < entities.size(); id++)
+	{
+		if (entities[id].player == player && world.can_use_ability(entities[id])) users.push_back(id);
+	}
+	if (users.empty()) return;
+	const auto is_enemy = [&](const Entity& entity) { return entity.is_on_map() && !entity.is_hidden && world.are_enemies(player, entity.player); };
+	const bool is_in_danger = overview.center && std::ranges::any_of(entities, [&](const Entity& entity) { return is_enemy(entity) && is_soldier(types[entity.type]) && sim::get_length(entity.position - entities[*overview.center].position) < danger_distance; });
+	for (const EntityId id : users)
+	{
+		const Entity& entity = entities[id];
+		std::optional<Vec2> target;
+		switch (world.get_type(entity).skills.ability)
+		{
+		case sim::Ability::None: break;
+		case sim::Ability::Frenzy:
+			if (entity.order == Order::Attack && entity.ticks_until_attack > 0) target = entity.position;
+			break;
+		// one at a time, as somebody has to work
+		case sim::Ability::Draft:
+			if (is_in_danger && overview.workers.size() > min_worker_count) target = entity.position;
+			break;
+		case sim::Ability::PlantBomb:
+			if (std::ranges::any_of(entities, [&](const Entity& other) { return is_enemy(other) && types[other.type].is_building && world.get_distance(entity, other) < bomb_distance; })) target = entity.position;
+			break;
+		case sim::Ability::LaunchMissile:
+		{
+			// the middle of a town
+			const auto center = std::ranges::find_if(entities, [&](const Entity& other) { return is_enemy(other) && types[other.type].is_building && std::ranges::all_of(types[other.type].accepts, std::identity()); });
+			if (center != entities.end()) target = center->position;
+			break;
+		}
+		case sim::Ability::Cloak:
+			if (is_in_danger) target = entity.position;
+			break;
+		case sim::Ability::Hurry:
+			if (is_in_danger || std::ranges::min(budget) > plenty) target = entity.position;
+			break;
+		// it has no such planes
+		case sim::Ability::DropTroops: break;
+		}
+		if (!target) continue;
+		commands.push_back(sim::AbilityCommand{.player = player, .entities = {id}, .target = *target});
+		if (world.get_type(entity).skills.ability == sim::Ability::Draft) break;
+	}
 }
 
 // turns what it has too much of into gold, and gold into what it lacks
@@ -400,7 +455,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		if (trains_soldiers(world, type, player)) military_count += overview.building_counts[type];
 		if (types[type].resource) farm_count += overview.building_counts[type];
 		if (roles[type] == Role::AntiAir) anti_air_count += overview.building_counts[type];
-		else if (types[type].damage > 0) tower_count += overview.building_counts[type];
+		else if (types[type].damage > 0 || types[type].converts) tower_count += overview.building_counts[type];
 		if (types[type].hangar_capacity > 0) hangar_count += overview.building_counts[type];
 	}
 	const uint32_t military_goal = std::min(1 + uint32_t(world.get_tick_count() / (4 * ticks_per_minute)), difficulty == Difficulty::Easy ? 3u : difficulty == Difficulty::Normal ? 6u : 9u);
@@ -432,7 +487,8 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		else if (type.resource && farm_count < 2 + epoch * 2) priority = 50;
 		else if (type.is_market && count == 0 && military_count > 0) priority = 35;
 		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
-		else if (type.damage > 0 && tower_count < epoch) priority = 20;
+		else if ((type.damage > 0 || type.converts) && tower_count < epoch) priority = 20;
+		else if (type.skills.ability == sim::Ability::LaunchMissile && count == 0 && military_count > 0) priority = 18;
 		else if (count == 0 && std::ranges::any_of(type.auras, [](const sim::Aura& aura) { return aura.kind == sim::Aura::Kind::Healing; })) priority = 15;
 		else if (count == 0 && military_count > 0 && offers_research(world, *techs[i].type, player)) priority = 12;
 		if (priority == 0 || priority < best_priority || (priority == best_priority && get_random(2) == 0)) continue;
@@ -794,7 +850,7 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 	for (EntityId id = 0; id < entities.size(); id++)
 	{
 		const Entity& entity = entities[id];
-		if (!entity.is_on_map() || !world.are_enemies(player, entity.player)) continue;
+		if (!entity.is_on_map() || entity.is_hidden || !world.are_enemies(player, entity.player)) continue;
 		const EntityType& type = types[entity.type];
 		const Fixed distance = sim::get_length(entity.position - town);
 		// soldiers can't do much against ships, and planes are gone before they get there

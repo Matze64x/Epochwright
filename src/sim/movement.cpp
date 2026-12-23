@@ -37,15 +37,15 @@ Terrain get_terrain(Medium medium)
 
 } // namespace
 
-void World::move_group(std::span<const EntityId> group, uint32_t area, Vec2 target)
+void World::move_group(std::span<const EntityId> group, const NavGrid& nav, uint32_t area, Vec2 target)
 {
 	const bool is_flying = area == NavGrid::no_area;
-	CellIndex goal_cell = *grid.find_cell(target);
+	CellIndex goal_cell = *nav.find_cell(target);
 	// as close as it gets
-	if (!is_flying && grid.get_area(goal_cell) != area)
+	if (!is_flying && nav.get_area(goal_cell) != area)
 	{
-		goal_cell = *grid.find_closest_in_area(target, area);
-		target = grid.get_center(goal_cell);
+		goal_cell = *nav.find_closest_in_area(target, area);
+		target = nav.get_center(goal_cell);
 	}
 
 	Vec2 center;
@@ -74,13 +74,13 @@ void World::move_group(std::span<const EntityId> group, uint32_t area, Vec2 targ
 			rows.back().push_back(target - get_left(forward) * sideways - forward * (spacing * Fixed::from_int(int64_t(i / column_count))));
 		}
 	}
-	else rows = make_formation(grid, FormationSettings{.goal = target, .forward = forward, .count = uint32_t(group.size()), .spacing = spacing, .radius = Fixed(), .kind = grid.get_terrain(goal_cell)});
+	else rows = make_formation(nav, FormationSettings{.goal = target, .forward = forward, .count = uint32_t(group.size()), .spacing = spacing, .radius = Fixed(), .kind = nav.get_terrain(goal_cell)});
 
 	std::vector<CellIndex> starts(group.size());
 	if (!is_flying)
 	{
-		for (std::size_t i = 0; i < group.size(); i++) starts[i] = *grid.find_closest_in_area(entities[group[i]].position, area);
-		path_search.run(grid, goal_cell, starts);
+		for (std::size_t i = 0; i < group.size(); i++) starts[i] = *nav.find_closest_in_area(entities[group[i]].position, area);
+		path_search.run(nav, goal_cell, starts);
 	}
 
 	// who is in front goes to the front, and who is on the right to the right, so that they don't cross
@@ -116,17 +116,18 @@ void World::move_group(std::span<const EntityId> group, uint32_t area, Vec2 targ
 void World::move_to(Entity& entity, Vec2 target)
 {
 	const EntityType& type = get_type(entity);
+	const NavGrid& nav = get_grid(type);
 	if (type.medium == Medium::Air)
 	{
 		send(entity, target, {});
 		return;
 	}
-	const std::optional<CellIndex> start = grid.find_closest_of_kind(entity.position, get_terrain(type.medium));
+	const std::optional<CellIndex> start = nav.find_closest_of_kind(entity.position, get_terrain(type.medium));
 	if (!start) return;
-	const uint32_t area = grid.get_area(*start);
-	const std::optional<CellIndex> target_cell = grid.find_cell(target);
-	if (!target_cell || grid.get_area(*target_cell) != area) target = grid.get_center(*grid.find_closest_in_area(target, area));
-	path_search.run(grid, *grid.find_cell(target), std::span(&*start, 1));
+	const uint32_t area = nav.get_area(*start);
+	const std::optional<CellIndex> target_cell = nav.find_cell(target);
+	if (!target_cell || nav.get_area(*target_cell) != area) target = nav.get_center(*nav.find_closest_in_area(target, area));
+	path_search.run(nav, *nav.find_cell(target), std::span(&*start, 1));
 	send(entity, target, path_search.get_path(*start));
 }
 
@@ -151,16 +152,17 @@ void World::stop(Entity& entity)
 std::pair<Vec2, uint32_t> World::find_waypoint(const Entity& entity, Vec2 position, uint32_t path_position) const
 {
 	const EntityType& type = get_type(entity);
+	const NavGrid& nav = get_grid(type);
 	const Terrain kind = get_terrain(type.medium);
 	const auto is_direct = [&](Vec2 point)
 	{
-		return type.medium == Medium::Air || (get_length(point - position) <= max_direct_distance && grid.has_free_line(position, point, type.radius, kind));
+		return type.medium == Medium::Air || (get_length(point - position) <= max_direct_distance && nav.has_free_line(position, point, type.radius, kind));
 	};
 	if (path_position >= entity.path.size() || is_direct(entity.destination)) return {entity.destination, uint32_t(entity.path.size())};
 	uint32_t next = path_position;
 	const uint32_t end = uint32_t(std::min<std::size_t>(entity.path.size(), std::size_t(path_position) + max_look_ahead));
-	for (uint32_t i = next + 1; i < end && is_direct(grid.get_center(entity.path[i])); i++) next = i;
-	return {grid.get_center(entity.path[next]), next + 1};
+	for (uint32_t i = next + 1; i < end && is_direct(nav.get_center(entity.path[i])); i++) next = i;
+	return {nav.get_center(entity.path[next]), next + 1};
 }
 
 std::vector<Vec2> World::get_way(const Entity& entity) const
@@ -188,6 +190,7 @@ void World::choose_waypoint(Entity& entity)
 void World::find_new_path(Entity& entity)
 {
 	const EntityType& type = get_type(entity);
+	const NavGrid& nav = get_grid(type);
 	entity.failed_attempts++;
 	// others are where it wants to go, so this is close enough
 	const bool is_there = entity.order == Order::Move && get_length(entity.destination - entity.position) <= crowded_distance;
@@ -196,14 +199,14 @@ void World::find_new_path(Entity& entity)
 		stop(entity);
 		return;
 	}
-	const std::optional<CellIndex> start = grid.find_closest_of_kind(entity.position, get_terrain(type.medium));
-	const std::optional<CellIndex> goal = grid.find_cell(entity.destination);
-	if (!start || !goal || grid.get_area(*goal) != grid.get_area(*start))
+	const std::optional<CellIndex> start = nav.find_closest_of_kind(entity.position, get_terrain(type.medium));
+	const std::optional<CellIndex> goal = nav.find_cell(entity.destination);
+	if (!start || !goal || nav.get_area(*goal) != nav.get_area(*start))
 	{
 		stop(entity);
 		return;
 	}
-	path_search.run(grid, *goal, std::span(&*start, 1));
+	path_search.run(nav, *goal, std::span(&*start, 1));
 	entity.path = path_search.get_path(*start);
 	entity.path_position = 0;
 	choose_waypoint(entity);
@@ -302,15 +305,16 @@ void World::separate_entities()
 bool World::can_stand_at(const Entity& entity, Vec2 position) const
 {
 	const EntityType& type = get_type(entity);
-	const std::optional<CellIndex> cell = grid.find_cell(position);
+	const NavGrid& nav = get_grid(type);
+	const std::optional<CellIndex> cell = nav.find_cell(position);
 	if (!cell) return false;
 	if (type.medium == Medium::Air) return true;
 	const Terrain kind = get_terrain(type.medium);
-	if (!grid.is_free(position.x.floor(), position.y.floor(), kind))
+	if (!nav.is_free(position.x.floor(), position.y.floor(), kind))
 	{
 		// something was built around it, so it can get out
-		const std::optional<CellIndex> old_cell = grid.find_cell(entity.position);
-		return old_cell && grid.get_terrain(*old_cell) == kind && !grid.is_free(*old_cell) && grid.get_terrain(*cell) == kind;
+		const std::optional<CellIndex> old_cell = nav.find_cell(entity.position);
+		return old_cell && nav.get_terrain(*old_cell) == kind && !nav.is_free(*old_cell) && nav.get_terrain(*cell) == kind;
 	}
 	return std::ranges::none_of(gates, [&](EntityId id)
 	{

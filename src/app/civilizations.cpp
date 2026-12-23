@@ -97,12 +97,19 @@ bool add_bonus(sim::Bonus& bonus, BonusKind kind, uint32_t percentage, const sim
 enum class Power : uint32_t
 {
 	Slavery = 1,
+	Fanaticism = 4,
 	Exploration = 6,
 	Insurance = 7,
 	Metallurgy = 8,
 	AdvancedMining = 9,
+	Pathfinding = 10,
+	Camouflage = 11,
+	Bundeswehr = 12,
+	Cloaking = 18,
+	Adaptation = 19,
 	Expansionism = 20,
-	Conquistadors = 21
+	Conquistadors = 21,
+	JustInTime = 22
 };
 
 // returns whether the power has an effect without any units
@@ -114,6 +121,17 @@ bool add_power(sim::Civilization& civilization, Power power, const GameData& dat
 	constexpr uint32_t town_sight = 50;
 	constexpr uint32_t rider_sight = 100;
 	constexpr uint32_t conquistadors_set = 156;
+	constexpr uint32_t pathfinding_set = 157;
+	constexpr uint32_t camouflage_set = 162;
+	constexpr uint32_t first_partisan_epoch = 8;
+	constexpr uint32_t last_partisan_epoch = 11;
+	constexpr uint32_t iron_per_partisan = 40;
+	const auto is_infantry = [&](uint32_t type)
+	{
+		if (data.objects[type].family_index >= data.families.size() || rules.types[type].damage == 0 || rules.types[type].is_worker) return false;
+		const std::string_view family = data.families[data.objects[type].family_index].name;
+		return family.starts_with("Human") || family == "Elite Guard";
+	};
 	const auto change_types = [&](const auto& is_affected, const auto& change)
 	{
 		for (uint32_t i = 0; i < rules.types.size(); i++)
@@ -131,6 +149,35 @@ bool add_power(sim::Civilization& civilization, Power power, const GameData& dat
 	// mines have room for everybody anyway
 	case Power::AdvancedMining: change_types([](const sim::EntityType& type) { return type.max_workers > 0; }, [](sim::Bonus& bonus) { bonus.workers += added_workers; }); return true;
 	case Power::Expansionism: change_types(is_center, [](sim::Bonus& bonus) { bonus.time_reduction = 100; }); return true;
+	case Power::Fanaticism:
+		for (uint32_t i = 0; i < data.objects.size(); i++)
+		{
+			if (is_infantry(i)) civilization.types[i].skills.ability = sim::Ability::Frenzy;
+		}
+		return true;
+	case Power::Pathfinding:
+		for (const uint32_t type : find_types_in_set(data, pathfinding_set)) civilization.types[type].skills.passes_forests = true;
+		return true;
+	case Power::Camouflage:
+		for (const uint32_t type : find_types_in_set(data, camouflage_set)) civilization.types[type].skills.hides_when_idle = true;
+		return true;
+	case Power::Bundeswehr:
+	{
+		const auto partisan = std::ranges::find(data.objects, "Inf09 - Partisan", &formats::ObjectEntry::name);
+		if (partisan == data.objects.end()) return false;
+		const sim::Skills skills{.ability = sim::Ability::Draft, .ability_type = uint32_t(partisan - data.objects.begin()), .ability_costs = {0, 0, 0, 0, iron_per_partisan}, .first_ability_epoch = first_partisan_epoch, .last_ability_epoch = last_partisan_epoch};
+		change_types([](const sim::EntityType& type) { return type.is_worker && type.medium == sim::Medium::Land; }, [&](sim::Bonus& bonus) { bonus.skills = skills; });
+		return true;
+	}
+	case Power::Cloaking: change_types(is_center, [](sim::Bonus& bonus) { bonus.skills.ability = sim::Ability::Cloak; }); return true;
+	case Power::Adaptation: change_types([](const sim::EntityType& type) { return type.converts && type.speed > sim::Fixed(); }, [](sim::Bonus& bonus) { bonus.skills.takes_towns = true; }); return true;
+	case Power::JustInTime:
+		for (const sim::Tech& tech : rules.techs)
+		{
+			if (!tech.type || rules.types[*tech.type].is_building) continue;
+			for (const uint32_t producer : tech.producers) civilization.types[producer].skills.ability = sim::Ability::Hurry;
+		}
+		return true;
 	case Power::Conquistadors:
 		for (const uint32_t type : find_types_in_set(data, conquistadors_set)) civilization.types[type].sight += rider_sight;
 		return true;

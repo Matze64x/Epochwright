@@ -13,7 +13,8 @@ class FogOfWar
 {
 public:
 	// without a fog, everything is visible
-	FogOfWar(uint32_t map_size, sim::PlayerId player, bool is_enabled);
+	// and whoever plays doesn't see what enemies hide
+	FogOfWar(uint32_t map_size, sim::PlayerId player, bool is_enabled, bool is_playing);
 
 	void update(const sim::World& world);
 	// a circle of cells
@@ -25,7 +26,7 @@ public:
 	void disable();
 
 	bool is_enabled() const { return enabled; }
-	bool is_visible(sim::EntityId entity) const { return !enabled || visible_entities[entity]; }
+	bool is_visible(sim::EntityId entity) const { return visible_entities[entity]; }
 	// not only remembered
 	bool is_seen_now(const sim::Entity& entity) const { return !enabled || is_cell_visible(uint32_t(entity.position.x.floor()), uint32_t(entity.position.y.floor())); }
 	const std::vector<bool>& get_visible_entities() const { return visible_entities; }
@@ -46,6 +47,7 @@ private:
 	uint32_t map_size;
 	sim::PlayerId player;
 	bool enabled;
+	bool is_playing;
 	std::vector<Cell> cells;
 	std::vector<float> brightness;
 	std::vector<bool> visible_entities;

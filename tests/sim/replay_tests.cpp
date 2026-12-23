@@ -97,7 +97,7 @@ TEST_CASE("a damaged replay is read or rejected, but nothing else happens")
 	replay.ticks.push_back({.index = 200, .commands = {
 		sim::InteractCommand{.player = 1, .entities = {7}, .target = 8}, sim::BuildCommand{.player = 1, .entities = {7, 9}, .tech = 3, .position = at(4, 4)},
 		sim::TrainCommand{.player = 3, .building = 70000, .tech = 5}, sim::CancelCommand{.player = 3, .building = 2}, sim::RallyCommand{.player = 3, .building = 2, .target = at(1, 2)}, sim::UnloadCommand{.player = 1, .entities = {4}, .target = at(3, 1)},
-		sim::ImproveCommand{.player = 1, .type = 4, .stat = 9}, sim::DestroyCommand{.player = 2, .entities = {3, 300}}, sim::LockCommand{.player = 1, .entities = {8}, .is_locked = true}, sim::StanceCommand{.player = 2, .entities = {3}, .stance = sim::Stance::Hold}, sim::ExchangeCommand{.player = 1, .market = 9, .resource = 2, .is_sale = false}, sim::CheatCommand{.player = 1, .cheat = sim::Cheat::Create, .target = 2, .value = 6, .position = at(2, 9)}
+		sim::ImproveCommand{.player = 1, .type = 4, .stat = 9}, sim::DestroyCommand{.player = 2, .entities = {3, 300}}, sim::LockCommand{.player = 1, .entities = {8}, .is_locked = true}, sim::StanceCommand{.player = 2, .entities = {3}, .stance = sim::Stance::Hold}, sim::ExchangeCommand{.player = 1, .market = 9, .resource = 2, .is_sale = false}, sim::AbilityCommand{.player = 2, .entities = {4, 5}, .target = at(3, 8)}, sim::CheatCommand{.player = 1, .cheat = sim::Cheat::Create, .target = 2, .value = 6, .position = at(2, 9)}
 	}});
 	const std::vector<std::byte> valid = sim::write_replay(replay);
 	REQUIRE(sim::read_replay(valid) == replay);

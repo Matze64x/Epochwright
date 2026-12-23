@@ -162,6 +162,17 @@ struct ExchangeCommand
 	bool operator==(const ExchangeCommand&) const = default;
 };
 
+// what each of them can do according to its Skills
+struct AbilityCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	// only for some
+	Vec2 target;
+
+	bool operator==(const AbilityCommand&) const = default;
+};
+
 enum class Cheat : uint32_t
 {
 	// adds the value to every resource
@@ -189,5 +200,5 @@ struct CheatCommand
 };
 
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand, AbilityCommand>;
 } // namespace sim

@@ -11,6 +11,9 @@ namespace
 // what a cheat fills up to
 constexpr uint32_t max_resources = 1000000;
 constexpr std::size_t max_queue_length = 10;
+// the part of its hit points that a frenzy costs
+constexpr uint32_t frenzy_price = 4;
+constexpr uint32_t ticks_to_explode = 10 * ticks_per_second;
 
 // so that a position is always on the map
 Vec2 clamp_to_map(const NavGrid& grid, Vec2 position)
@@ -23,7 +26,7 @@ Vec2 clamp_to_map(const NavGrid& grid, Vec2 position)
 void World::execute(const MoveCommand& command)
 {
 	// what flies has no area, as it can go everywhere
-	std::map<uint32_t, std::vector<EntityId>> groups;
+	std::map<std::pair<bool, uint32_t>, std::vector<EntityId>> groups;
 	const Vec2 target = clamp_to_map(grid, command.target);
 	for (const EntityId id : select_entities(command.player, command.entities))
 	{
@@ -32,17 +35,18 @@ void World::execute(const MoveCommand& command)
 		uint32_t area = NavGrid::no_area;
 		if (type.medium != Medium::Air)
 		{
-			const std::optional<CellIndex> cell = grid.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+			const NavGrid& nav = get_grid(type);
+			const std::optional<CellIndex> cell = nav.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
 			// what was built in this tick has no area yet
-			if (!cell || grid.get_area(*cell) == NavGrid::no_area) continue;
-			area = grid.get_area(*cell);
+			if (!cell || nav.get_area(*cell) == NavGrid::no_area) continue;
+			area = nav.get_area(*cell);
 		}
 		set_order(entity, command.attacks && type.damage > 0 ? Order::AttackMove : Order::Move);
-		groups[area].push_back(id);
+		groups[{&get_grid(type) != &grid, area}].push_back(id);
 	}
-	for (const auto& [area, group] : groups)
+	for (const auto& [key, group] : groups)
 	{
-		move_group(group, area, target);
+		move_group(group, key.first ? *forest_grid : grid, key.second, target);
 		for (const EntityId id : group)
 		{
 			if (entities[id].order == Order::AttackMove) entities[id].attack_move_destination = entities[id].destination;
@@ -305,6 +309,96 @@ void World::pay(PlayerId player, const Resources& costs)
 		const uint32_t paid = std::min(missing, resources[std::size_t(resource)]);
 		resources[std::size_t(resource)] -= paid;
 		missing -= paid;
+	}
+}
+
+Resources World::get_ability_costs(const Entity& entity) const
+{
+	const Skills& skills = get_type(entity).skills;
+	Resources costs = skills.ability_costs;
+	if (skills.ability != Ability::Hurry || entity.queue.empty()) return costs;
+	const Resources usual = get_costs(entity.player, rules.techs[entity.queue.front()]);
+	for (std::size_t i = 0; i < resource_count; i++) costs[i] += usual[i] / 2;
+	return costs;
+}
+
+bool World::can_use_ability(const Entity& entity) const
+{
+	const Skills& skills = get_type(entity).skills;
+	const uint32_t epoch = players[entity.player].epoch;
+	if (skills.ability == Ability::None || !entity.is_alive || entity.ticks_to_build > 0 || entity.disabled_ticks > 0 || entity.ability_ticks > 0) return false;
+	if (epoch < skills.first_ability_epoch || epoch > skills.last_ability_epoch) return false;
+	if (skills.ability == Ability::Hurry && (entity.queue.empty() || !rules.techs[entity.queue.front()].type)) return false;
+	if (skills.ability == Ability::Frenzy && entity.hit_points <= get_type(entity).hit_points / frenzy_price) return false;
+	if (skills.ability != Ability::DropTroops && !entity.is_on_map()) return false;
+	return can_afford(entity.player, get_ability_costs(entity));
+}
+
+void World::draft(EntityId id)
+{
+	Entity& entity = entities[id];
+	const uint32_t new_index = get_current_type(entity.player, get_type(entity).skills.ability_type);
+	const EntityType& old_type = get_type(entity);
+	const EntityType& new_type = get_type(entity.player, new_index);
+	set_order(entity, Order::Idle);
+	players[entity.player].population += new_type.population - old_type.population;
+	entity.hit_points = std::max(uint32_t(uint64_t(entity.hit_points) * new_type.hit_points / std::max(old_type.hit_points, 1u)), 1u);
+	entity.carried_resource.reset();
+	entity.carried_amount = 0;
+	max_radius = std::max(max_radius, new_type.radius);
+	entity.type = new_index;
+}
+
+void World::execute(const AbilityCommand& command)
+{
+	// the map's distances to missiles that cross it
+	constexpr Fixed missile_speed = Fixed::from_ratio(8, ticks_per_second);
+	const Vec2 target = clamp_to_map(grid, command.target);
+	std::vector<EntityId> users = command.entities;
+	std::ranges::sort(users);
+	const auto duplicates = std::ranges::unique(users);
+	users.erase(duplicates.begin(), duplicates.end());
+	for (const EntityId id : users)
+	{
+		if (id >= entities.size() || command.player == 0 || entities[id].player != command.player || !can_use_ability(entities[id])) continue;
+		Entity& entity = entities[id];
+		const Skills skills = get_type(entity).skills;
+		pay(command.player, get_ability_costs(entity));
+		// shots move on in the same tick
+		switch (skills.ability)
+		{
+		case Ability::None: break;
+		case Ability::Frenzy:
+			entity.hit_points -= get_type(entity).hit_points / frenzy_price;
+			entity.effect_ticks = 20 * ticks_per_second;
+			entity.ability_ticks = 60 * ticks_per_second;
+			break;
+		case Ability::Draft: draft(id); break;
+		case Ability::PlantBomb:
+			shots.push_back({.attacker = id, .target = id, .target_position = entity.position, .ticks_left = ticks_to_explode + 1, .total_ticks = ticks_to_explode, .hits_place = true, .start = entity.position, .weapon_type = skills.ability_type});
+			entity.ability_ticks = 60 * ticks_per_second;
+			break;
+		case Ability::LaunchMissile:
+		{
+			const uint32_t ticks = std::max(uint32_t((get_length(target - entity.position) / missile_speed).floor()), uint32_t(3 * ticks_per_second));
+			shots.push_back({.attacker = id, .target = id, .target_position = target, .ticks_left = ticks + 1, .total_ticks = ticks, .hits_place = true, .weapon_type = skills.ability_type});
+			entity.ability_ticks = 120 * ticks_per_second;
+			break;
+		}
+		case Ability::Cloak:
+			entity.effect_ticks = 60 * ticks_per_second;
+			entity.ability_ticks = 180 * ticks_per_second;
+			break;
+		case Ability::Hurry:
+			entity.queue_ticks = get_ticks(command.player, rules.techs[entity.queue.front()], entity.type);
+			entity.ability_ticks = 30 * ticks_per_second;
+			break;
+		case Ability::DropTroops:
+			set_order(entity, Order::Unload);
+			entity.unload_target = target;
+			entity.destination = target;
+			break;
+		}
 	}
 }
 

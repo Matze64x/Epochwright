@@ -54,6 +54,20 @@ constexpr uint64_t ticks_between_boarding_paths = 2 * ticks_per_second;
 constexpr Fixed high_ground_difference = Fixed::from_ratio(1, 4);
 constexpr uint32_t ticks_to_convert = 6 * ticks_per_second;
 constexpr uint32_t ticks_between_conversions = 30 * ticks_per_second;
+// how much longer it takes for the center of a town
+constexpr uint32_t town_conversion_factor = 4;
+constexpr uint32_t frenzy_damage = 150;
+// how long a building burns after it was hit, and what that takes away per second
+constexpr uint32_t ticks_to_burn = 10 * ticks_per_second;
+constexpr uint32_t burning_damage = 5;
+constexpr uint32_t ticks_disabled = 20 * ticks_per_second;
+// every that many of those that a recruiter defeats
+constexpr uint64_t defeated_per_recruit = 3;
+constexpr uint64_t ticks_between_hiding_checks = 10;
+constexpr uint32_t ticks_until_hidden = 5 * ticks_per_second;
+// from where enemies notice what is hidden
+constexpr Fixed notice_range = Fixed::from_int(3);
+constexpr Fixed cloak_range = Fixed::from_int(10);
 } // namespace
 
 void World::set_order(Entity& entity, Order order, EntityId target)
@@ -86,6 +100,8 @@ void World::update_unit(EntityId id)
 	}
 	if (entity.ticks_until_attack > 0) entity.ticks_until_attack--;
 	if (entity.revenge_ticks > 0) entity.revenge_ticks--;
+	if (entity.ability_ticks > 0) entity.ability_ticks--;
+	if (entity.effect_ticks > 0) entity.effect_ticks--;
 	if (!type.auras.empty() && (tick_count + id) % ticks_per_second == 0) heal_around(entity);
 	const bool looks_around = type.damage > 0 && (tick_count + id) % ticks_between_looks == 0;
 	switch (entity.order)
@@ -132,7 +148,7 @@ bool World::give_up_lost_target(Entity& entity)
 		if (!has_free_hand(entity)) return !fits_stance(entity, target);
 		return entity.revenge_ticks == 0 && get_distance(entity, target) > get_look_range(entity) + Fixed::from_int(3);
 	};
-	const bool is_hostile = are_enemies(entity.player, target.player) || can_hurt(entity, target);
+	const bool is_hostile = !target.is_hidden && (are_enemies(entity.player, target.player) || can_hurt(entity, target));
 	if (target.is_on_map() && is_hostile && !is_too_far()) return false;
 	if (look_for_enemy(entity, get_look_range(entity))) return true;
 	go_on(entity);
@@ -452,7 +468,7 @@ void World::update_unloading(EntityId id)
 	const Vec2 target = transport.unload_target;
 	set_order(transport, Order::Idle);
 	if (passengers.empty()) return;
-	move_group(passengers, area, target);
+	move_group(passengers, grid, area, target);
 	for (const EntityId passenger : passengers)
 	{
 		if (entities[passenger].order == Order::AttackMove) entities[passenger].attack_move_destination = entities[passenger].destination;
@@ -466,12 +482,21 @@ void World::update_building(EntityId id)
 		Entity& building = entities[id];
 		const EntityType& type = get_type(building);
 		if (building.ticks_to_build > 0) return;
+		if (building.burning_ticks > 0 && !burn(id)) return;
+		if (building.ability_ticks > 0) building.ability_ticks--;
+		if (building.effect_ticks > 0) building.effect_ticks--;
+		if (building.disabled_ticks > 0)
+		{
+			building.disabled_ticks--;
+			return;
+		}
 		if (building.ticks_until_attack > 0) building.ticks_until_attack--;
 		if (!type.auras.empty() && (tick_count + id) % ticks_per_second == 0) heal_around(building);
-		if (type.damage > 0 && building.ticks_until_attack == 0)
+		if ((type.damage > 0 || type.converts) && building.ticks_until_attack == 0)
 		{
 			const bool has_target = building.order == Order::Attack && can_attack(building, entities[building.target]) && is_in_range(building, entities[building.target]);
-			if (has_target) strike(building, building.target);
+			if (has_target && type.converts) work_on_conversion(building);
+			else if (has_target) strike(building, building.target);
 			else if ((tick_count + id) % ticks_between_looks == 0 && !look_for_enemy(building, type.attack_range)) building.order = Order::Idle;
 		}
 	}
@@ -612,13 +637,14 @@ bool World::can_attack(const Entity& attacker, const Entity& target) const
 {
 	const EntityType& type = get_type(attacker);
 	const EntityType& target_type = get_type(target);
-	if (!target.is_on_map() || !are_enemies(attacker.player, target.player)) return false;
+	if (!target.is_on_map() || target.is_hidden || !are_enemies(attacker.player, target.player)) return false;
 	if (type.converts)
 	{
 		if (!target.passengers.empty() || is_protected(target)) return false;
 		if (target_type.speed > Fixed()) return !target_type.is_unique && (!target_type.converts || type.converts_priests);
 		// but not what holds a town together
 		const bool is_center = std::ranges::all_of(target_type.accepts, std::identity());
+		if (is_center && type.skills.takes_towns && target_type.is_building) return target.ticks_to_build == 0;
 		return type.converts_buildings && target_type.is_building && target.ticks_to_build == 0 && !is_center && !target_type.is_wonder && !target_type.is_wall && !target_type.is_gate && !target.gate_group;
 	}
 	if (type.damage == 0 || target_type.hit_points == 0) return false;
@@ -674,10 +700,10 @@ void World::update_shots()
 void World::land(const Shot& shot)
 {
 	const Entity& attacker = entities[shot.attacker];
-	const EntityType& type = get_type(attacker);
+	const EntityType& type = shot.weapon_type ? rules.types[*shot.weapon_type] : get_type(attacker);
 	if (!shot.hits_place)
 	{
-		if (can_hurt(attacker, entities[shot.target])) hurt(attacker, shot.target);
+		if (can_hurt(attacker, entities[shot.target])) hurt(attacker, type, shot.target);
 		return;
 	}
 	std::vector<EntityId> hit;
@@ -685,7 +711,8 @@ void World::land(const Shot& shot)
 	const auto visit = [&](EntityId id)
 	{
 		const Entity& other = entities[id];
-		if (!can_attack(attacker, other) || get_type(other).medium != medium) return;
+		const bool is_target = shot.weapon_type ? other.is_on_map() && get_type(other).hit_points > 0 && are_enemies(attacker.player, other.player) : can_attack(attacker, other);
+		if (!is_target || get_type(other).medium != medium) return;
 		const Fixed extent = get_type(other).size > 0 ? Fixed::from_ratio(get_type(other).size, 2) : get_type(other).radius;
 		if (get_length(other.position - shot.target_position) <= type.splash_radius + extent) hit.push_back(id);
 	};
@@ -700,13 +727,12 @@ void World::land(const Shot& shot)
 			if (std::ranges::contains(hit_gates, *gate)) continue;
 			hit_gates.push_back(*gate);
 		}
-		hurt(attacker, id);
+		hurt(attacker, type, id);
 	}
 }
 
-void World::hurt(const Entity& attacker, EntityId target_id)
+void World::hurt(const Entity& attacker, const EntityType& type, EntityId target_id)
 {
-	const EntityType& type = get_type(attacker);
 	Entity& target = entities[target_id];
 	const EntityType& target_type = get_type(target);
 	uint64_t percentage = 100;
@@ -718,6 +744,7 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 	const uint32_t target_morale = target_type.speed > Fixed() ? get_morale(target) : 0;
 	if (attacker_morale != target_morale) full_damage = full_damage * (10 + attacker_morale) / (10 + target_morale);
 	if (stands_higher(attacker, target)) full_damage = full_damage * (100 + civilizations[attacker.player].high_ground) / 100;
+	if (attacker.effect_ticks > 0 && type.skills.ability == Ability::Frenzy) full_damage = full_damage * frenzy_damage / 100;
 	const uint32_t damage = uint32_t(full_damage);
 	const uint32_t armor = std::min(target_type.armor[type.weapon], damage - damage / min_damage_divisor);
 	const uint32_t taken = std::max(damage - armor, 1u);
@@ -737,6 +764,8 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 		return;
 	}
 	target.hit_points -= taken;
+	if (target_type.is_building && type.skills.sets_on_fire) target.burning_ticks = ticks_to_burn;
+	if (target_type.is_building && type.skills.disables_buildings) target.disabled_ticks = ticks_disabled;
 	update_gate(target_id);
 	// Whoever has nothing better to do defends itself. Workers go on.
 	const EntityId attacker_id = EntityId(&attacker - entities.data());
@@ -756,7 +785,9 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 void World::apply_kill(const Entity& attacker, const Entity& victim)
 {
 	const EntityType& type = get_type(victim);
-	if (type.is_worker && type.medium == Medium::Land && civilizations[attacker.player].enslaves_workers) new_slaves.emplace_back(victim.type, attacker.player);
+	if (type.is_worker && type.medium == Medium::Land && civilizations[attacker.player].enslaves_workers) defectors.push_back({.type = victim.type, .player = attacker.player, .position = std::nullopt});
+	const bool can_change_sides = type.speed > Fixed() && type.medium == Medium::Land && !type.is_unique && !type.converts && victim.passengers.empty();
+	if (can_change_sides && get_type(attacker).skills.recruits_defeated && (tick_count + EntityId(&victim - entities.data())) % defeated_per_recruit == 0) defectors.push_back({.type = victim.type, .player = attacker.player, .position = victim.position});
 	const uint32_t refund = civilizations[victim.player].refund;
 	if (refund == 0 || type.is_building) return;
 	const auto origin = std::ranges::find(rules.techs, std::optional(victim.type), &Tech::type);
@@ -765,11 +796,17 @@ void World::apply_kill(const Entity& attacker, const Entity& victim)
 	for (std::size_t i = 0; i < resource_count; i++) players[victim.player].resources[i] += costs[i] * refund / 100;
 }
 
-void World::add_slaves()
+void World::add_defectors()
 {
-	for (const auto& [type, player] : std::exchange(new_slaves, {}))
+	for (const auto& [type, player, position] : std::exchange(defectors, {}))
 	{
 		if (players[player].population + rules.types[type].population > get_max_population(player)) continue;
+		if (position)
+		{
+			const EntityId id = add_entity(type, player, *position, get_building_facing(0));
+			entities[id].hit_points = std::max(entities[id].hit_points / 3, 1u);
+			continue;
+		}
 		// the first center of a town
 		const auto center = std::ranges::find_if(buildings, [&, owner = player](EntityId id)
 		{
@@ -781,6 +818,72 @@ void World::add_slaves()
 		const std::optional<CellIndex> cell = grid.find_closest_of_kind(building.position - Vec2{Fixed(), Fixed::from_int(get_type(building).size)}, Terrain::Land);
 		if (cell) add_entity(type, player, grid.get_center(*cell), get_building_facing(0));
 	}
+}
+
+bool World::burn(EntityId id)
+{
+	Entity& building = entities[id];
+	building.burning_ticks--;
+	if (building.burning_ticks % ticks_per_second != 0) return true;
+	if (building.hit_points <= burning_damage)
+	{
+		remove_entity(id);
+		return false;
+	}
+	building.hit_points -= burning_damage;
+	update_gate(id);
+	return true;
+}
+
+bool World::can_hide(const Entity& entity) const
+{
+	const EntityType& type = get_type(entity);
+	const bool is_attacking = entity.order == Order::Attack || entity.ticks_until_attack > 0;
+	if (type.skills.is_cloaked && !is_attacking) return true;
+	if (type.skills.hides_when_idle && entity.quiet_ticks >= ticks_until_hidden) return true;
+	if (!type.is_building || entity.ticks_to_build > 0) return false;
+	return std::ranges::any_of(buildings, [&](EntityId id)
+	{
+		const Entity& other = entities[id];
+		return other.is_alive && other.player == entity.player && other.effect_ticks > 0 && get_type(other).skills.ability == Ability::Cloak && get_distance(entity, other) <= cloak_range;
+	});
+}
+
+bool World::is_enemy_close(const Entity& entity) const
+{
+	const Fixed range = notice_range + Fixed::from_ratio(get_type(entity).size, 2);
+	const int64_t reach = range.floor() + 1;
+	const int64_t last = int64_t(grid.get_size()) - 1;
+	const int64_t cell_x = entity.position.x.floor();
+	const int64_t cell_y = entity.position.y.floor();
+	for (int64_t y = std::max<int64_t>(cell_y - reach, 0); y <= std::min(cell_y + reach, last); y++)
+	{
+		for (int64_t x = std::max<int64_t>(cell_x - reach, 0); x <= std::min(cell_x + reach, last); x++)
+		{
+			const auto is_close = [&](EntityId id) { return entities[id].is_on_map() && are_enemies(entities[id].player, entity.player) && get_length(entities[id].position - entity.position) <= range; };
+			if (std::ranges::any_of(get_movable_in_cell(grid.get_index(uint32_t(x), uint32_t(y))), is_close)) return true;
+		}
+	}
+	return false;
+}
+
+void World::update_hiding()
+{
+	const auto update = [&](EntityId id)
+	{
+		Entity& entity = entities[id];
+		if (!entity.is_on_map()) return;
+		if (get_type(entity).skills.hides_when_idle)
+		{
+			const bool is_quiet = entity.order == Order::Idle && !entity.is_moving && entity.ticks_until_attack == 0;
+			entity.quiet_ticks = is_quiet ? std::min(entity.quiet_ticks + 1, ticks_until_hidden) : 0;
+		}
+		// it shows itself at once, but hides later
+		if (entity.is_hidden && !can_hide(entity)) entity.is_hidden = false;
+		else if ((tick_count + id) % ticks_between_hiding_checks == 0) entity.is_hidden = can_hide(entity) && !is_enemy_close(entity);
+	};
+	for (const EntityId id : movable_entities) update(id);
+	for (const EntityId id : buildings) update(id);
 }
 
 bool World::stands_higher(const Entity& entity, const Entity& other) const
@@ -798,16 +901,17 @@ bool World::stands_higher(const Entity& entity, const Entity& other) const
 bool World::can_get_in_range(const Entity& entity, const Entity& target) const
 {
 	const EntityType& type = get_type(entity);
+	const NavGrid& nav = get_grid(type);
 	const Fixed range = type.attack_range + type.radius + get_type(target).radius;
 	if (type.medium == Medium::Air || get_distance(entity, target) <= range) return true;
 	if (type.speed == Fixed()) return false;
 	if (can_reach(entity, target)) return true;
-	const std::optional<CellIndex> start = grid.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
-	if (!start || grid.get_area(*start) == NavGrid::no_area) return false;
-	const std::optional<CellIndex> closest = grid.find_closest_in_area(target.position, grid.get_area(*start));
+	const std::optional<CellIndex> start = nav.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+	if (!start || nav.get_area(*start) == NavGrid::no_area) return false;
+	const std::optional<CellIndex> closest = nav.find_closest_in_area(target.position, nav.get_area(*start));
 	if (!closest) return false;
 	const Fixed extent = Fixed::from_ratio(get_type(target).size, 2);
-	return get_length(grid.get_center(*closest) - target.position) <= range + extent;
+	return get_length(nav.get_center(*closest) - target.position) <= range + extent;
 }
 
 void World::heal_around(const Entity& healer)
@@ -833,7 +937,8 @@ void World::work_on_conversion(Entity& entity)
 		set_order(entity, Order::Idle);
 		return;
 	}
-	if (++entity.work_ticks < ticks_to_convert * (100 + civilizations[target.player].conversion_resistance) / 100) return;
+	const bool is_center = get_type(target).is_building && std::ranges::all_of(get_type(target).accepts, std::identity());
+	if (++entity.work_ticks < (is_center ? town_conversion_factor : 1) * ticks_to_convert * (100 + civilizations[target.player].conversion_resistance) / 100) return;
 	const uint32_t population = rules.types[target.type].population;
 	players[target.player].population -= population;
 	if (get_type(target).is_building)
@@ -851,6 +956,11 @@ void World::work_on_conversion(Entity& entity)
 		target.queue.clear();
 		target.queue_ticks = 0;
 		target.rally_point.reset();
+	}
+	if (is_center)
+	{
+		const std::set<uint32_t> known = players[target.player].research;
+		for (const uint32_t research : known) finish_research(entity.player, research);
 	}
 	target.player = entity.player;
 	players[target.player].population += population;
@@ -974,9 +1084,10 @@ bool World::approach_work(Entity& entity, const Entity& target)
 Vec2 World::find_place_next_to(const Entity& entity, const Entity& target) const
 {
 	const EntityType& type = get_type(entity);
-	const std::optional<CellIndex> start = type.medium == Medium::Air ? std::nullopt : grid.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+	const NavGrid& nav = get_grid(type);
+	const std::optional<CellIndex> start = type.medium == Medium::Air ? std::nullopt : nav.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
 	if (!start) return target.position;
-	const uint32_t area = grid.get_area(*start);
+	const uint32_t area = nav.get_area(*start);
 	const int64_t size = get_type(target).size;
 	const bool is_obstacle = get_type(target).is_obstacle || get_type(target).is_gate;
 	const Vec2 corner = get_first_cell(target.position, uint32_t(size));
@@ -993,7 +1104,7 @@ Vec2 World::find_place_next_to(const Entity& entity, const Entity& target) const
 		const Vec2 place = other.is_moving ? other.destination : other.position;
 		const int64_t x = place.x.floor();
 		const int64_t y = place.y.floor();
-		if (x >= first_x - 1 && x <= first_x + size && y >= first_y - 1 && y <= first_y + size && grid.is_inside(x, y)) taken_cells.push_back(grid.get_index(uint32_t(x), uint32_t(y)));
+		if (x >= first_x - 1 && x <= first_x + size && y >= first_y - 1 && y <= first_y + size && nav.is_inside(x, y)) taken_cells.push_back(nav.get_index(uint32_t(x), uint32_t(y)));
 	}
 	std::optional<Vec2> best;
 	Fixed lowest_cost;
@@ -1003,9 +1114,9 @@ Vec2 World::find_place_next_to(const Entity& entity, const Entity& target) const
 		{
 			const bool is_beside_x = x < first_x || x >= first_x + size;
 			const bool is_beside_y = y < first_y || y >= first_y + size;
-			if ((is_beside_x || is_beside_y) != is_obstacle || !grid.is_inside(x, y)) continue;
-			const CellIndex cell = grid.get_index(uint32_t(x), uint32_t(y));
-			if (grid.get_area(cell) != area) continue;
+			if ((is_beside_x || is_beside_y) != is_obstacle || !nav.is_inside(x, y)) continue;
+			const CellIndex cell = nav.get_index(uint32_t(x), uint32_t(y));
+			if (nav.get_area(cell) != area) continue;
 			const Vec2 side{clamp_to(entity.position.x, first_x, first_x + size, Fixed()), clamp_to(entity.position.y, first_y, first_y + size, Fixed())};
 			const Vec2 place{clamp_to(side.x, x, x + 1, margin), clamp_to(side.y, y, y + 1, margin)};
 			Fixed cost = get_length(place - entity.position);

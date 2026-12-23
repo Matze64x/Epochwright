@@ -37,6 +37,8 @@ private:
 	void remove_useless_buildings();
 	void add_training_improvements();
 	void set_powers(const GameData& data);
+	// of the units and buildings that only the expansion has
+	void set_skills(const GameData& data);
 };
 
 struct StartingResources

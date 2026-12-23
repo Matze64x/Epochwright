@@ -37,6 +37,7 @@ const std::array<KeyActionInfo, key_action_count> key_actions{{
 	{"group_9", "Group 9", nullptr, {SDLK_9}},
 	{"stop", "Stop", "Orders", {SDLK_X}},
 	{"unload", "Unload at the mouse", nullptr, {SDLK_U}},
+	{"ability", "Use the special ability", nullptr, {SDLK_F}},
 	{"destroy", "Destroy (hold)", nullptr, {SDLK_DELETE}},
 	{"turn_gate", "Turn a building while placing it", nullptr, {SDLK_R}},
 	{"aggressive", "Behavior: aggressive", nullptr, {}},

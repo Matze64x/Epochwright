@@ -174,3 +174,37 @@ TEST_CASE("the computer bombs others, who defend themselves against it")
 	CHECK(count_type(2, anti_air_gun) > 0);
 	CHECK(count_type(1, anti_air_gun) == 0);
 }
+
+TEST_CASE("the computer uses the abilities of its units and buildings")
+{
+	sim::Setup setup = make_setup();
+	setup.players[1].resources = {5000, 5000, 5000, 5000, 5000};
+	setup.players[1].civilization.types[Soldier].skills.ability = sim::Ability::Frenzy;
+	setup.players[1].civilization.types[Center].skills = {.ability = sim::Ability::LaunchMissile, .ability_type = Soldier};
+	for (int64_t i = 0; i < 5; i++)
+	{
+		add_entity(setup, Soldier, 1, 28 + i, 20);
+		add_entity(setup, Soldier, 2, 28 + i, 22);
+	}
+	World world(setup);
+	ai::ComputerPlayer computer(1, ai::Difficulty::Hard, 1);
+	bool has_launched = false;
+	bool has_frenzy = false;
+	for (uint32_t i = 0; i < 60 * uint32_t(sim::ticks_per_second); i++)
+	{
+		const std::vector<sim::Command> commands = computer.play(world);
+		for (const sim::Command& command : commands)
+		{
+			const sim::AbilityCommand* const use = std::get_if<sim::AbilityCommand>(&command);
+			if (!use) continue;
+			for (const sim::EntityId id : use->entities)
+			{
+				if (world.get_entities()[id].type == Center) has_launched = true;
+				if (world.get_entities()[id].type == Soldier) has_frenzy = true;
+			}
+		}
+		world.tick(commands);
+	}
+	CHECK(has_launched);
+	CHECK(has_frenzy);
+}

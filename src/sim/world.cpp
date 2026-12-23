@@ -21,6 +21,28 @@ constexpr uint32_t max_total_level = 10;
 constexpr uint32_t min_armor_base = 10;
 constexpr uint32_t max_morale = 5;
 
+Skills join(const Skills& a, const Skills& b)
+{
+	Skills result = a.ability != Ability::None ? a : b;
+	result.is_cloaked = a.is_cloaked || b.is_cloaked;
+	result.hides_when_idle = a.hides_when_idle || b.hides_when_idle;
+	result.passes_forests = a.passes_forests || b.passes_forests;
+	result.takes_towns = a.takes_towns || b.takes_towns;
+	result.recruits_defeated = a.recruits_defeated || b.recruits_defeated;
+	result.sets_on_fire = a.sets_on_fire || b.sets_on_fire;
+	result.disables_buildings = a.disables_buildings || b.disables_buildings;
+	return result;
+}
+
+// only if there are any, so that games without them stay the same
+void add_skills(Hash& hash, const Skills& skills)
+{
+	if (skills == Skills()) return;
+	for (const uint32_t value : {uint32_t(skills.ability), skills.ability_type, skills.first_ability_epoch, skills.last_ability_epoch}) hash.add(value);
+	for (const uint32_t cost : skills.ability_costs) hash.add(cost);
+	for (const bool value : {skills.is_cloaked, skills.hides_when_idle, skills.passes_forests, skills.takes_towns, skills.recruits_defeated, skills.sets_on_fire, skills.disables_buildings}) hash.add(value);
+}
+
 uint64_t hash_setup(const Setup& setup)
 {
 	Hash hash;
@@ -52,6 +74,7 @@ uint64_t hash_setup(const Setup& setup)
 		if (type.shot_speed > Fixed()) hash.add(type.shot_speed);
 		if (type.is_wall) hash.add(true);
 		if (type.is_market) hash.add(true);
+		add_skills(hash, type.skills);
 		for (const Aura& aura : type.auras) add_aura(aura);
 	}
 	hash.add(setup.rules.techs.size());
@@ -117,6 +140,7 @@ uint64_t hash_setup(const Setup& setup)
 			for (const uint32_t gain : bonus.gains) hash.add(gain);
 			for (const uint32_t value : {bonus.attack_rate, bonus.splash_radius, bonus.ammunition, bonus.cost_reduction, bonus.time_reduction}) hash.add(value);
 			if (bonus.sight > 0 || bonus.workers > 0) hash.add(uint64_t(bonus.sight) << 32 | bonus.workers);
+			add_skills(hash, bonus.skills);
 		}
 		for (const uint32_t value : civilization.gathering) hash.add(value);
 		for (const uint32_t value : {civilization.population, civilization.conversion_resistance, civilization.high_ground}) hash.add(value);
@@ -178,6 +202,13 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 			if (tech.research) finish_research(id, *tech.research);
 		}
 	}
+	const auto has_skill = [&](const auto& condition)
+	{
+		if (std::ranges::any_of(rules.types, [&](const EntityType& type) { return condition(type.skills); })) return true;
+		return std::ranges::any_of(civilizations, [&](const Civilization& civilization) { return std::ranges::any_of(civilization.types, [&](const auto& bonus) { return condition(bonus.second.skills); }); });
+	};
+	has_hiding = has_skill([](const Skills& skills) { return skills.is_cloaked || skills.hides_when_idle || skills.ability == Ability::Cloak; });
+	if (has_skill([](const Skills& skills) { return skills.passes_forests; })) forest_grid.emplace(setup.map_size, setup.terrain);
 	first_in_cell.resize(grid.get_cell_count() + 1);
 	for (const Setup::Entity& entity : setup.entities)
 	{
@@ -193,6 +224,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	player_types.resize(players.size());
 	civilizations.resize(players.size());
 	grid.update_areas();
+	if (forest_grid) forest_grid->update_areas();
 	has_grid_changed = false;
 	sort_into_cells();
 }
@@ -232,9 +264,14 @@ void World::tick(std::span<const Command> commands)
 		if (entity.is_on_map() && entity.is_moving && !get_type(entity).is_plane) move(entity);
 	}
 	remove_dead();
-	add_slaves();
+	add_defectors();
+	if (has_hiding) update_hiding();
 	separate_entities();
-	if (has_grid_changed) grid.update_areas();
+	if (has_grid_changed)
+	{
+		grid.update_areas();
+		if (forest_grid) forest_grid->update_areas();
+	}
 	has_grid_changed = false;
 	tick_count++;
 	if (tick_count % defeat_interval != 0) return;
@@ -313,6 +350,7 @@ void World::update_type(PlayerId player, uint32_t index)
 	}
 	improved.ticks_between_attacks = type.ticks_between_attacks * 100 / (100 + bonus.attack_rate);
 	if (type.max_workers > 0) improved.max_workers += bonus.workers;
+	improved.skills = join(type.skills, bonus.skills);
 	improved.splash_radius = type.splash_radius * get_ratio(bonus.splash_radius);
 	improved.ammunition = add_bonus(type.ammunition, bonus.ammunition);
 	improved.flight_ticks = add_bonus(type.flight_ticks, bonus.ammunition);
@@ -616,17 +654,18 @@ bool World::can_reach(const Entity& entity, const Entity& target) const
 bool World::can_reach(const Entity& entity, Vec2 position, uint32_t target_size) const
 {
 	const EntityType& type = get_type(entity);
+	const NavGrid& nav = get_grid(type);
 	if (type.medium == Medium::Air) return true;
-	const std::optional<CellIndex> start = grid.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+	const std::optional<CellIndex> start = nav.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
 	if (!start) return false;
-	const uint32_t area = grid.get_area(*start);
+	const uint32_t area = nav.get_area(*start);
 	const uint32_t size = std::max(target_size, 1u);
 	const Vec2 first = get_first_cell(position, size);
 	for (int64_t y = first.y.floor() - 1; y <= first.y.floor() + size; y++)
 	{
 		for (int64_t x = first.x.floor() - 1; x <= first.x.floor() + size; x++)
 		{
-			if (grid.is_inside(x, y) && grid.get_area(grid.get_index(uint32_t(x), uint32_t(y))) == area) return true;
+			if (nav.is_inside(x, y) && nav.get_area(nav.get_index(uint32_t(x), uint32_t(y))) == area) return true;
 		}
 	}
 	return false;
@@ -664,6 +703,7 @@ uint64_t World::get_hash() const
 	{
 		for (const uint32_t value : {shot.attacker, shot.target, shot.ticks_left, shot.total_ticks, uint32_t(shot.hits_place)}) hash.add(value);
 		hash.add(shot.target_position);
+		if (shot.weapon_type) hash.add(*shot.weapon_type);
 	}
 	for (const Entity& entity : entities)
 	{
@@ -689,6 +729,11 @@ uint64_t World::get_hash() const
 		hash.add(entity.attacks_left);
 		hash.add(entity.rearm_ticks);
 		hash.add(entity.is_going_home);
+		// only if there are any, so that games without them stay the same
+		if (entity.ability_ticks > 0 || entity.effect_ticks > 0 || entity.burning_ticks > 0 || entity.disabled_ticks > 0 || entity.quiet_ticks > 0 || entity.is_hidden)
+		{
+			for (const uint32_t value : {entity.ability_ticks, entity.effect_ticks, entity.burning_ticks, entity.disabled_ticks, entity.quiet_ticks, uint32_t(entity.is_hidden)}) hash.add(value);
+		}
 		if (get_type(entity).is_plane)
 		{
 			for (const Fixed value : {entity.altitude, entity.phase_distance}) hash.add(value);
@@ -800,8 +845,13 @@ void World::update_obstacle(const Entity& entity, bool is_added)
 	if (!is_blocking(entity)) return;
 	const EntityType& type = get_type(entity);
 	const Vec2 first = get_first_cell(entity.position, type.size);
-	if (is_added) grid.add_obstacle(first.x.floor(), first.y.floor(), type.size);
-	else grid.remove_obstacle(first.x.floor(), first.y.floor(), type.size);
+	const auto change = [&](NavGrid& nav)
+	{
+		if (is_added) nav.add_obstacle(first.x.floor(), first.y.floor(), type.size);
+		else nav.remove_obstacle(first.x.floor(), first.y.floor(), type.size);
+	};
+	change(grid);
+	if (forest_grid && (type.is_building || type.resource != Resource::Wood)) change(*forest_grid);
 	has_grid_changed = true;
 }
 

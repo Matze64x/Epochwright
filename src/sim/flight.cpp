@@ -187,7 +187,7 @@ std::vector<Vec2> World::get_flight_path(const Entity& entity) const
 		reach = get_landing_reach(get_type(entity), entities[*entity.home]);
 	}
 	else if (entity.order == Order::Attack) goal = entities[entity.target].position;
-	else if (entity.order == Order::Move) goal = entity.destination;
+	else if (entity.order == Order::Move || entity.order == Order::Unload) goal = entity.destination;
 	// it only waits there after it has arrived
 	else if (entity.order == Order::AttackMove && entity.is_moving) goal = entity.attack_move_destination.value_or(entity.destination);
 	else return {};
@@ -313,6 +313,31 @@ void World::drop_bombs(Entity& plane)
 	else fly_to(plane, target_position);
 }
 
+void World::drop_troops(EntityId id)
+{
+	set_order(entities[id], Order::Idle);
+	const PlayerId player = entities[id].player;
+	const uint32_t type_index = get_current_type(player, get_type(entities[id]).skills.ability_type);
+	const EntityType& type = get_type(player, type_index);
+	const auto tech = std::ranges::find(rules.techs, std::optional(type_index), &Tech::type);
+	const uint32_t count = entities[id].attacks_left;
+	entities[id].attacks_left = 0;
+	if (tech == rules.techs.end()) return;
+	const Vec2 middle = entities[id].position;
+	const Vec2 facing = entities[id].facing;
+	for (uint32_t i = 0; i < count; i++)
+	{
+		const Resources costs = get_costs(player, *tech);
+		if (!can_afford(player, costs) || players[player].population + type.population > get_max_population(player)) return;
+		// in two rows along its way
+		const Vec2 place = middle - facing * Fixed::from_int(i / 2) + Vec2{-facing.y, facing.x} * (i % 2 == 0 ? half : -half);
+		const std::optional<CellIndex> cell = grid.find_closest_of_kind(place, Terrain::Land);
+		if (!cell || get_length(grid.get_center(*cell) - place) > Fixed::from_int(3)) continue;
+		pay(player, costs);
+		add_entity(type_index, player, grid.find_cell(place) == cell ? place : grid.get_center(*cell), facing);
+	}
+}
+
 void World::update_plane(EntityId id)
 {
 	Entity& plane = entities[id];
@@ -358,6 +383,10 @@ void World::update_plane(EntityId id)
 		break;
 	}
 	case Order::Attack: attack_from_air(plane); break;
+	case Order::Unload:
+		fly_to(plane, plane.unload_target);
+		if (get_length(plane.unload_target - plane.position) <= one && plane.altitude >= one) drop_troops(id);
+		break;
 	default: fly_to(plane, plane.destination); break;
 	}
 }

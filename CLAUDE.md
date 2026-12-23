@@ -28,6 +28,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
   every order is a command, so that a replay gives the same state on every machine. `flight.cpp` is how planes move, which live in
   hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. The expected hashes in
   `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
+  What only some units and civilizations can do is in `Skills` (`rules.hpp`); what a player triggers of it is an `AbilityCommand`.
+  Units that pass forests have a grid of their own, so ask `World::get_grid(type)` for where a unit can go.
 - `src/ai`: the computer player; `air_force.cpp` is what it does with aircraft and against them. It only sees `sim::World` and only gives commands, so replays don't need it.
 - `src/music`: puts the game's music together from its patterns and plays it with its instruments, without SDL. Only `src/app` knows the
   sound device (`music_box`).

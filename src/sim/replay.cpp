@@ -206,6 +206,13 @@ void visit_fields(Archive& archive, ExchangeCommand& command)
 }
 
 template<class Archive>
+void visit_fields(Archive& archive, AbilityCommand& command)
+{
+	archive.visit(command.entities);
+	archive.visit(command.target);
+}
+
+template<class Archive>
 void visit_fields(Archive& archive, CheatCommand& command)
 {
 	uint32_t cheat = uint32_t(command.cheat);

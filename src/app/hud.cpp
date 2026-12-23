@@ -371,7 +371,11 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	x += 250.0f * scale;
 	y = position.y;
 	if (const uint32_t morale = type.speed > sim::Fixed() ? state.world.get_morale(entity) : 0; morale > 0) add_line(std::format("Morale +{}", morale), dim_text_color);
-	if (type.ammunition > 0) add_line(std::format("Bombs {} / {}{}", entity.attacks_left, type.ammunition, entity.is_going_home ? ", going home" : ""), dim_text_color);
+	if (entity.is_hidden) add_line("Hidden from enemies", dim_text_color);
+	if (entity.disabled_ticks > 0) add_line("Disabled by a cyber ninja", dim_text_color);
+	if (entity.effect_ticks > 0) add_line(std::format("{} for {} seconds", type.skills.ability == sim::Ability::Cloak ? "Cloaks the buildings around" : "Fanatic", entity.effect_ticks / uint32_t(sim::ticks_per_second) + 1), dim_text_color);
+	if (type.skills.ability == sim::Ability::DropTroops) add_line(std::format("{} of {} paratroopers aboard", entity.attacks_left, type.ammunition), dim_text_color);
+	else if (type.ammunition > 0) add_line(std::format("Bombs {} / {}{}", entity.attacks_left, type.ammunition, entity.is_going_home ? ", going home" : ""), dim_text_color);
 	if (type.is_plane && entity.player == state.player)
 	{
 		if (state.world.is_in_hangar(entity)) add_line("In the hangar. Right-click on the map to send it there.", dim_text_color);
@@ -438,8 +442,44 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 		if (draw_icon_button("lock", ui.find_image(picture), description, behavior_size, true)) actions.commands.push_back(sim::LockCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .is_locked = !first.is_locked});
 	}
 	else if (state.world.get_type(first).is_market) draw_market(state, right, position.y, actions);
+	draw_ability(state, position, actions);
 	const float first_row = behavior_size + 6.0f * scale;
 	draw_improvements(state, ImVec2(position.x, position.y + first_row), ImVec2(size.x, size.y - first_row - inset), actions);
+}
+
+void Hud::draw_ability(const State& state, ImVec2 position, Actions& actions)
+{
+	struct Info
+	{
+		const char* picture;
+		const char* description;
+	};
+	// by sim::Ability
+	constexpr std::array<Info, 8> infos{{
+		{nullptr, nullptr},
+		{"textures/but_fanaticism_15t", "Fanaticism\n50 % more damage for 20 seconds, for a quarter of the hit points"},
+		{"textures/but_bundeswer_10t", "Bundeswehr\nThis citizen becomes a partisan"},
+		{"textures/but_sasplant_11t", "Plant a bomb\nIt explodes here after 10 seconds, but doesn't hurt friends"},
+		{"textures/but_icbm_15t", "Launch a nuclear missile\nThen click on its target, anywhere on the map"},
+		{"textures/but_cloak", "Cloak the buildings around\nEnemies can't see them for a minute, unless they come close"},
+		{"textures/but_jit_on_10t", "Just in time\nCompletes the first unit in the queue at once, for half of its price"},
+		{"textures/act_paratroopdrop_11t", "Drop the paratroopers\nThen click on the place. Each of them costs as much as a soldier usually does."}
+	}};
+	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
+	const sim::Skills& skills = state.world.get_type(first).skills;
+	const uint32_t epoch = state.world.get_players()[state.player].epoch;
+	if (skills.ability == sim::Ability::None || epoch < skills.first_ability_epoch || epoch > skills.last_ability_epoch) return;
+	const float size = stance_icon_size * Ui::get_scale();
+	const Info& info = infos[std::size_t(skills.ability)];
+	std::string description = info.description + describe_key(KeyAction::Ability);
+	const sim::Resources costs = state.world.get_ability_costs(first);
+	if (std::ranges::any_of(costs, [](uint32_t cost) { return cost > 0; })) description += "\nCosts " + describe_costs(costs);
+	if (first.ability_ticks > 0) description += std::format("\nReady in {} seconds", first.ability_ticks / uint32_t(sim::ticks_per_second) + 1);
+	ImGui::SetCursorScreenPos(position);
+	const bool can_use = std::ranges::any_of(state.selection, [&](sim::EntityId id) { return state.world.can_use_ability(state.world.get_entities()[id]); });
+	if (!draw_icon_button("ability", ui.find_image(info.picture), description, size, can_use)) return;
+	if (skills.ability == sim::Ability::LaunchMissile || skills.ability == sim::Ability::DropTroops) actions.wants_ability_target = true;
+	else actions.commands.push_back(sim::AbilityCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .target = first.position});
 }
 
 void Hud::draw_market(const State& state, float right, float y, Actions& actions)

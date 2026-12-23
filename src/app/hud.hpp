@@ -44,6 +44,8 @@ public:
 		std::vector<sim::Command> commands;
 		// a building whose place is to be chosen, in Rules::techs
 		std::optional<uint32_t> building_tech;
+		// the target of an ability is to be chosen
+		bool wants_ability_target = false;
 		// clicks on the small map, in cells
 		std::optional<glm::vec2> camera_target;
 		std::optional<glm::vec2> order_target;
@@ -76,6 +78,7 @@ private:
 	void draw_stances(const State& state, float right, float y, Actions& actions);
 	// buys and sells at a market
 	void draw_market(const State& state, float right, float y, Actions& actions);
+	void draw_ability(const State& state, ImVec2 position, Actions& actions);
 	static bool has_stance(const State& state, sim::EntityId id);
 	bool draw_text_button(const char* label, ImVec2 position, const char* description);
 	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);

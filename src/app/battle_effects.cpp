@@ -61,7 +61,7 @@ void BattleEffects::skip_to(const sim::World& world)
 	for (const sim::Entity& entity : world.get_entities()) known.push_back({.ticks_until_attack = entity.ticks_until_attack, .is_alive = entity.is_on_map()});
 }
 
-void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<DrawnEntity>>& drawn_entities)
+void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<DrawnEntity>>& drawn_entities, const std::function<float(glm::vec2)>& get_ground_height)
 {
 	const std::span<const sim::Entity> entities = world.get_entities();
 	const auto was_drawn = [&](std::size_t id) { return id < drawn_entities.size() && drawn_entities[id]; };
@@ -75,6 +75,13 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 	for (const sim::Shot& shot : world.get_shots())
 	{
 		if (shot.ticks_left < shot.total_ticks) continue;
+		if (shot.weapon_type)
+		{
+			// everybody sees missiles
+			const bool is_seen = !shot.start || fog.is_cell_visible(uint32_t(shot.target_position.x.floor()), uint32_t(shot.target_position.y.floor()));
+			if (is_seen && projectiles.size() < max_effect_count) add_special_weapon(shot, world, get_ground_height);
+			continue;
+		}
 		shooters.insert(shot.attacker);
 		if (was_drawn(shot.attacker) && was_drawn(shot.target) && projectiles.size() < max_effect_count) add_projectile(shot, world, *drawn_entities[shot.attacker], drawn_entities[shot.target]->instance.transform);
 	}
@@ -212,7 +219,7 @@ void BattleEffects::show_shot(const sim::Entity& attacker, const sim::World& wor
 void BattleEffects::show_damage(const sim::Entity& entity, const sim::EntityType& type, glm::vec3 position)
 {
 	const bool is_vehicle = type.speed > sim::Fixed() && (is_weapon(type, formats::WeaponType::Gun) || is_weapon(type, formats::WeaponType::Missile)) && type.damage > 0;
-	const float part = float(entity.hit_points) / float(std::max(type.hit_points, 1u));
+	const float part = std::min(float(entity.hit_points) / float(std::max(type.hit_points, 1u)), entity.burning_ticks > 0 ? burning_part * 0.6f : 1.0f);
 	if (type.hit_points == 0 || entity.ticks_to_build > 0 || part >= burning_part || (!type.is_building && !is_vehicle)) return;
 	const float strength = 1.0f - part / burning_part;
 	if (type.is_building)
@@ -228,6 +235,33 @@ void BattleEffects::show_damage(const sim::Entity& entity, const sim::EntityType
 	const formats::GraphicsEntry* const graphics = models.find_graphics(entity.type);
 	if (!graphics || graphics->animations[std::size_t(Animator::Action::Death)].seconds_per_frame > 0.0f) return;
 	if (particles.get_random() < 0.1f + 0.15f * strength) particles.add_smoke(position + glm::vec3(0.0f, 0.0f, unit_height), 0.18f);
+}
+
+void BattleEffects::add_special_weapon(const sim::Shot& shot, const sim::World& world, const std::function<float(glm::vec2)>& get_ground_height)
+{
+	constexpr float missile_arc = 9.0f;
+	const sim::EntityType& type = world.get_rules().types[*shot.weapon_type];
+	const auto get_place = [&](sim::Vec2 position)
+	{
+		const glm::vec2 place(to_float(position.x), to_float(position.y));
+		return glm::vec3(place, get_ground_height(place));
+	};
+	Hit hit = find_hit(type, type);
+	if (hit.kind != Hit::Kind::NuclearExplosion) hit = {.kind = Hit::Kind::Explosion, .size = 1.6f};
+	const bool has_object = *shot.weapon_type < data.objects.size();
+	projectiles.push_back({
+		.model = models.find(*shot.weapon_type, UINT32_MAX),
+		.target = std::nullopt,
+		.start = get_place(shot.start.value_or(world.get_entities()[shot.attacker].position)),
+		.end = get_place(shot.target_position),
+		.arc = shot.start ? 0.0f : missile_arc,
+		.duration = float(shot.total_ticks) / float(sim::ticks_per_second),
+		.scale = has_object ? data.objects[*shot.weapon_type].scale : 1.0f,
+		.sound = has_object ? data.objects[*shot.weapon_type].death_sound : std::nullopt,
+		.hit = hit,
+		.has_trail = !shot.start,
+		.is_planted = shot.start.has_value()
+	});
 }
 
 void BattleEffects::add_projectile(const sim::Shot& shot, const sim::World& world, const DrawnEntity& attacker_drawn, const glm::mat4& target_transform)
@@ -274,6 +308,12 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 	});
 	for (Projectile& projectile : projectiles)
 	{
+		if (projectile.is_planted && projectile.model)
+		{
+			render::ModelInstance& bomb = instances.emplace_back(render::ModelInstance{.model_index = *projectile.model});
+			bomb.transform = glm::scale(glm::translate(glm::mat4(1.0f), projectile.end), glm::vec3(projectile.scale));
+			continue;
+		}
 		const glm::vec3 way = projectile.end - projectile.start;
 		if (!projectile.model || glm::length(way) < 0.01f) continue;
 		const float part = projectile.age / projectile.duration;

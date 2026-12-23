@@ -55,7 +55,7 @@ bool is_walkable(const formats::ObjectEntry& object)
 // Some are only markers, and some are the parts of something that doesn't exist in the game yet.
 bool is_usable(const formats::TechEntry& tech)
 {
-	constexpr std::array<std::string_view, 6> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding", "cp "};
+	constexpr std::array<std::string_view, 6> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding", "cp ICBM"};
 	if (tech.is_for_scenarios || tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
 	// The capitol is only there at the start. Women do the same as men.
 	return !tech.name.contains("xSP") && !tech.name.contains("Capitol") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
@@ -118,7 +118,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 {
 	constexpr sim::Fixed tick_length = sim::Fixed::from_ratio(1, sim::ticks_per_second);
 	// the class of an object in dbfamily tells buildings from the rest
-	const bool is_building = object.ai_script_name.ends_with("uilding") || object.ai_script_name == "Land Garrison" || object.ai_script_name == "Gate" || object.name.starts_with("b ") || object.name.starts_with("w ");
+	const bool is_building = object.ai_script_name.ends_with("uilding") || object.ai_script_name == "Land Garrison" || object.ai_script_name == "Gate" || object.ai_script_name == "Missile Base CP" || object.name.starts_with("b ") || object.name.starts_with("w ");
 	const sim::Fixed speed = is_building ? sim::Fixed() : to_fixed(object.speed) * tick_length;
 	const sim::Medium medium = get_medium(object);
 	sim::EntityType type{
@@ -146,7 +146,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.is_unique = object.name.starts_with("h ") || object.name.starts_with("h1 ") || object.name.starts_with("h2 "),
 		.improvement = object.upgrade_index,
 		.auras = {},
-		.converts = object.ai_script_name == "Land Priest",
+		.converts = object.ai_script_name == "Land Priest" || object.ai_script_name == "Building Priest",
 		.is_house = object.name == "b  House",
 		.is_gate = object.ai_script_name == "Gate",
 		.is_wall = object.name.starts_with("b  Wall - "),
@@ -261,6 +261,7 @@ GameRules::GameRules(const GameData& data)
 		constexpr sim::Fixed cells_per_tick = sim::Fixed::from_ratio(9, sim::ticks_per_second);
 		rules.types[i].shot_speed = std::max(to_fixed(data.objects[projectile->second].speed), sim::Fixed::from_ratio(1, 2)) * cells_per_tick;
 	}
+	set_skills(data);
 	for (const formats::UpgradeEntry& upgrade : data.upgrades) rules.improvements.push_back(make_improvement(upgrade));
 	rules.ticks_to_wonder_victory = to_ticks(wonder_victory_seconds);
 	for (const formats::FamilyEntry& family : data.families) rules.family_percentages.emplace_back(family.damage_percentages.begin(), family.damage_percentages.end());
@@ -297,7 +298,7 @@ GameRules::GameRules(const GameData& data)
 			// add_gates() makes those
 			if (created.is_gate) continue;
 			// what can't do anything yet
-			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.hangar_capacity == 0 && created.auras.empty()) continue;
+			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.hangar_capacity == 0 && created.auras.empty() && created.skills.ability == sim::Ability::None) continue;
 			add_tech(entry, type->second, entry.first_epoch, entry.last_epoch);
 		}
 		if (epoch == 0) continue;
@@ -317,6 +318,60 @@ GameRules::GameRules(const GameData& data)
 	remove_useless_buildings();
 	add_training_improvements();
 	civilizations = make_civilizations(data, rules);
+}
+
+void GameRules::set_skills(const GameData& data)
+{
+	// our own choice, as is what the bombs do
+	constexpr uint32_t soldiers_per_flight = 8;
+	constexpr double seconds_to_load = 60.0;
+	const auto find_type = [&](std::string_view name) -> std::optional<uint32_t>
+	{
+		const auto object = std::ranges::find(data.objects, name, &formats::ObjectEntry::name);
+		return object == data.objects.end() ? std::nullopt : std::optional(uint32_t(object - data.objects.begin()));
+	};
+	for (std::size_t i = 0; i < data.objects.size(); i++)
+	{
+		sim::Skills& skills = rules.types[i].skills;
+		skills.recruits_defeated = data.objects[i].name.ends_with("(Crusader)");
+		skills.sets_on_fire = data.objects[i].name.ends_with("(Flaming)");
+	}
+	if (const std::optional<uint32_t> ninja = find_type("Inf15 - Cyber Ninja")) rules.types[*ninja].skills.disables_buildings = true;
+	if (const std::optional<uint32_t> emissary = find_type("Emissary")) rules.types[*emissary].skills.is_cloaked = true;
+	const std::optional<uint32_t> commando = find_type("Inf10 - SAS Explosive Expert");
+	if (const std::optional<uint32_t> bomb = find_type("Bomb for SAS Explosive Expert"); commando && bomb) rules.types[*commando].skills = {.ability = sim::Ability::PlantBomb, .ability_type = *bomb};
+	const std::optional<uint32_t> base = find_type("cp Missile Base");
+	if (const std::optional<uint32_t> missile = find_type("cp ICBM"); base && missile)
+	{
+		// the table has the missile's damage at the base, which would shoot like a tower
+		sim::EntityType& type = rules.types[*missile];
+		type.damage = std::exchange(rules.types[*base].damage, 0);
+		type.splash_radius = std::exchange(rules.types[*base].splash_radius, sim::Fixed());
+		type.weapon = rules.types[*base].weapon;
+		type.attack_class = rules.types[*base].attack_class;
+		sim::Skills& skills = rules.types[*base].skills;
+		skills = {.ability = sim::Ability::LaunchMissile, .ability_type = *missile};
+		const auto find_costs = [&]
+		{
+			for (const formats::TechEpoch& epoch : data.epochs)
+			{
+				const auto entry = std::ranges::find(epoch.techs, std::optional(data.objects[*missile].id), &formats::TechEntry::object_id);
+				if (entry != epoch.techs.end()) skills.ability_costs = {entry->costs.food, entry->costs.wood, entry->costs.stone, entry->costs.gold, entry->costs.iron};
+			}
+		};
+		find_costs();
+	}
+	const std::optional<uint32_t> soldier = find_type("Inf10 - Doughboy");
+	if (const std::optional<uint32_t> plane = find_type("a Paratrooper Plane"); plane && soldier && data.objects[*plane].flight_seconds > 0)
+	{
+		sim::EntityType& type = rules.types[*plane];
+		type.medium = sim::Medium::Air;
+		type.is_plane = true;
+		type.flight_ticks = to_ticks(data.objects[*plane].flight_seconds);
+		type.ammunition = soldiers_per_flight;
+		type.ticks_to_rearm = to_ticks(seconds_to_load / soldiers_per_flight);
+		type.skills = {.ability = sim::Ability::DropTroops, .ability_type = *soldier};
+	}
 }
 
 // What needs the tech of a power is only for the civilizations that have it, and what that replaces is for all others.
@@ -533,7 +588,7 @@ void GameRules::remove_useless_buildings()
 	{
 		if (!tech.type) return true;
 		const sim::EntityType& type = rules.types[*tech.type];
-		if (!type.is_building || type.damage > 0 || type.resource || type.is_house || type.is_wonder || type.is_market || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
+		if (!type.is_building || type.damage > 0 || type.resource || type.is_house || type.is_wonder || type.is_market || type.converts || type.skills.ability != sim::Ability::None || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
 		return std::ranges::any_of(rules.techs, [&](const sim::Tech& other) { return std::ranges::contains(other.producers, *tech.type); });
 	};
 	std::vector<sim::Tech> useful_techs;

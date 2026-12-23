@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -36,7 +37,7 @@ public:
 	BattleEffects(const GameData& data, ModelLibrary& models, render::Renderer& renderer, const sim::World& world);
 
 	// Has to be called after every tick. The drawn ones are by their id, without those that weren't.
-	void update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<DrawnEntity>>& drawn_entities);
+	void update(const sim::World& world, const FogOfWar& fog, const std::vector<std::optional<DrawnEntity>>& drawn_entities, const std::function<float(glm::vec2)>& get_ground_height);
 	// without what happened meanwhile
 	void skip_to(const sim::World& world);
 	// adds to what is drawn
@@ -88,6 +89,8 @@ private:
 		bool has_trail;
 		// falls faster and faster, instead of flying in an arc
 		bool is_bomb = false;
+		// lies there until it explodes
+		bool is_planted = false;
 		float age = 0.0f;
 		float trail_seconds = 0.0f;
 	};
@@ -132,6 +135,8 @@ private:
 	void show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position);
 	// what is badly damaged
 	void show_damage(const sim::Entity& entity, const sim::EntityType& type, glm::vec3 position);
+	// a bomb or missile that isn't the usual weapon of the attacker
+	void add_special_weapon(const sim::Shot& shot, const sim::World& world, const std::function<float(glm::vec2)>& get_ground_height);
 	void add_projectile(const sim::Shot& shot, const sim::World& world, const DrawnEntity& attacker_drawn, const glm::mat4& target_transform);
 };
 } // namespace app

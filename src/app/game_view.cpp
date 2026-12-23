@@ -165,7 +165,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	effects(ui.get_data(), models, renderer, game.get_world()),
 	hud(ui, rules, terrain, renderer),
 	cheats(ui, rules),
-	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog),
+	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog, match.human.has_value()),
 	sound_player(sound_player),
 	music_box(music_box),
 	sounds(sound_player, ui.get_data(), game.get_world()),
@@ -219,7 +219,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	remove_dead_from_selection();
 	if (keys.was_pressed(KeyAction::Menu))
 	{
-		if (building_tech) stop_placing();
+		if (building_tech || is_choosing_ability_target) stop_placing();
 		else if (cheats.get_creation()) cheats.stop_creating();
 		else if (saved_games.is_open()) saved_games.close();
 		else if (options.is_open()) options.go_back();
@@ -232,7 +232,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		give_commands(event_handler);
 	}
 	run_ticks(seconds);
-	hovered_order = !is_menu_open && !building_tech && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, keys.is_down(KeyAction::Add)) : FoundOrder();
+	hovered_order = !is_menu_open && !building_tech && !is_choosing_ability_target && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, keys.is_down(KeyAction::Add)) : FoundOrder();
 	fog.animate(seconds);
 	sound_player.update();
 	music_box.set_mood(sounds.get_mood());
@@ -345,6 +345,15 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 		}
 		return;
 	}
+	if (is_choosing_ability_target)
+	{
+		if (event_handler.was_key_pressed(vkte::Key::MouseRight) || !can_command()) is_choosing_ability_target = false;
+		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft))
+		{
+			if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) use_ability(*ground);
+		}
+		return;
+	}
 	if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) selection_start = mouse_position;
 	if (event_handler.was_key_released(vkte::Key::MouseLeft) && selection_start)
 	{
@@ -365,6 +374,10 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 	if (keys.was_pressed(KeyAction::Unload))
 	{
 		if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) unload(to_sim(*ground));
+	}
+	if (keys.was_pressed(KeyAction::Ability))
+	{
+		if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) use_ability(*ground);
 	}
 	// held for a while, so that it doesn't happen by accident
 	if (keys.was_pressed(KeyAction::Destroy)) destruction_start = elapsed_seconds;
@@ -602,9 +615,21 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 	return std::nullopt;
 }
 
+void GameView::use_ability(glm::vec2 target)
+{
+	const sim::World& world = get_world();
+	const sim::Entity& first = world.get_entities()[selection[0]];
+	is_choosing_ability_target = false;
+	if (std::ranges::none_of(selection, [&](sim::EntityId id) { return world.can_use_ability(world.get_entities()[id]); })) return;
+	const sim::Ability ability = world.get_type(first).skills.ability;
+	pending_commands.push_back(sim::AbilityCommand{.player = get_player(), .entities = selection, .target = to_sim(target)});
+	if (ability == sim::Ability::LaunchMissile || ability == sim::Ability::DropTroops) confirm(target, ability == sim::Ability::LaunchMissile ? Pointer::Attack : Pointer::Unload);
+}
+
 void GameView::stop_placing()
 {
 	building_tech.reset();
+	is_choosing_ability_target = false;
 	wall_start.reset();
 	gate_direction.reset();
 	building_direction = 0;
@@ -738,7 +763,7 @@ void GameView::run_ticks(float seconds)
 		}
 		game.tick(std::move(commands));
 		if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
-		effects.update(get_world(), fog, drawn_entities);
+		effects.update(get_world(), fog, drawn_entities, [&](glm::vec2 position) { return std::max(get_height(position), 0.0f); });
 		sounds.update(get_world(), get_listener(), fog.get_visible_entities());
 	}
 }
@@ -987,7 +1012,8 @@ void GameView::update_instances(float seconds)
 			.model_index = *model,
 			.transform = glm::mat4(1.0f),
 			.player_color = get_player_color(ui.get_data(), entity.player),
-			.brightness = fog.get_brightness(entity.position),
+			// one's own hidden ones look like shadows
+			.brightness = fog.get_brightness(entity.position) * (entity.is_hidden ? 0.45f : 1.0f),
 			.layer = type.speed > sim::Fixed() && entity.player != 0 ? render::ModelLayer::Unit : type.is_building && (type.is_obstacle || type.is_gate) ? render::ModelLayer::Building : render::ModelLayer::Normal
 		};
 		if (type.speed > sim::Fixed())
@@ -1120,6 +1146,7 @@ Pointer GameView::find_pointer() const
 		const sim::EntityType& type = rules.rules.types[creation->type];
 		return ground && (!type.is_building || get_world().can_build_at(type, sim::World::align_building(type, to_sim(*ground)))) ? Pointer::Build : Pointer::Invalid;
 	}
+	if (is_choosing_ability_target) return Pointer::Attack;
 	if (is_placing_wall()) return Pointer::Build;
 	if (building_tech)
 	{
@@ -1542,6 +1569,7 @@ void GameView::draw_overlay()
 	Hud::Actions actions = hud.draw(state);
 	for (sim::Command& command : actions.commands) pending_commands.push_back(std::move(command));
 	if (actions.building_tech) building_tech = actions.building_tech;
+	if (actions.wants_ability_target) is_choosing_ability_target = true;
 	if (actions.camera_target) camera.look_at(*actions.camera_target);
 	if (actions.order_target && can_command()) give_ground_order(*actions.order_target, keys.is_down(KeyAction::Add));
 	if (!actions.selected_entities.empty()) selection = actions.selected_entities;

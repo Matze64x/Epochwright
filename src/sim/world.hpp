@@ -43,6 +43,8 @@ struct Shot
 	bool hits_place = false;
 	// a bomb, which falls from there
 	std::optional<Vec2> start;
+	// whose damage it does, if not that of the attacker
+	std::optional<uint32_t> weapon_type;
 };
 
 enum class FlightPhase : uint8_t
@@ -134,6 +136,17 @@ struct Entity
 	// where the passengers want to go
 	Vec2 unload_target;
 
+	// until it can use its ability again, and how long the last use has an effect
+	uint32_t ability_ticks = 0;
+	uint32_t effect_ticks = 0;
+	// for buildings
+	uint32_t burning_ticks = 0;
+	uint32_t disabled_ticks = 0;
+	// how long it hasn't done anything, for those that hide then
+	uint32_t quiet_ticks = 0;
+	// from enemies, who can't attack it
+	bool is_hidden = false;
+
 	bool is_moving = false;
 	// where it is going in the end, and which point on the way it is heading for
 	Vec2 destination;
@@ -221,6 +234,8 @@ public:
 	const Rules& get_rules() const { return rules; }
 	std::span<const Player> get_players() const { return players; }
 	const NavGrid& get_grid() const { return grid; }
+	// where this one can go
+	const NavGrid& get_grid(const EntityType& type) const { return type.skills.passes_forests && forest_grid ? *forest_grid : grid; }
 	// the team that has defeated all others, once there is one
 	std::optional<uint32_t> get_winner() const;
 	bool are_enemies(PlayerId a, PlayerId b) const;
@@ -265,6 +280,10 @@ public:
 	// whether one more could work there, or this one does already
 	bool has_room_for_worker(EntityId target, EntityId worker) const;
 	uint32_t count_workers(EntityId target) const;
+	// whether an AbilityCommand would do something now
+	bool can_use_ability(const Entity& entity) const;
+	// all of it, and what is missing for it
+	Resources get_ability_costs(const Entity& entity) const;
 	// a plane that gets its orders there and leaves for them
 	bool is_in_hangar(const Entity& entity) const { return entity.is_alive && entity.carrier && get_type(entity).is_plane; }
 	bool can_reach(const Entity& entity, Vec2 position, uint32_t size) const;
@@ -282,6 +301,8 @@ private:
 	std::vector<Player> players;
 	std::vector<Entity> entities;
 	NavGrid grid;
+	// the same without the trees, if there is anybody who gets through
+	std::optional<NavGrid> forest_grid;
 	// both never change; by player and by cell
 	std::vector<Civilization> civilizations;
 	std::vector<Fixed> heights;
@@ -291,9 +312,17 @@ private:
 	std::vector<EntityId> movable_entities;
 	std::vector<EntityId> buildings;
 	std::vector<Shot> shots;
-	// The workers who were enslaved in this tick: their type and new player. They come at its end, so that no reference to an entity
-	// gets lost meanwhile.
-	std::vector<std::pair<uint32_t, PlayerId>> new_slaves;
+	// Those who changed sides in this tick instead of dying. They come at its end, so that no reference to an entity gets lost
+	// meanwhile.
+	struct Defector
+	{
+		uint32_t type;
+		PlayerId player;
+		// in the middle of the player's town if there is none
+		std::optional<Vec2> position;
+	};
+	std::vector<Defector> defectors;
+	bool has_hiding = false;
 	std::vector<EntityId> gates;
 	// by player and type; none for players whose types are those of the rules
 	std::vector<std::vector<EntityType>> player_types;
@@ -347,6 +376,8 @@ private:
 	void execute(const StanceCommand& command);
 	void execute(const LockCommand& command);
 	void execute(const ExchangeCommand& command);
+	void execute(const AbilityCommand& command);
+	void draft(EntityId worker);
 	// pays back what isn't built yet
 	void abandon(EntityId foundation);
 	void execute(const CheatCommand& command);
@@ -372,7 +403,13 @@ private:
 	void update_shots();
 	// after an enemy killed it, but before it is removed
 	void apply_kill(const Entity& attacker, const Entity& victim);
-	void add_slaves();
+	void add_defectors();
+	void update_hiding();
+	bool can_hide(const Entity& entity) const;
+	bool is_enemy_close(const Entity& entity) const;
+	// returns whether it is still there
+	bool burn(EntityId building);
+	void drop_troops(EntityId plane);
 	void land(const Shot& shot);
 	// or on another one of the same kind close to it if there is no room; returns whether it found a place
 	bool start_gathering(EntityId worker, EntityId target);
@@ -388,7 +425,7 @@ private:
 	void fire_on_the_move(EntityId id);
 	bool can_get_in_range(const Entity& entity, const Entity& target) const;
 	void strike(Entity& attacker, EntityId target);
-	void hurt(const Entity& attacker, EntityId target_id);
+	void hurt(const Entity& attacker, const EntityType& type, EntityId target_id);
 	bool stands_higher(const Entity& entity, const Entity& other) const;
 	// how much it gets done in a tick, in percent
 	uint32_t get_gathering_rate(const Entity& worker, const Entity& resource) const;
@@ -425,7 +462,7 @@ private:
 	bool has_hangar(PlayerId player) const;
 
 	// movement.cpp
-	void move_group(std::span<const EntityId> group, uint32_t area, Vec2 target);
+	void move_group(std::span<const EntityId> group, const NavGrid& nav, uint32_t area, Vec2 target);
 	void move_to(Entity& entity, Vec2 target);
 	void send(Entity& entity, Vec2 destination, std::vector<CellIndex> path);
 	void stop(Entity& entity);

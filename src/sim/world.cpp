@@ -284,7 +284,8 @@ void World::update_type(PlayerId player, uint32_t index)
 	improved.hit_points = improve(add_bonus(type.hit_points, change.hit_points), Stat::HitPoints);
 	improved.speed = improve_distance(type.speed > Fixed() ? type.speed + change.speed : Fixed(), Stat::Speed);
 	improved.attack_range = improve_distance(type.attack_range + change.attack_range, Stat::Range);
-	improved.sight_range = type.sight_range + change.sight_range;
+	// who shoots farther also has to see farther
+	improved.sight_range = type.sight_range + change.sight_range + std::max(improved.attack_range - type.attack_range, Fixed());
 	improved.training_rate = improve(type.training_rate, Stat::Training);
 	if (auras) improved.auras = *std::move(auras);
 	improved.converts_priests |= change.converts_priests;

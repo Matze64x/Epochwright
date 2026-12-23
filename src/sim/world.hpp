@@ -371,6 +371,7 @@ private:
 	void update_unloading(EntityId id);
 	void update_building(EntityId id);
 	void update_production(EntityId id);
+	bool is_in_range(const Entity& entity, const Entity& target) const;
 	bool look_for_enemy(Entity& entity, Fixed range, bool only_units = false);
 	std::optional<EntityId> find_enemy(const Entity& entity, Fixed range, bool only_units) const;
 	void fire_on_the_move(EntityId id);

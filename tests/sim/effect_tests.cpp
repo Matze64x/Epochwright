@@ -96,6 +96,27 @@ TEST_CASE("improvements change all units of a type and get more expensive")
 	CHECK(world.get_type(world.get_entities()[enemy]).damage == 20);
 }
 
+TEST_CASE("who learns to shoot farther also attacks on its own from there")
+{
+	for (const bool is_improved : {false, true})
+	{
+		sim::Setup setup = make_town();
+		setup.rules.types[soldier].attack_range = Fixed::from_int(5);
+		setup.rules.types[soldier].sight_range = Fixed::from_int(5);
+		setup.rules.improvements[0].gains[std::size_t(Stat::Range)] = 50;
+		const EntityId id = add_entity(setup, soldier, at(10, 10), 1);
+		// the radius of both counts as well
+		const EntityId enemy = add_entity(setup, priest, at(17, 10), 2);
+		setup.rules.types[priest].attack_range = Fixed::from_int(1);
+		World world(setup);
+		run(world, {sim::StanceCommand{.player = 1, .entities = {id}, .stance = sim::Stance::Hold}}, 1);
+		if (is_improved) run(world, {improve(Stat::Range)}, 1);
+		run(world, {}, 60);
+		CHECK((world.get_entities()[enemy].hit_points < 50) == is_improved);
+		CHECK(world.get_entities()[id].position == at(10, 10));
+	}
+}
+
 TEST_CASE("there is a limit to improvements")
 {
 	World world([]

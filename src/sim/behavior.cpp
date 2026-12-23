@@ -175,7 +175,7 @@ bool World::fits_stance(const Entity& entity, const Entity& target) const
 	const Fixed range = type.attack_range + type.radius + get_type(target).radius;
 	switch (entity.stance)
 	{
-	case Stance::Hold: return get_distance(entity, target) <= range;
+	case Stance::Hold: return is_in_range(entity, target);
 	case Stance::Guard: return get_length(target.position - entity.guard_position.value_or(entity.position)) <= guard_range + range + Fixed::from_ratio(get_type(target).size, 2);
 	default: return false;
 	}
@@ -470,7 +470,7 @@ void World::update_building(EntityId id)
 		if (!type.auras.empty() && (tick_count + id) % ticks_per_second == 0) heal_around(building);
 		if (type.damage > 0 && building.ticks_until_attack == 0)
 		{
-			const bool has_target = building.order == Order::Attack && can_attack(building, entities[building.target]) && get_distance(building, entities[building.target]) <= type.attack_range;
+			const bool has_target = building.order == Order::Attack && can_attack(building, entities[building.target]) && is_in_range(building, entities[building.target]);
 			if (has_target) strike(building, building.target);
 			else if ((tick_count + id) % ticks_between_looks == 0 && !look_for_enemy(building, type.attack_range)) building.order = Order::Idle;
 		}
@@ -560,13 +560,15 @@ std::optional<EntityId> World::find_enemy(const Entity& entity, Fixed range, boo
 	{
 		const Entity& other = entities[id];
 		if (!other.is_alive || !can_attack(entity, other)) return;
-		const Fixed distance = get_distance(entity, other);
+		// between their edges, as for attacks
+		const Fixed distance = std::max(get_distance(entity, other) - get_type(entity).radius - get_type(other).radius, Fixed());
 		if (distance > closest || (best && distance == closest) || !fits_stance(entity, other) || !can_get_in_range(entity, other)) return;
 		if (needs_help && distance > sight && !is_seen_by_team(entity.player, other)) return;
 		best = id;
 		closest = distance;
 	};
-	const int64_t reach = range.floor() + 1 + int64_t(get_type(entity).size / 2);
+	constexpr int64_t largest_radius = 2;
+	const int64_t reach = (range + get_type(entity).radius).floor() + 1 + largest_radius + int64_t(get_type(entity).size / 2);
 	const int64_t last = int64_t(grid.get_size()) - 1;
 	const int64_t cell_x = entity.position.x.floor();
 	const int64_t cell_y = entity.position.y.floor();
@@ -584,6 +586,12 @@ std::optional<EntityId> World::find_enemy(const Entity& entity, Fixed range, boo
 	return best;
 }
 
+bool World::is_in_range(const Entity& entity, const Entity& target) const
+{
+	const EntityType& type = get_type(entity);
+	return get_distance(entity, target) <= type.attack_range + type.radius + get_type(target).radius;
+}
+
 bool World::look_for_enemy(Entity& entity, Fixed range, bool only_units)
 {
 	const std::optional<EntityId> enemy = find_enemy(entity, range, only_units);
@@ -595,8 +603,7 @@ void World::fire_on_the_move(EntityId id)
 {
 	Entity& entity = entities[id];
 	const EntityType& type = get_type(entity);
-	const auto is_in_range = [&](const Entity& target) { return get_distance(entity, target) <= type.attack_range + type.radius + get_type(target).radius; };
-	if (entity.aim && (!can_attack(entity, entities[*entity.aim]) || !is_in_range(entities[*entity.aim]))) entity.aim.reset();
+	if (entity.aim && (!can_attack(entity, entities[*entity.aim]) || !is_in_range(entity, entities[*entity.aim]))) entity.aim.reset();
 	if ((tick_count + id) % ticks_between_looks == 0) entity.aim = find_enemy(entity, type.attack_range, false);
 	if (entity.aim && entity.ticks_until_attack == 0) strike(entity, *entity.aim);
 }

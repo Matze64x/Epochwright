@@ -625,7 +625,8 @@ void GameView::place_wall()
 	if (!can_command()) return;
 	bool is_first = true;
 	uint32_t count = 0;
-	for (const sim::Vec2 place : find_wall_places())
+	const std::vector<sim::Vec2> places = find_wall_places();
+	for (const sim::Vec2 place : places)
 	{
 		if (!can_place(place, count)) continue;
 		count++;
@@ -633,6 +634,8 @@ void GameView::place_wall()
 		is_first = false;
 		pending_commands.push_back(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = place});
 	}
+	if (count > 0 || places.empty()) return;
+	if (const std::optional<std::string> obstacle = find_obstacle(places.front(), 0)) show_message(*obstacle);
 }
 
 std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t earlier_count) const
@@ -753,6 +756,14 @@ void GameView::resume(const sim::Replay& saved_game)
 {
 	std::size_t next_tick = 0;
 	const uint64_t tick_count = saved_game.checkpoints.empty() ? 0 : saved_game.checkpoints.back().tick_count;
+	auto checkpoint = saved_game.checkpoints.begin();
+	const auto check = [&]
+	{
+		if (checkpoint == saved_game.checkpoints.end() || checkpoint->tick_count != get_world().get_tick_count()) return;
+		if (checkpoint->hash != get_world().get_hash()) throw std::runtime_error("The game was saved by a different version, or with another copy of Empire Earth");
+		++checkpoint;
+	};
+	check();
 	for (uint64_t i = 0; i < tick_count; i++)
 	{
 		// they have to remember what they did; their commands are in the saved game
@@ -760,10 +771,10 @@ void GameView::resume(const sim::Replay& saved_game)
 		std::vector<sim::Command> commands;
 		if (next_tick < saved_game.ticks.size() && saved_game.ticks[next_tick].index == i) commands = saved_game.ticks[next_tick++].commands;
 		game.tick(std::move(commands));
+		check();
 		update_mission(false);
 		if (i % ticks_between_fog_updates == 0) fog.update(get_world());
 	}
-	if (tick_count > 0 && get_world().get_hash() != saved_game.checkpoints.back().hash) throw std::runtime_error("The game was saved by a different version");
 	sounds.skip_to(get_world());
 	effects.skip_to(get_world());
 }
@@ -1608,8 +1619,10 @@ void GameView::remove_dead_from_selection()
 {
 	const std::span<const sim::Entity> entities = get_world().get_entities();
 	std::erase_if(selection, [&](sim::EntityId id) { return !get_world().is_in_hangar(entities[id]) && (!entities[id].is_on_map() || !fog.is_visible(id)); });
-	// those on a ship come back
 	const sim::PlayerId player = get_player();
+	// who has changed sides doesn't follow orders anymore, and the others wouldn't get any
+	if (match.human && selection.size() > 1) std::erase_if(selection, [&](sim::EntityId id) { return entities[id].player != player; });
+	// those on a ship come back
 	for (std::vector<sim::EntityId>& group : groups) std::erase_if(group, [&](sim::EntityId id) { return !entities[id].is_alive || (match.human && entities[id].player != player); });
 	// somebody else is selected now
 	if (building_tech && (selection.empty() || !get_world().is_available(player, *building_tech, entities[selection[0]].type))) stop_placing();
@@ -1820,6 +1833,8 @@ void GameView::draw_overlay()
 	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
 	for (std::size_t i = 0; i < corners.size(); i++) state.visible_ground[i] = find_ground(corners[i]).value_or(glm::vec2(0.0f));
 	Hud::Actions actions = hud.draw(state);
+	// the menu is in front of it
+	if (is_menu_open) actions = {};
 	for (sim::Command& command : actions.commands) pending_commands.push_back(std::move(command));
 	if (actions.building_tech) building_tech = actions.building_tech;
 	if (actions.wants_ability_target || actions.wanted_power)
@@ -1840,8 +1855,8 @@ void GameView::draw_overlay()
 		if (mission->takes_diplomacy()) diplomacy.toggle();
 	}
 	if (actions.wants_diplomacy) diplomacy.toggle();
-	diplomacy.draw({.world = get_world(), .player = get_player(), .names = player_names, .colors = match.colors, .civilizations = match.civilizations, .rules = rules, .is_mission = mission.has_value(), .can_give = !start.replay && match.human.has_value()}, pending_commands);
-	CheatWindow::Actions cheat_actions = cheats.draw(get_world(), get_player(), fog.is_enabled());
+	if (!is_menu_open) diplomacy.draw({.world = get_world(), .player = get_player(), .names = player_names, .colors = match.colors, .civilizations = match.civilizations, .rules = rules, .is_mission = mission.has_value(), .can_give = !start.replay && match.human.has_value()}, pending_commands);
+	CheatWindow::Actions cheat_actions = is_menu_open ? CheatWindow::Actions() : cheats.draw(get_world(), get_player(), fog.is_enabled());
 	for (sim::Command& command : cheat_actions.commands) pending_commands.push_back(std::move(command));
 	if (cheat_actions.reveals_map) fog.disable();
 	if (saved_games.is_open()) draw_saved_games();

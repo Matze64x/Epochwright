@@ -70,6 +70,8 @@ public:
 	void draw_debug_ui() override;
 	void draw_overlay() override;
 	bool is_done() const override { return is_closing; }
+	// something that didn't work, for a while
+	void tell(std::string text) { show_message(std::move(text)); }
 	// What comes after a mission: whether it is the next one, or the same again. Once.
 	enum class Continuation : uint8_t
 	{

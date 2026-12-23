@@ -103,7 +103,14 @@ void SavedGames::find_games()
 		SavedGame game{.path = entry->path(), .name = entry->path().stem().string(), .details = {}, .date = {}};
 		std::error_code time_error;
 		const std::filesystem::file_time_type time = entry->last_write_time(time_error);
-		if (!time_error) game.date = std::format("{:%Y-%m-%d %H:%M}", std::chrono::floor<std::chrono::minutes>(std::chrono::current_zone()->to_local(std::chrono::clock_cast<std::chrono::system_clock>(time))));
+		try
+		{
+			if (!time_error) game.date = std::format("{:%Y-%m-%d %H:%M}", std::chrono::floor<std::chrono::minutes>(std::chrono::current_zone()->to_local(std::chrono::clock_cast<std::chrono::system_clock>(time))));
+		}
+		catch (const std::runtime_error&)
+		{
+			// Windows doesn't know the time zone
+		}
 		try
 		{
 			game.details = describe(load_replay(game.path), ui.get_data());

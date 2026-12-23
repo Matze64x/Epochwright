@@ -11,6 +11,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <spdlog/spdlog.h>
+
 #include "app/game_setup.hpp"
 #include "formats/cem.hpp"
 #include "formats/sst.hpp"
@@ -158,6 +160,9 @@ std::optional<uint32_t> ModelLibrary::find(uint32_t object, uint32_t look_index,
 {
 	const std::optional<uint32_t> entry = get_entry(object, epoch);
 	if (!entry) return std::nullopt;
+	// most have only the usual one
+	const auto& other_looks = data.graphics[*entry].alternative_looks;
+	if (look_index >= other_looks.size() || other_looks[look_index].model_path.empty()) look_index = UINT32_MAX;
 	const std::pair<uint32_t, uint32_t> key(*entry, look_index);
 	const auto model = models.find(key);
 	return model != models.end() ? model->second : models.emplace(key, load(*entry, look_index)).first->second;
@@ -196,7 +201,16 @@ std::optional<uint32_t> ModelLibrary::load(uint32_t entry, uint32_t look_index)
 
 std::optional<uint32_t> ModelLibrary::load(const formats::GraphicsEntry::Look& look)
 {
-	const std::optional<render::ModelAsset> asset = load_look(data.archive, look);
-	return asset ? std::optional(renderer.add_model(*asset)) : std::nullopt;
+	try
+	{
+		const std::optional<render::ModelAsset> asset = load_look(data.archive, look);
+		return asset ? std::optional(renderer.add_model(*asset)) : std::nullopt;
+	}
+	catch (const std::exception& e)
+	{
+		// what can't be read isn't seen, but the game goes on
+		spdlog::warn("{}: {}", look.model_path, e.what());
+		return std::nullopt;
+	}
 }
 } // namespace app

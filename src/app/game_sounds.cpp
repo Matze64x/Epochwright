@@ -204,9 +204,9 @@ const GameData::EpochChanges* GameSounds::find_changes(const sim::World& world, 
 	return object && entity.player != 0 ? data.find_changes(*object, world.get_players()[entity.player].epoch) : nullptr;
 }
 
-void GameSounds::play(std::optional<uint32_t> number, float gain)
+void GameSounds::play(std::optional<uint32_t> number, std::optional<float> gain)
 {
-	if (number) sounds.play(*number, gain);
+	if (number) sounds.play(*number, gain.value_or(1.0f), gain.has_value());
 }
 
 const formats::ObjectEntry* GameSounds::find_object(const sim::Entity& entity) const

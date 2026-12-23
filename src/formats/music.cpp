@@ -106,12 +106,14 @@ MusicChord read_chord(std::span<const RiffChunk> chunks)
 
 // calls it with every list or chunk with this name, however deep it is
 template<class Visitor>
-void visit_chunks(std::span<const std::byte> data, std::string_view id, const Visitor& visitor)
+void visit_chunks(std::span<const std::byte> data, std::string_view id, const Visitor& visitor, uint32_t depth = 0)
 {
+	constexpr uint32_t max_depth = 16;
+	if (depth > max_depth) throw FormatError("The music has too many lists within each other");
 	for (const RiffChunk& chunk : read_riff_chunks(data))
 	{
 		if (chunk.id == id) visitor(chunk);
-		else if (chunk.is_list) visit_chunks(chunk.data, id, visitor);
+		else if (chunk.is_list) visit_chunks(chunk.data, id, visitor, depth + 1);
 	}
 }
 

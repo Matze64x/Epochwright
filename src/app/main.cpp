@@ -325,11 +325,22 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	app::GameView* game_view = nullptr;
 	// those of the last game
 	std::optional<app::SkirmishSettings> skirmish_settings = continuation.skirmish_settings;
-	const std::optional<std::filesystem::path> expansion = app::find_expansion(data.game_directory);
+	std::optional<std::filesystem::path> expansion = app::find_expansion(data.game_directory);
+	// the title screen is the same whichever game is loaded
+	if (expansion && data.version == formats::GameVersion::Original)
+	{
+		try
+		{
+			ui.add_images(*expansion / "Data" / "data.ssa");
+		}
+		catch (const std::exception& e)
+		{
+			spdlog::warn("The Art of Conquest can't be used: {}", e.what());
+			expansion.reset();
+		}
+	}
 	const bool has_expansion = expansion.has_value();
 	if (has_expansion) ui.show_expansion_title(settings.shows_expansion_title);
-	// the title screen is the same whichever game is loaded
-	if (expansion && data.version == formats::GameVersion::Original) ui.add_images(*expansion / "Data" / "data.ssa");
 	const auto show_menu = [&]
 	{
 		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, sound_player, net_game, identity, rules, campaigns, progress, save_directory, skirmish_settings, updates, has_expansion);
@@ -391,6 +402,16 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 			// the menu shows that it is loading
 			std::optional<std::filesystem::path> saved_game = game_view->take_saved_game();
 			if (!saved_game) continue;
+			// the game that is played only ends if the other one can be loaded
+			try
+			{
+				if (app::get_version(app::load_replay(*saved_game).map_name) == formats::GameVersion::Expansion && !has_expansion) throw std::runtime_error("This game needs The Art of Conquest");
+			}
+			catch (const std::exception& e)
+			{
+				game_view->tell(e.what());
+				continue;
+			}
 			show_menu();
 			menu->load(std::move(*saved_game));
 		}
@@ -441,6 +462,8 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		}
 		shell.restart_time();
 	}
+	// a resolution that is only tried out isn't kept
+	options_window.close();
 	app::Settings new_settings = settings;
 	if (!options.is_muted)
 	{

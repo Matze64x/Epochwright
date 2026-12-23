@@ -94,6 +94,7 @@ void Synthesizer::start_note(uint32_t channel_index, int key, uint8_t velocity)
 	const Channel& channel = channels[channel_index];
 	if (!channel.instrument) return;
 	key += channel.transpose;
+	if (key < 0 || key > 127) return;
 	const auto region = std::ranges::find_if(channel.instrument->regions, [&](const formats::DlsRegion& r) { return key >= r.first_key && key <= r.last_key && velocity >= r.first_velocity && velocity <= r.last_velocity; });
 	if (region == channel.instrument->regions.end()) return;
 	// the same key again, or something that excludes it
@@ -242,7 +243,7 @@ bool Synthesizer::render_block(Voice& voice, std::span<float> samples) const
 	const float envelope_step = (new_gain - old_gain) / count;
 	for (std::size_t i = 0; i + 1 < samples.size(); i += 2)
 	{
-		if (voice.loop) while (voice.position >= double(loop_end)) voice.position -= double(voice.loop->length);
+		if (voice.loop && voice.position >= double(loop_end)) voice.position = double(voice.loop->start) + std::fmod(voice.position - double(loop_end), double(voice.loop->length));
 		else if (voice.position >= double(wave.size())) return false;
 		const std::ptrdiff_t index = std::ptrdiff_t(voice.position);
 		const float part = float(voice.position - double(index));

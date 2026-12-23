@@ -62,7 +62,8 @@ private:
 	const GameData::EpochChanges* find_changes(const sim::World& world, const sim::Entity& entity) const;
 	void play_movement(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities);
 	void remember(const sim::World& world);
-	void play(std::optional<uint32_t> number, float gain = 1.0f);
+	// without a gain, it is for the player and not somewhere on the map
+	void play(std::optional<uint32_t> number, std::optional<float> gain = std::nullopt);
 	const formats::ObjectEntry* find_object(const sim::Entity& entity) const;
 };
 } // namespace app

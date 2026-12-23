@@ -24,7 +24,7 @@ public:
 	SoundPlayer& operator=(const SoundPlayer&) = delete;
 
 	// by formats::SoundEntry::number; the gain is relative to its usual volume
-	void play(uint32_t number, float gain = 1.0f);
+	void play(uint32_t number, float gain = 1.0f, bool is_on_map = false);
 	// a WAV or MP3 file, once
 	void play_file(std::span<const std::byte> file, float gain = 1.0f);
 	// The same for what somebody says, one at a time. Returns how many seconds it takes, or 0 if it can't be played.

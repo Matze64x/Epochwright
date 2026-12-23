@@ -294,6 +294,39 @@ std::string remove_none(std::string name)
 }
 } // namespace
 
+namespace
+{
+// Whether a unit is among some may depend on others, but never on the same ones again.
+void check_order(const std::vector<ScriptSelector>& selectors)
+{
+	std::vector<uint32_t> user_counts(selectors.size());
+	const auto visit_used = [&](uint32_t index, const auto& visitor)
+	{
+		const ScriptSelector& selector = selectors[index];
+		if (selector.parent) visitor(*selector.parent);
+		// some name one that they don't use
+		if (selector.close_to && selector.closeness_test != ScriptTest::None) visitor(*selector.close_to);
+	};
+	for (uint32_t i = 0; i < selectors.size(); i++) visit_used(i, [&](uint32_t used) { user_counts[used]++; });
+	std::vector<uint32_t> unused;
+	for (uint32_t i = 0; i < selectors.size(); i++)
+	{
+		if (user_counts[i] == 0) unused.push_back(i);
+	}
+	std::size_t count = 0;
+	for (; !unused.empty(); count++)
+	{
+		const uint32_t index = unused.back();
+		unused.pop_back();
+		visit_used(index, [&](uint32_t used)
+		{
+			if (--user_counts[used] == 0) unused.push_back(used);
+		});
+	}
+	if (count != selectors.size()) throw FormatError("The script has selections that depend on themselves");
+}
+} // namespace
+
 ScenarioScript read_scenario_script(std::span<const std::byte> data)
 {
 	ByteReader reader(data);
@@ -322,6 +355,7 @@ ScenarioScript read_scenario_script(std::span<const std::byte> data)
 		remove_unknown(selector.close_to, script.selectors);
 		remove_unknown(selector.parent, script.selectors);
 	}
+	check_order(script.selectors);
 	for (ScriptEffect& effect : script.effects)
 	{
 		for (std::optional<uint32_t>* const index : {&effect.subject, &effect.target, &effect.shown_object, &effect.direction_object, &effect.speaker, &effect.place_object, &effect.military_target}) remove_unknown(*index, script.selectors);

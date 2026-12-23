@@ -13,6 +13,8 @@ namespace app
 namespace
 {
 constexpr std::size_t max_voice_count = 24;
+// of what happens on the map; the rest is for what is meant for the player, such as the alarm
+constexpr std::size_t max_map_voice_count = 18;
 // the same sound isn't started again earlier, as many units often do the same at once
 constexpr uint64_t min_interval_ms = 90;
 constexpr uint64_t ms_between_attempts = 3000;
@@ -47,9 +49,9 @@ void SoundPlayer::set_volume(float new_volume)
 	if (device != 0) SDL_SetAudioDeviceGain(device, volume);
 }
 
-void SoundPlayer::play(uint32_t number, float gain)
+void SoundPlayer::play(uint32_t number, float gain, bool is_on_map)
 {
-	if (device == 0 || gain <= 0.01f || voices.size() >= max_voice_count) return;
+	if (device == 0 || gain <= 0.01f || voices.size() >= (is_on_map ? max_map_voice_count : max_voice_count)) return;
 	Sound* const sound = find(number);
 	const uint64_t now = SDL_GetTicks();
 	if (!sound || (sound->last_start != 0 && now < sound->last_start + min_interval_ms)) return;
@@ -137,7 +139,17 @@ std::optional<SoundPlayer::Sound> SoundPlayer::load(uint32_t number) const
 	if (entry == data.sounds.end()) return std::nullopt;
 	const formats::SsaArchive::Entry* const file = data.archive.find(entry->path);
 	if (!file) return std::nullopt;
-	std::optional<Sound> sound = decode(data.archive.read(*file));
+	std::vector<std::byte> bytes;
+	try
+	{
+		bytes = data.archive.read(*file);
+	}
+	catch (const std::exception& e)
+	{
+		std::fprintf(stderr, "%s: %s\n", file->name.c_str(), e.what());
+		return std::nullopt;
+	}
+	std::optional<Sound> sound = decode(bytes);
 	// the loudest ones have about 50
 	if (sound) sound->gain = std::min(float(entry->volume) / 50.0f, 1.2f);
 	return sound;

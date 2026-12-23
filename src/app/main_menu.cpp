@@ -160,6 +160,7 @@ bool MainMenu::open_campaign(std::size_t index)
 void MainMenu::open_briefing(std::size_t index)
 {
 	mission_index = index;
+	message.clear();
 	try
 	{
 		formats::Scenario scenario = campaign_files->read_scenario(campaigns[campaign_index].missions[index].match_name);
@@ -453,6 +454,7 @@ void MainMenu::draw_campaigns()
 	}
 	ImGui::PopFont();
 	ImGui::End();
+	draw_message();
 	if (new_campaign) open_campaign(*new_campaign);
 	else if (new_mission) open_briefing(*new_mission);
 }
@@ -532,6 +534,8 @@ void MainMenu::draw_civilization(ImVec2 center, ImVec2 size)
 void MainMenu::start_alone(bool is_demo)
 {
 	settings.is_demo = is_demo;
+	// it would never end
+	if (!settings.has_opponents()) set_teams(settings.players, Teams::None);
 	for (PlayerSettings& player : settings.players) player.kind = PlayerSettings::Kind::Computer;
 	screen = Screen::Loading;
 }

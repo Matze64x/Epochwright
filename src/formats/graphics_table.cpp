@@ -18,6 +18,7 @@ constexpr std::array<std::size_t, GraphicsEntry::action_count> animation_offsets
 constexpr std::size_t sound_offset = 48;
 constexpr std::size_t walking_sound_offset = 88;
 constexpr uint32_t max_animation_ms = 10000;
+constexpr uint32_t max_frame = 100000;
 constexpr uint32_t no_sound = 0xffffffff;
 
 std::optional<uint32_t> to_sound(uint32_t value)
@@ -37,7 +38,7 @@ GraphicsEntry::Animation read_animation(std::span<const std::byte> data)
 	const uint32_t pause_ms = reader.read_u32();
 	animation.action_frame = std::clamp(reader.read_u32(), animation.first_frame, std::max(animation.first_frame, animation.last_frame));
 	// a single frame is no animation, and what isn't in use has other values
-	if (animation.first_frame >= animation.last_frame || ms_per_frame == 0 || ms_per_frame > max_animation_ms) return {};
+	if (animation.first_frame >= animation.last_frame || ms_per_frame == 0 || ms_per_frame > max_animation_ms || animation.last_frame > max_frame) return {};
 	animation.seconds_per_frame = float(ms_per_frame) / 1000.0f;
 	animation.pause_seconds = float(pause_ms) / 1000.0f;
 	reader.read_u32();

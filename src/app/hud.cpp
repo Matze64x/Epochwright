@@ -785,6 +785,17 @@ void Hud::draw_tech_button(const State& state, uint32_t tech_index, ImVec2 corne
 		const sim::Entity& entity = state.world.get_entities()[id];
 		if (entity.type == first.type && entity.ticks_to_build == 0 && entity.queue.size() < state.world.get_entities()[best].queue.size()) best = id;
 	}
+	const std::span<const sim::Entity> entities = state.world.get_entities();
+	if (entities[best].queue.size() >= sim::max_queue_length)
+	{
+		actions.message = "The queue is full";
+		return;
+	}
+	if (!tech.type && std::ranges::any_of(entities, [&](const sim::Entity& entity) { return entity.is_alive && entity.player == state.player && std::ranges::contains(entity.queue, tech_index); }))
+	{
+		actions.message = "Another building is already working on it";
+		return;
+	}
 	const uint32_t population = tech.type ? rules.rules.types[*tech.type].population : 0;
 	if (population > 0 && state.world.get_players()[state.player].population + population > state.world.get_max_population(state.player)) actions.message = "The population limit is reached";
 	actions.commands.push_back(sim::TrainCommand{.player = state.player, .building = best, .tech = tech_index});

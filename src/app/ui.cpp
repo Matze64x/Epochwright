@@ -1,5 +1,7 @@
 #include "app/ui.hpp"
 
+#include <spdlog/spdlog.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -24,6 +26,7 @@ constexpr std::array<ImWchar, 7> text_ranges{0x20, 0x17f, 0x400, 0x45f, 0x2010, 
 constexpr std::array<ImWchar, 9> ranges_without_digits{0x20, 0x2f, 0x3a, 0x17f, 0x400, 0x45f, 0x2010, 0x2026, 0};
 constexpr std::array<ImWchar, 3> digit_ranges{0x30, 0x39, 0};
 constexpr float reference_height = 1080.0f;
+constexpr float min_reference_width = 1700.0f;
 constexpr float title_size = 34.0f;
 constexpr float text_size = 20.0f;
 constexpr float min_text_size = 13.0f;
@@ -134,7 +137,9 @@ Ui::Ui(const GameData& data, render::Renderer& renderer, const UiFonts& fonts, c
 
 float Ui::get_scale()
 {
-	return std::max(ImGui::GetIO().DisplaySize.y / reference_height, 0.5f);
+	// narrow ones, such as 4:3, need everything smaller
+	const ImVec2 size = ImGui::GetIO().DisplaySize;
+	return std::max(std::min(size.y / reference_height, size.x / min_reference_width), 0.5f);
 }
 
 std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index)
@@ -143,8 +148,16 @@ std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index
 	const auto found = images.find(key);
 	if (found != images.end()) return found->second;
 	std::optional<UiImage> image;
-	std::optional<formats::SstTexture> texture = formats::find_texture(data.archive, path);
-	if (!texture && more_images) texture = formats::find_texture(*more_images, path);
+	std::optional<formats::SstTexture> texture;
+	try
+	{
+		texture = formats::find_texture(data.archive, path);
+		if (!texture && more_images) texture = formats::find_texture(*more_images, path);
+	}
+	catch (const std::exception& e)
+	{
+		spdlog::warn("{}: {}", path, e.what());
+	}
 	if (texture)
 	{
 		formats::PixelImage pixels = std::move(texture->levels.at(0).at(index));

@@ -67,13 +67,14 @@ public:
 	// calls the function with the id of each block of strings and where it is
 	void visit_string_blocks(const std::function<void(uint32_t, std::size_t)>& visit) const
 	{
-		visit_entries(0, [&](uint32_t type, uint32_t blocks)
+		std::size_t count = 0;
+		visit_entries(0, count, [&](uint32_t type, uint32_t blocks)
 		{
 			if (type != string_resource_type) return;
-			visit_entries(blocks, [&](uint32_t block, uint32_t languages)
+			visit_entries(blocks, count, [&](uint32_t block, uint32_t languages)
 			{
 				// there is only one
-				visit_entries(languages, [&](uint32_t, uint32_t entry) { visit(block, to_offset(read_at(data, resources + entry).read_u32())); });
+				visit_entries(languages, count, [&](uint32_t, uint32_t entry) { visit(block, to_offset(read_at(data, resources + entry).read_u32())); });
 			});
 		});
 	}
@@ -89,6 +90,8 @@ private:
 	std::span<const std::byte> data;
 	std::vector<Section> sections;
 	std::size_t resources = 0;
+	// so that directories that refer to each other come to an end
+	static constexpr std::size_t max_entry_count = 100000;
 
 	std::size_t to_offset(uint32_t address) const
 	{
@@ -99,12 +102,13 @@ private:
 		throw FormatError("The library has an invalid address");
 	}
 
-	void visit_entries(uint32_t directory, const std::function<void(uint32_t, uint32_t)>& visit) const
+	void visit_entries(uint32_t directory, std::size_t& count, const std::function<void(uint32_t, uint32_t)>& visit) const
 	{
 		ByteReader reader = read_at(data, resources + (directory & ~is_directory) + 12);
 		const uint32_t entry_count = uint32_t(reader.read_u16()) + reader.read_u16();
 		for (uint32_t i = 0; i < entry_count; i++)
 		{
+			if (++count > max_entry_count) throw FormatError("The library has too many entries");
 			const uint32_t id = reader.read_u32();
 			const uint32_t target = reader.read_u32();
 			visit(id, target);

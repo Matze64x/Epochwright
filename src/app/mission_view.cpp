@@ -104,7 +104,17 @@ std::optional<std::vector<std::byte>> MissionView::find_sound(const std::string&
 	const formats::SsaArchive& archive = ui.get_data().archive;
 	for (const char* const extension : {"", ".wav", ".mp3"})
 	{
-		if (const formats::SsaArchive::Entry* const entry = archive.find("sounds/" + name + extension)) return archive.read(*entry);
+		const formats::SsaArchive::Entry* const entry = archive.find("sounds/" + name + extension);
+		if (!entry) continue;
+		try
+		{
+			return archive.read(*entry);
+		}
+		catch (const std::exception& e)
+		{
+			spdlog::warn("{}: {}", entry->name, e.what());
+			return std::nullopt;
+		}
 	}
 	return std::nullopt;
 }

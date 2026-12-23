@@ -8,7 +8,6 @@ namespace sim
 {
 namespace
 {
-constexpr std::size_t max_queue_length = 10;
 // the part of its hit points that a frenzy costs
 constexpr uint32_t frenzy_price = 4;
 constexpr uint32_t ticks_to_explode = 10 * ticks_per_second;

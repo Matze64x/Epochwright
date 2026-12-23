@@ -124,7 +124,17 @@ std::optional<std::vector<std::byte>> CampaignFiles::find_sound(std::string_view
 {
 	const std::string full_name = std::string(name) + (name.contains('.') ? "" : ".mp3");
 	const formats::SsaArchive::Entry* const entry = find_entry(archive, "sounds/", full_name);
-	return entry ? std::optional(archive.read(*entry)) : std::nullopt;
+	if (!entry) return std::nullopt;
+	try
+	{
+		return archive.read(*entry);
+	}
+	catch (const std::exception& e)
+	{
+		// the game goes on without it
+		spdlog::warn("{}: {}", entry->name, e.what());
+		return std::nullopt;
+	}
 }
 
 std::optional<formats::PixelImage> CampaignFiles::read_picture(const formats::SsaArchive::Entry& entry) const
@@ -176,8 +186,13 @@ void CampaignProgress::add(const std::string& match_name)
 	if (!won_missions.insert(match_name).second) return;
 	std::error_code error;
 	std::filesystem::create_directories(file.parent_path(), error);
-	std::ofstream stream(file, std::ios::trunc);
+	// the old ones survive if this fails
+	std::filesystem::path new_file = file;
+	new_file += ".new";
+	std::ofstream stream(new_file, std::ios::trunc);
 	for (const std::string& name : won_missions) stream << name << '\n';
-	if (!stream) spdlog::error("{} can't be written", file.string());
+	stream.close();
+	if (stream) std::filesystem::rename(new_file, file, error);
+	if (!stream || error) spdlog::error("{} can't be written", file.string());
 }
 } // namespace app

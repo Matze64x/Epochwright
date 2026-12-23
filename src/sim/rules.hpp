@@ -385,6 +385,8 @@ struct Research
 	std::optional<uint32_t> requirement;
 };
 
+// how much a building can have in its queue
+constexpr std::size_t max_queue_length = 10;
 // at markets
 constexpr uint32_t exchanged_amount = 100;
 constexpr uint32_t gold_per_sale = 70;

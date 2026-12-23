@@ -16,7 +16,7 @@ constexpr float max_silence = 20.0f;
 constexpr float max_visit = 5.0f;
 constexpr std::size_t max_peer_count = 16;
 // of one player; those of everybody together still fit into a message
-constexpr std::size_t max_waiting_commands = 1024;
+constexpr std::size_t max_waiting_commands = 256;
 constexpr std::size_t max_waiting_bytes = max_message_size / 16;
 // if this machine itself did something else, it isn't the others' fault
 constexpr float max_update_seconds = 0.25f;

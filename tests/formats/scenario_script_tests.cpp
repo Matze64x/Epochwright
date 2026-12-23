@@ -75,7 +75,8 @@ std::vector<std::byte> make_effect()
 	return data;
 }
 
-std::vector<std::byte> make_selector()
+// whether it has to be away from another one, which is counted from 1
+std::vector<std::byte> make_selector(uint32_t closeness_test, uint32_t close_to)
 {
 	std::vector<std::byte> data;
 	append_string(data, "the hero");
@@ -83,7 +84,7 @@ std::vector<std::byte> make_selector()
 	append_u8(data, 1);
 	append_values(data, {7, 0, 501, 0, 1, 2});
 	append_u8(data, 1);
-	append_values(data, {1, 2, 0, 0, 0, 0, 2, 2, 1, 16, 1, 1, 7, 1000, 7});
+	append_values(data, {1, closeness_test, 0, 0, 0, 0, 2, 2, close_to, 16, 1, 1, 7, 1000, 7});
 	append_u8(data, 0);
 	append_u32(data, 14);
 	return data;
@@ -100,14 +101,19 @@ std::vector<std::byte> make_area()
 	return data;
 }
 
-std::vector<std::byte> make_script(uint32_t condition = 1, uint32_t effect = 1)
+std::vector<std::byte> make_script(uint32_t condition = 1, uint32_t effect = 1, uint32_t second_closeness_test = 0)
 {
 	std::vector<std::byte> data;
-	for (const std::vector<std::byte>& entry : {make_trigger(condition, effect), make_condition(), make_effect(), make_selector(), make_area()})
+	for (const std::vector<std::byte>& entry : {make_trigger(condition, effect), make_condition(), make_effect()})
 	{
 		append_u32(data, 1);
 		append(data, entry);
 	}
+	append_u32(data, 2);
+	append(data, make_selector(2, 2));
+	append(data, make_selector(second_closeness_test, 1));
+	append_u32(data, 1);
+	append(data, make_area());
 	append_values(data, {0, 0});
 	append_values(data, {1, 1, 1, 1, 1, 0, 0});
 	for (const std::string_view text : {"", "a hint", "a history", "<NONE>", "Introduction", "Objectives: win", "Picture"}) append_string(data, text);
@@ -164,7 +170,7 @@ TEST_CASE("a script has triggers with conditions and effects")
 TEST_CASE("a script has selectors, areas and texts")
 {
 	const formats::ScenarioScript script = formats::read_scenario_script(make_script());
-	REQUIRE(script.selectors.size() == 1);
+	REQUIRE(script.selectors.size() == 2);
 	const formats::ScriptSelector& selector = script.selectors[0];
 	CHECK(selector.name == "the hero");
 	CHECK(selector.has_instances);
@@ -177,7 +183,7 @@ TEST_CASE("a script has selectors, areas and texts")
 	CHECK(selector.closeness_test == formats::ScriptTest::No);
 	CHECK(selector.area == 0u);
 	CHECK(selector.closeness == formats::ScriptSelector::Closeness::Near);
-	CHECK(selector.close_to == 0u);
+	CHECK(selector.close_to == 1u);
 	CHECK(selector.attribute == formats::ScriptUnitAttribute::IsComplete);
 
 	REQUIRE(script.areas.size() == 1);
@@ -204,6 +210,8 @@ TEST_CASE("an invalid script is rejected")
 	data.clear();
 	append_u32(data, 0xffffffff);
 	CHECK_THROWS_AS(formats::read_scenario_script(data), formats::FormatError);
+	// two that depend on each other
+	CHECK_THROWS_AS(formats::read_scenario_script(make_script(1, 1, 1)), formats::FormatError);
 	// a trigger that needs nothing
 	CHECK(formats::read_scenario_script(make_script(0, 1)).triggers[0].conditions.empty());
 }

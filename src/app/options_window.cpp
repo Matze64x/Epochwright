@@ -67,7 +67,7 @@ void OptionsWindow::draw()
 {
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(860.0f * scale, 780.0f * scale);
+	const ImVec2 size(860.0f * scale, (ui.shows_expansion_title() ? 845.0f : 780.0f) * scale);
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y / 2.0f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
 	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(25, 18, 10, 240));
@@ -279,6 +279,9 @@ void OptionsWindow::draw_sound(float field_x, float field_width)
 	};
 	draw_volume("Sound", sound_player);
 	draw_volume("Music", music_box);
+	if (!ui.shows_expansion_title()) return;
+	std::size_t title = *ui.shows_expansion_title() ? 1 : 0;
+	if (draw_choice("Main menu", title, {"Empire Earth", "The Art of Conquest"}, field_x, field_width)) ui.show_expansion_title(title == 1);
 }
 
 void OptionsWindow::draw_trial(ImVec2 size)

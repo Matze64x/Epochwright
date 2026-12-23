@@ -49,6 +49,8 @@ struct Settings
 	float music_volume = 0.6f;
 	// whether an installed program looks for newer versions and installs them
 	bool updates_automatically = true;
+	// whether the main menu looks like that of the expansion, if there is one
+	bool shows_expansion_title = true;
 	GraphicsSettings graphics;
 	KeyMap keys = get_usual_keys();
 

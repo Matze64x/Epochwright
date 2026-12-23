@@ -145,7 +145,7 @@ void MainMenu::draw_overlay()
 
 void MainMenu::draw_title()
 {
-	ui.draw_background(has_expansion ? "textures/bkg_title" : "textures/mainmenuback");
+	ui.draw_background(ui.shows_expansion_title().value_or(false) ? "textures/bkg_title" : "textures/mainmenuback");
 	const GameData& data = ui.get_data();
 	const float scale = Ui::get_scale();
 	const ImVec2 button(440.0f * scale, 92.0f * scale);

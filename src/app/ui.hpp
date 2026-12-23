@@ -59,6 +59,9 @@ public:
 	std::optional<UiImage> find_image(const std::string& path, std::size_t index = 0);
 	// where it looks for what the game doesn't have
 	void add_images(const std::filesystem::path& archive) { more_images.emplace(archive); }
+	// which main menu the player wants; none if there is only one
+	std::optional<bool> shows_expansion_title() const { return expansion_title; }
+	void show_expansion_title(bool is_shown) { expansion_title = is_shown; }
 	// has to be called while something is drawn, in every frame
 	void show_pointer(Pointer new_pointer) { pointer.show(new_pointer, get_scale()); }
 	// one of the pictures that fill the screen, which are cut into 3 x 4 parts
@@ -73,6 +76,7 @@ public:
 private:
 	const KeyBindings& keys;
 	std::optional<formats::SsaArchive> more_images;
+	std::optional<bool> expansion_title;
 	const GameData& data;
 	render::Renderer& renderer;
 	UiFonts fonts;

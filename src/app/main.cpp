@@ -289,6 +289,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	std::optional<app::SkirmishSettings> skirmish_settings = continuation.skirmish_settings;
 	const std::optional<std::filesystem::path> expansion = app::find_expansion(data.game_directory);
 	const bool has_expansion = expansion.has_value();
+	if (has_expansion) ui.show_expansion_title(settings.shows_expansion_title);
 	// the title screen is the same whichever game is loaded
 	if (expansion && data.version == formats::GameVersion::Original) ui.add_images(*expansion / "Data" / "data.ssa");
 	const auto show_menu = [&]
@@ -382,6 +383,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	}
 	if (uses_graphics_settings(options)) new_settings.graphics = display.get_settings();
 	if (uses_own_keys(options)) new_settings.keys = keys.get_map();
+	new_settings.shows_expansion_title = ui.shows_expansion_title().value_or(settings.shows_expansion_title);
 	if (updates) new_settings.updates_automatically = updates->is_automatic();
 	if (new_settings != settings) save_settings(new_settings, options);
 	return result;

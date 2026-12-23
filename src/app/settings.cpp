@@ -21,6 +21,7 @@ constexpr std::string_view fullscreen_prefix = "fullscreen=";
 constexpr std::string_view window_size_prefix = "window_size=";
 constexpr std::string_view fullscreen_size_prefix = "fullscreen_size=";
 constexpr std::string_view shadows_prefix = "shadows=";
+constexpr std::string_view title_prefix = "title=";
 constexpr std::string_view antialiasing_prefix = "antialiasing=";
 constexpr std::string_view frame_limit_prefix = "frame_limit=";
 // followed by KeyActionInfo::id; the value is one key or two of them
@@ -78,6 +79,7 @@ Settings load_settings(const std::filesystem::path& path)
 		else if (line.starts_with(sound_volume_prefix)) read_volume(std::string_view(line).substr(sound_volume_prefix.size()), settings.sound_volume);
 		else if (line.starts_with(music_volume_prefix)) read_volume(std::string_view(line).substr(music_volume_prefix.size()), settings.music_volume);
 		else if (line.starts_with(updates_prefix)) settings.updates_automatically = line.substr(updates_prefix.size()) != "off";
+		else if (line.starts_with(title_prefix)) settings.shows_expansion_title = line.substr(title_prefix.size()) != "original";
 		else if (line.starts_with(fullscreen_prefix)) settings.graphics.is_fullscreen = line.substr(fullscreen_prefix.size()) == "on";
 		else if (line.starts_with(window_size_prefix)) settings.graphics.window_size = read_size(std::string_view(line).substr(window_size_prefix.size())).value_or(settings.graphics.window_size);
 		else if (line.starts_with(fullscreen_size_prefix)) settings.graphics.fullscreen_size = read_size(std::string_view(line).substr(fullscreen_size_prefix.size()));
@@ -106,6 +108,7 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	std::ofstream file(path);
 	if (settings.game_directory) file << game_directory_prefix << settings.game_directory->string() << '\n';
 	file << sound_volume_prefix << settings.sound_volume << '\n' << music_volume_prefix << settings.music_volume << '\n' << updates_prefix << (settings.updates_automatically ? "automatic" : "off") << '\n';
+	file << title_prefix << (settings.shows_expansion_title ? "expansion" : "original") << '\n';
 	const GraphicsSettings& graphics = settings.graphics;
 	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';
 	if (graphics.fullscreen_size) file << fullscreen_size_prefix << graphics.fullscreen_size->width << 'x' << graphics.fullscreen_size->height << '\n';

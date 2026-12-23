@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -130,7 +131,7 @@ TEST_CASE("units stay at their level until they are upgraded, however late")
 			if (tech.advances_epoch()) continue;
 			// all of them are out of date from epoch 3 on
 			tech.last_epoch = 2;
-			tech.is_kept = true;
+			tech.kept_until = 5;
 		}
 		const EntityId building = add_entity(setup, barracks, at(10, 10), 1);
 		World world(setup);
@@ -145,7 +146,41 @@ TEST_CASE("units stay at their level until they are upgraded, however late")
 		run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = upgrade_to_maceman}}, 42);
 		run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = upgrade_to_swordsman}}, 42);
 		CHECK(find_available(world, 1) == std::vector<uint32_t>{train_swordsman, advance});
+		// nothing comes after it
+		run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = advance}}, 3);
+		REQUIRE(world.get_players()[1].epoch == 6);
+		CHECK(find_available(world, 1) == std::vector<uint32_t>{advance});
 	}
+}
+
+TEST_CASE("buildings catch up if a later upgrade is done first")
+{
+	sim::Setup setup = make_advanced_game();
+	sim::EntityType tower{.size = 1, .is_obstacle = true, .hit_points = 100, .is_building = true};
+	const uint32_t first = uint32_t(setup.rules.types.size());
+	for (uint32_t i = 0; i < 5; i++)
+	{
+		tower.hit_points += 100;
+		setup.rules.types.push_back(tower);
+	}
+	const uint32_t first_tech = uint32_t(setup.rules.techs.size());
+	const auto add_tech = [&](std::optional<uint32_t> type, const std::vector<sim::Upgrade>& upgrades) { setup.rules.techs.push_back({.type = type, .costs = {}, .ticks = 1, .first_epoch = upgrades.empty() ? 0u : 1u, .last_epoch = 9, .producers = {barracks}, .upgrades = upgrades}); };
+	// three towers, and walls that only exist from the second upgrade on
+	for (uint32_t i = 0; i < 5; i++) add_tech(first + i, {});
+	add_tech(std::nullopt, {{.old_type = first, .new_type = first + 1}});
+	add_tech(std::nullopt, {{.old_type = first + 3, .new_type = first + 4}, {.old_type = first + 1, .new_type = first + 2}});
+	const EntityId building = add_entity(setup, barracks, at(10, 10), 1);
+	const EntityId old_tower = add_entity(setup, first, at(5, 5), 1);
+	const EntityId wall = add_entity(setup, first + 3, at(7, 5), 1);
+	World world(setup);
+	run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = advance}}, 3);
+	run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = first_tech + 6}}, 3);
+	CHECK(world.get_entities()[old_tower].type == first + 2);
+	CHECK(world.get_entities()[old_tower].hit_points == 400);
+	CHECK(world.get_entities()[wall].type == first + 4);
+	const std::vector<uint32_t> available = find_available(world, 1);
+	CHECK_FALSE(std::ranges::find(available, first_tech + 5) != available.end());
+	CHECK(std::ranges::find(available, first_tech + 2) != available.end());
 }
 
 TEST_CASE("upgraded units stay hurt and improved")

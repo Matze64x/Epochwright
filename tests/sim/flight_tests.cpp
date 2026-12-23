@@ -317,3 +317,23 @@ TEST_CASE("a plane uses all of its fuel, and crashes without a hangar")
 		CHECK(!get(world, aircraft).is_alive);
 	}
 }
+
+TEST_CASE("aircraft don't push each other away in flight")
+{
+	sim::Setup setup = make_empty_setup(60);
+	const uint32_t helicopter = uint32_t(setup.rules.types.size());
+	setup.rules.types.push_back({.medium = sim::Medium::Air, .speed = sim::Fixed::from_ratio(1, 5), .turn_rate = sim::Fixed::from_int(4), .radius = sim::Fixed::from_int(1), .hit_points = 100});
+	const EntityId first = add_entity(setup, helicopter, at(10, 30));
+	const EntityId second = add_entity(setup, helicopter, at(50, 30));
+	World world(setup);
+	world.tick({{sim::MoveCommand{.player = 1, .entities = {first}, .target = at(50, 30)}, sim::MoveCommand{.player = 1, .entities = {second}, .target = at(10, 30)}}});
+	bool is_straight = true;
+	for (int i = 0; i < 150; i++)
+	{
+		world.tick({});
+		is_straight = is_straight && world.get_entities()[first].position.y == at(0, 30).y && world.get_entities()[second].position.y == at(0, 30).y;
+	}
+	CHECK(is_straight);
+	// they have passed each other
+	CHECK(world.get_entities()[first].position.x > world.get_entities()[second].position.x);
+}

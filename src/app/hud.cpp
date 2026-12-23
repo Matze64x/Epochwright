@@ -5,6 +5,9 @@
 #include <cstdlib>
 #include <format>
 #include <map>
+#include <ranges>
+#include <span>
+#include <utility>
 #include <string_view>
 
 #include "app/map_assets.hpp"
@@ -519,67 +522,155 @@ bool Hud::is_own_upgrade(const State& state, uint32_t tech) const
 	return is_upgrade(tech) && std::ranges::contains(rules.rules.techs[tech].upgrades, state.world.get_entities()[state.selection[0]].type, &sim::Upgrade::old_type);
 }
 
+namespace
+{
+// what stands together in the menu of buildings; the first ones are in the upper row
+enum class BuildingGroup
+{
+	Town,
+	Knowledge,
+	Wonders,
+	Army,
+	Fleet,
+	Defense,
+	Special
+};
+constexpr BuildingGroup first_military_group = BuildingGroup::Army;
+
+BuildingGroup find_building_group(const sim::Rules& rules, uint32_t type_index)
+{
+	const sim::EntityType& type = rules.types[type_index];
+	const auto trains = [&](const auto& condition) { return std::ranges::any_of(rules.techs, [&](const sim::Tech& tech) { return tech.type && std::ranges::contains(tech.producers, type_index) && condition(rules.types[*tech.type]); }); };
+	if (type.is_wonder) return BuildingGroup::Wonders;
+	if (type.skills.ability != sim::Ability::None && !std::ranges::contains(type.accepts, true)) return BuildingGroup::Special;
+	if (type.medium == sim::Medium::Water || type.hangar_capacity > 0) return BuildingGroup::Fleet;
+	if (type.is_house || type.is_market || type.resource || type.ticks_per_food > 0 || std::ranges::contains(type.accepts, true)) return BuildingGroup::Town;
+	if (type.damage > 0 || type.converts || type.is_wall || type.is_gate) return BuildingGroup::Defense;
+	if (trains([](const sim::EntityType& unit) { return unit.medium != sim::Medium::Land; })) return BuildingGroup::Fleet;
+	if (trains([](const sim::EntityType& unit) { return unit.damage > 0 && !unit.converts && !unit.is_worker; })) return BuildingGroup::Army;
+	return BuildingGroup::Knowledge;
+}
+} // namespace
+
 void Hud::draw_production(const State& state, Actions& actions)
 {
 	if (state.selection.empty()) return;
 	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
 	if (first.player != state.player || first.ticks_to_build > 0) return;
+	const sim::Rules& world_rules = state.world.get_rules();
 	struct Column
 	{
 		uint32_t tech;
 		std::optional<uint32_t> upgrade;
+		BuildingGroup group = BuildingGroup::Army;
 	};
 	std::vector<Column> columns;
 	std::vector<uint32_t> others;
+	bool has_buildings = false;
 	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
 	{
 		const sim::Tech& tech = rules.rules.techs[i];
 		if (!state.world.is_available(state.player, tech, first.type) || is_own_upgrade(state, i)) continue;
-		if (tech.type) columns.push_back({.tech = i, .upgrade = std::nullopt});
-		else others.push_back(i);
-	}
-	std::ranges::stable_sort(columns, {}, [&](const Column& column) { return rules.get_place(column.tech); });
-	for (const uint32_t tech : others)
-	{
-		const auto column = std::ranges::find_if(columns, [&](const Column& c)
+		if (!tech.type)
 		{
-			const std::optional<uint32_t>& type = rules.rules.techs[c.tech].type;
-			return type && !c.upgrade && std::ranges::contains(rules.rules.techs[tech].upgrades, *type, &sim::Upgrade::old_type);
-		});
-		if (column != columns.end()) column->upgrade = tech;
-		else columns.push_back({.tech = tech, .upgrade = std::nullopt});
+			others.push_back(i);
+			continue;
+		}
+		const bool is_building = world_rules.types[*tech.type].is_building;
+		has_buildings = has_buildings || is_building;
+		columns.push_back({.tech = i, .upgrade = std::nullopt, .group = is_building ? find_building_group(world_rules, *tech.type) : BuildingGroup::Army});
 	}
-	if (columns.empty()) return;
+	std::ranges::stable_sort(columns, {}, [&](const Column& column) { return std::pair(column.group, rules.get_place(column.tech)); });
+	// what upgrades one of the units is above it, and everything else at the right of the screen
+	std::erase_if(others, [&](uint32_t tech)
+	{
+		const auto column = std::ranges::find_if(columns, [&](const Column& c) { return !c.upgrade && std::ranges::contains(rules.rules.techs[tech].upgrades, *rules.rules.techs[c.tech].type, &sim::Upgrade::old_type); });
+		if (column == columns.end() || has_buildings) return false;
+		column->upgrade = tech;
+		return true;
+	});
+	if (columns.empty() && others.empty()) return;
 
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const float margin = 14.0f * scale;
 	const float gap = 6.0f * scale;
-	// smaller if there are many, and in more than one line only if that isn't enough
-	const auto count_per_line = [&](float icon) { return std::size_t(std::max((screen.x - 2.0f * margin - gap) / (icon + gap), 1.0f)); };
+	const float bottom = top - 8.0f * scale;
+	const ImU32 background = IM_COL32(20, 15, 10, 170);
+	float right_width = 0.0f;
+	if (!others.empty())
+	{
+		constexpr std::size_t max_per_line = 7;
+		const float icon = 54.0f * scale;
+		const std::size_t line_count = (others.size() + max_per_line - 1) / max_per_line;
+		const std::size_t line_length = (others.size() + line_count - 1) / line_count;
+		const ImVec2 size(float(line_length) * (icon + gap) + gap, float(line_count) * (icon + gap) + gap);
+		const ImVec2 start(screen.x - margin - size.x, bottom - size.y);
+		right_width = size.x + margin;
+		top = std::min(top, start.y);
+		begin_window("research", start, size);
+		ImGui::GetWindowDrawList()->AddRectFilled(start, ImVec2(start.x + size.x, start.y + size.y), background, 6.0f * scale);
+		for (std::size_t i = 0; i < others.size(); i++) draw_tech_button(state, others[i], ImVec2(start.x + gap + float(i % line_length) * (icon + gap), start.y + gap + float(i / line_length) * (icon + gap)), icon, actions);
+		ImGui::End();
+	}
+	if (columns.empty()) return;
+
+	// Buildings have a line for the town and one for the army. Units have more than one only if they don't fit.
+	const float max_width = screen.x - 2.0f * margin - right_width;
+	const auto split = [&](float icon)
+	{
+		std::vector<std::span<const Column>> lines;
+		const std::size_t line_length = std::size_t(std::max((max_width - gap) / (icon + gap), 1.0f));
+		std::span<const Column> rest = columns;
+		while (!rest.empty())
+		{
+			std::size_t count = std::min(line_length, rest.size());
+			if (has_buildings && rest[0].group < first_military_group) count = std::size_t(std::ranges::find_if(rest, [](const Column& column) { return column.group >= first_military_group; }) - rest.begin());
+			else if (has_buildings) count = rest.size();
+			lines.push_back(rest.first(count));
+			rest = rest.subspan(count);
+		}
+		return lines;
+	};
+	// with some room between the groups
+	const float group_gap = 16.0f * scale;
+	const auto get_width = [&](std::span<const Column> line, float icon)
+	{
+		float width = gap;
+		for (std::size_t i = 0; i < line.size(); i++) width += icon + gap + (i > 0 && line[i].group != line[i - 1].group ? group_gap : 0.0f);
+		return width;
+	};
+	const auto get_widest = [&](float icon) { return std::ranges::max(split(icon) | std::views::transform([&](std::span<const Column> line) { return get_width(line, icon); })); };
 	float icon = 58.0f * scale;
-	while (icon > 46.0f * scale && columns.size() > count_per_line(icon)) icon -= scale;
-	if (columns.size() > count_per_line(icon)) icon = 54.0f * scale;
-	const std::size_t line_length = std::min(count_per_line(icon), columns.size());
+	const float smallest_icon = (has_buildings ? 34.0f : 46.0f) * scale;
+	while (icon > smallest_icon && (get_widest(icon) > max_width || (!has_buildings && split(icon).size() > 1))) icon -= scale;
+	if (!has_buildings && split(icon).size() > 1) icon = 54.0f * scale;
+	const std::vector<std::span<const Column>> lines = split(icon);
 	const float upgrade_icon = std::round(icon * 0.8f);
-	const auto has_upgrades = [&](std::size_t line) { return std::ranges::any_of(std::span(columns).subspan(line * line_length, std::min(line_length, columns.size() - line * line_length)), [](const Column& c) { return c.upgrade.has_value(); }); };
-	const std::size_t line_count = (columns.size() + line_length - 1) / line_length;
+	const auto has_upgrades = [](std::span<const Column> line) { return std::ranges::any_of(line, [](const Column& column) { return column.upgrade.has_value(); }); };
 	float height = gap;
-	for (std::size_t line = 0; line < line_count; line++) height += icon + gap + (has_upgrades(line) ? upgrade_icon + gap : 0.0f);
-	const ImVec2 size(float(line_length) * (icon + gap) + gap, height);
-	const ImVec2 start(margin, top - height - 8.0f * scale);
-	top = start.y;
+	for (const std::span<const Column> line : lines) height += icon + gap + (has_upgrades(line) ? upgrade_icon + gap : 0.0f);
+	const ImVec2 size(get_widest(icon), height);
+	const ImVec2 start(margin, bottom - height);
+	top = std::min(top, start.y);
 	begin_window("production", start, size);
-	ImGui::GetWindowDrawList()->AddRectFilled(start, ImVec2(start.x + size.x, start.y + size.y), IM_COL32(20, 15, 10, 170), 6.0f * scale);
+	ImGui::GetWindowDrawList()->AddRectFilled(start, ImVec2(start.x + size.x, start.y + size.y), background, 6.0f * scale);
 	float y = start.y + gap;
-	for (std::size_t line = 0; line < line_count; line++)
+	for (const std::span<const Column> line : lines)
 	{
 		const float icon_y = y + (has_upgrades(line) ? upgrade_icon + gap : 0.0f);
-		for (std::size_t i = line * line_length; i < std::min((line + 1) * line_length, columns.size()); i++)
+		float x = start.x + gap;
+		for (std::size_t i = 0; i < line.size(); i++)
 		{
-			const float x = start.x + gap + float(i % line_length) * (icon + gap);
-			if (columns[i].upgrade) draw_tech_button(state, *columns[i].upgrade, ImVec2(x + (icon - upgrade_icon) / 2.0f, y), upgrade_icon, actions);
-			draw_tech_button(state, columns[i].tech, ImVec2(x, icon_y), icon, actions);
+			if (i > 0 && line[i].group != line[i - 1].group)
+			{
+				const float middle = x + (group_gap - gap) / 2.0f;
+				ImGui::GetWindowDrawList()->AddLine(ImVec2(middle, icon_y + icon * 0.15f), ImVec2(middle, icon_y + icon * 0.85f), IM_COL32(170, 140, 90, 150), 2.0f * scale);
+				x += group_gap;
+			}
+			if (line[i].upgrade) draw_tech_button(state, *line[i].upgrade, ImVec2(x + (icon - upgrade_icon) / 2.0f, y), upgrade_icon, actions);
+			draw_tech_button(state, line[i].tech, ImVec2(x, icon_y), icon, actions);
+			x += icon + gap;
 		}
 		y = icon_y + icon + gap;
 	}
@@ -862,6 +953,8 @@ std::string Hud::find_picture(std::optional<uint32_t> type, uint32_t epoch, std:
 {
 	// gates have the button of the wall
 	if (type && rules.rules.types[*type].is_gate) return "textures/but_gate";
+	// its own button has no picture
+	if (type && rules.rules.types[*type].ticks_per_food > 0) return "textures/but_farm_15t";
 	const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;
 	const std::optional<uint32_t> new_button = type ? find_new_button(*type, epoch) : std::nullopt;
 	if (const std::optional<uint32_t> id = new_button ? new_button : usual_button)

@@ -568,11 +568,33 @@ void GameRules::replace_old_versions(const GameData& data)
 		rules.techs.push_back(std::move(upgrade));
 		techs.push_back(techs[*new_tech]);
 	}
+	// The last epoch of whatever a unit can become. Cavalry has no successor in later epochs, for example, so it isn't there anymore.
+	const auto get_end_of_line = [&](uint32_t first_type)
+	{
+		uint32_t end = 0;
+		std::set<uint32_t> visited;
+		std::vector<uint32_t> line{first_type};
+		while (!line.empty())
+		{
+			const uint32_t type = line.back();
+			line.pop_back();
+			if (rules.types[type].is_building || !visited.insert(type).second) continue;
+			for (const sim::Tech& tech : rules.techs)
+			{
+				if (tech.type == type) end = std::max(end, tech.last_epoch);
+			}
+			for (const auto& [new_type, old_type] : predecessors)
+			{
+				if (old_type == type) line.push_back(new_type);
+			}
+		}
+		return end;
+	};
 	// they are only upgraded by the player, however late
 	for (sim::Tech& tech : rules.techs)
 	{
-		const auto is_in_line = [&](uint32_t type) { return !rules.types[type].is_building && (predecessors.contains(type) || std::ranges::contains(predecessors, type, &std::pair<const uint32_t, uint32_t>::second)); };
-		tech.is_kept = tech.type ? is_in_line(*tech.type) : std::ranges::any_of(tech.upgrades, [&](const sim::Upgrade& upgrade) { return is_in_line(upgrade.new_type); });
+		if (tech.type) tech.kept_until = get_end_of_line(*tech.type);
+		for (const sim::Upgrade& upgrade : tech.upgrades) tech.kept_until = std::max(tech.kept_until, get_end_of_line(upgrade.new_type));
 	}
 }
 

@@ -264,7 +264,14 @@ void World::separate_entities()
 	{
 		const Entity& entity = entities[id];
 		const EntityType& type = get_type(entity);
+		// what flies passes above or below others, and only waits next to them
+		const auto ignores_others = [&](const Entity& flyer) { return type.medium == Medium::Air && (type.is_plane || flyer.is_moving); };
 		Vec2 push;
+		if (ignores_others(entity))
+		{
+			pushes[id] = push;
+			continue;
+		}
 		const int64_t cell_x = entity.position.x.floor();
 		const int64_t cell_y = entity.position.y.floor();
 		for (int64_t y = std::max<int64_t>(cell_y - reach, 0); y <= std::min(cell_y + reach, last); y++)
@@ -275,7 +282,7 @@ void World::separate_entities()
 				{
 					const Entity& other = entities[other_id];
 					const EntityType& other_type = get_type(other);
-					if (other_id == id || other_type.medium != type.medium) continue;
+					if (other_id == id || other_type.medium != type.medium || other_type.is_plane || ignores_others(other)) continue;
 					// those that work close together don't mind
 					if (!entity.is_moving && !other.is_moving && (is_working(entity) || is_working(other))) continue;
 					const Vec2 offset = entity.position - other.position;

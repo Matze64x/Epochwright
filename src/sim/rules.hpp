@@ -329,8 +329,9 @@ struct Tech
 	// it is available from the first to the last of these epochs
 	uint32_t first_epoch = 0;
 	uint32_t last_epoch = 0;
-	// Whoever could already use it in the game keeps it after its last epoch. So units stay as they are until their player upgrades them.
-	bool is_kept = false;
+	// Whoever could already use it in the game keeps it until this epoch, if it is later than the last one. So units stay as they are
+	// until their player upgrades them, but only as long as there is something to upgrade them to.
+	uint32_t kept_until = 0;
 	// the types that offer it
 	std::vector<uint32_t> producers;
 	// Until a player has done them, only the old types are available, and afterwards only the new ones.

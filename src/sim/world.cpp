@@ -89,7 +89,7 @@ uint64_t hash_setup(const Setup& setup)
 		hash.add(tech.type ? uint64_t(*tech.type) + 1 : 0);
 		for (const uint32_t cost : tech.costs) hash.add(cost);
 		for (const uint32_t value : {tech.ticks, tech.first_epoch, tech.last_epoch}) hash.add(value);
-		hash.add(tech.is_kept);
+		hash.add(tech.kept_until);
 		// only if there are any, so that games without them stay the same
 		if (tech.power || tech.replacing_power)
 		{
@@ -399,7 +399,20 @@ uint32_t World::get_current_type(PlayerId player, uint32_t type) const
 void World::do_upgrades(PlayerId player_id, const Tech& tech)
 {
 	Player& player = players[player_id];
+	std::vector<Upgrade> upgrades;
 	for (const Upgrade& upgrade : tech.upgrades)
+	{
+		// One tech upgrades walls, towers and gates, and may be done before an earlier one. Then those that are still older catch up.
+		std::vector<Upgrade> chain{upgrade};
+		while (rules.types[upgrade.old_type].is_building)
+		{
+			const std::optional<uint32_t> older = old_types[chain.back().old_type];
+			if (!older || player.upgraded_types.contains(*older)) break;
+			chain.push_back({.old_type = *older, .new_type = chain.back().old_type});
+		}
+		upgrades.insert(upgrades.end(), chain.rbegin(), chain.rend());
+	}
+	for (const Upgrade& upgrade : upgrades)
 	{
 		player.upgraded_types.emplace(upgrade.old_type, upgrade.new_type);
 		// the new ones are as good as the old ones were
@@ -542,7 +555,7 @@ bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_ty
 {
 	if (!is_for(player, tech)) return false;
 	const uint32_t epoch = players[player].epoch;
-	const bool is_outdated = epoch > tech.last_epoch && !(tech.is_kept && players[player].first_epoch <= tech.last_epoch);
+	const bool is_outdated = epoch > tech.last_epoch && !(epoch <= tech.kept_until && players[player].first_epoch <= tech.last_epoch);
 	if (epoch < tech.first_epoch || is_outdated || !std::ranges::contains(tech.producers, producer_type)) return false;
 	const std::map<uint32_t, uint32_t>& upgraded_types = players[player].upgraded_types;
 	const auto is_current = [&](uint32_t type) { return !upgraded_types.contains(type) && (!old_types[type] || upgraded_types.contains(*old_types[type])); };

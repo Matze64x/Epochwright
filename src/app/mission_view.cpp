@@ -63,7 +63,7 @@ float turn(float from, float to, float part)
 }
 } // namespace
 
-MissionView::MissionView(Ui& ui, SoundPlayer& sound_player, formats::ScenarioScript new_script, std::optional<CampaignFiles> new_files, std::vector<std::string> new_player_names, sim::PlayerId player) : ui(ui), sound_player(sound_player), script(std::move(new_script)), files(std::move(new_files)), player_names(std::move(new_player_names)), player(player)
+MissionView::MissionView(Ui& ui, SoundPlayer& sound_player, formats::ScenarioScript new_script, std::optional<CampaignFiles> new_files, sim::PlayerId player) : ui(ui), sound_player(sound_player), script(std::move(new_script)), files(std::move(new_files)), player(player)
 {}
 
 MissionView::~MissionView()
@@ -390,46 +390,7 @@ void MissionView::draw_text(const char* title, const std::string& text)
 }
 
 // how the others think of the player, and what they can be given
-void MissionView::draw_diplomacy(const sim::World& world, std::vector<sim::Command>& commands)
-{
-	constexpr uint32_t amount = 100;
-	const float scale = Ui::get_scale();
-	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	bool is_open = true;
-	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.42f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-	if (ImGui::Begin("Diplomacy", &is_open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize))
-	{
-		ImGui::TextUnformatted("A click on a resource gives 100 of it.");
-		const float icon_size = 34.0f * scale;
-		for (std::size_t i = 1; i < world.get_players().size(); i++)
-		{
-			const sim::PlayerId other = sim::PlayerId(i);
-			const bool has_anything = std::ranges::any_of(world.get_entities(), [&](const sim::Entity& entity) { return entity.is_alive && entity.player == other && world.get_type(entity).hit_points > 0; });
-			if (other == player || !has_anything) continue;
-			ImGui::PushID(int(i));
-			const bool attacks = world.are_enemies(other, player);
-			const bool is_attacked = world.are_enemies(player, other);
-			ImGui::AlignTextToFramePadding();
-			ImGui::TextColored(attacks ? ImVec4(1.0f, 0.5f, 0.4f, 1.0f) : is_attacked ? ImVec4(1.0f, 0.85f, 0.5f, 1.0f) : ImVec4(0.6f, 1.0f, 0.6f, 1.0f), "%s: %s", get_player_name(i).c_str(), attacks ? "enemy" : is_attacked ? "neutral" : "ally");
-			for (std::size_t resource = 0; resource < sim::resource_count; resource++)
-			{
-				ImGui::SameLine(resource == 0 ? 420.0f * scale : 0.0f);
-				ImGui::PushID(int(resource));
-				ImGui::BeginDisabled(world.get_players()[player].resources[resource] < amount);
-				const std::optional<UiImage> icon = ui.find_resource_icon(resource);
-				const bool is_pressed = icon ? ImGui::ImageButton("give", icon->texture, ImVec2(icon_size * 1.5f, icon_size), icon->first, icon->second) : ImGui::Button("100");
-				if (is_pressed) commands.push_back(sim::TributeCommand{.player = player, .receiver = other, .resource = uint32_t(resource), .amount = amount});
-				ImGui::EndDisabled();
-				ImGui::PopID();
-			}
-			ImGui::PopID();
-		}
-	}
-	ImGui::End();
-	if (!is_open) window = Window::None;
-}
-
-void MissionView::draw_windows(const sim::World& world, float top, std::vector<sim::Command>& commands)
+void MissionView::draw_windows(float top)
 {
 	if (cinematic) return;
 	const float scale = Ui::get_scale();
@@ -458,7 +419,7 @@ void MissionView::draw_windows(const sim::World& world, float top, std::vector<s
 		};
 		add_button("Hints", Window::Hints, !script.hints.empty());
 		add_button("History", Window::History, !script.history.empty());
-		add_button("Diplomacy", Window::Diplomacy, true);
+		if (ImGui::Button("Diplomacy")) wants_diplomacy = true;
 	}
 	else if (has_new_objective) ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "There is a new one");
 	ImGui::End();
@@ -468,7 +429,6 @@ void MissionView::draw_windows(const sim::World& world, float top, std::vector<s
 	case Window::None: break;
 	case Window::Hints: draw_text("Hints", script.hints); break;
 	case Window::History: draw_text("History", script.history); break;
-	case Window::Diplomacy: draw_diplomacy(world, commands); break;
 	}
 	ImGui::PopFont();
 }

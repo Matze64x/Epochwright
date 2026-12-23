@@ -201,6 +201,17 @@ void Hud::draw_resources(const State& state, Actions& actions)
 		list->AddRectFilled(ImVec2(x, 8.0f * scale), ImVec2(x + size.x, 8.0f * scale + size.y), ImGui::IsItemHovered() ? IM_COL32(140, 88, 22, 255) : IM_COL32(115, 68, 14, 245), 4.0f);
 		list->AddText(ImVec2(x + 12.0f * scale, text_y), text_color, text.c_str());
 	}
+	if (state.world.get_players().size() > 2)
+	{
+		x += 122.0f * scale;
+		const char* const label = "Players";
+		const ImVec2 size(ImGui::CalcTextSize(label).x + 24.0f * scale, height - 14.0f * scale);
+		ImGui::SetCursorScreenPos(ImVec2(x, 8.0f * scale));
+		if (ImGui::InvisibleButton("players", size)) actions.wants_diplomacy = true;
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Who plays, and giving resources to allies%s", describe_key(KeyAction::Diplomacy).c_str());
+		list->AddRectFilled(ImVec2(x, 8.0f * scale), ImVec2(x + size.x, 8.0f * scale + size.y), ImGui::IsItemHovered() ? IM_COL32(140, 88, 22, 255) : IM_COL32(70, 48, 22, 245), 4.0f);
+		list->AddText(ImVec2(x + 12.0f * scale, text_y), text_color, label);
+	}
 	const uint64_t seconds = state.world.get_tick_count() / uint64_t(sim::ticks_per_second);
 	const std::optional<uint32_t> civilization = state.player < state.civilizations.size() ? state.civilizations[state.player] : std::nullopt;
 	const std::string text = std::format("{}{}   {}:{:02}{}", civilization ? rules.civilizations[*civilization].name + "   " : "", ui.get_data().get_epoch_name(player.epoch), seconds / 60, seconds % 60, state.is_paused ? "   paused" : state.speed > 1 ? std::format("   {}x", state.speed) : "");
@@ -243,7 +254,7 @@ void Hud::draw_wonders(const State& state)
 		const ImVec2 margin(12.0f * Ui::get_scale(), 4.0f * Ui::get_scale());
 		const ImVec2 text_size = ImGui::CalcTextSize(text.c_str());
 		list->AddRectFilled(ImVec2(x - margin.x, y - margin.y), ImVec2(x + text_size.x + margin.x, y + text_size.y + margin.y), IM_COL32(18, 14, 10, 225), 5.0f);
-		list->AddText(ImVec2(x, y), to_color(glm::mix(get_player_color(ui.get_data(), uint32_t(i)), glm::vec3(1.0f), 0.72f)), text.c_str());
+		list->AddText(ImVec2(x, y), to_color(glm::mix(get_player_color(ui.get_data(), state.colors, uint32_t(i)), glm::vec3(1.0f), 0.72f)), text.c_str());
 		y += text_size.y + 3.0f * margin.y;
 	}
 }
@@ -284,7 +295,7 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 		if (!entity.is_on_map() || entity.player == 0 || !state.fog.is_visible(id)) continue;
 		const ImVec2 center = to_screen(to_vec2(entity.position));
 		const float radius = state.world.get_type(entity).is_building ? dot * 1.5f : dot;
-		list->AddRectFilled(ImVec2(center.x - radius, center.y - radius), ImVec2(center.x + radius, center.y + radius), to_color(get_player_color(ui.get_data(), entity.player)));
+		list->AddRectFilled(ImVec2(center.x - radius, center.y - radius), ImVec2(center.x + radius, center.y + radius), to_color(get_player_color(ui.get_data(), state.colors, entity.player)));
 	}
 	list->PushClipRect(position, end, true);
 	for (const glm::vec2 mark : state.marks)

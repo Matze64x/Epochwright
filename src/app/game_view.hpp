@@ -21,6 +21,7 @@
 #include "app/map_assets.hpp"
 #include "app/match.hpp"
 #include "app/mission_view.hpp"
+#include "app/diplomacy_window.hpp"
 #include "app/music_box.hpp"
 #include "app/options_window.hpp"
 #include "app/rts_camera.hpp"
@@ -101,6 +102,8 @@ private:
 	BattleEffects effects;
 	Hud hud;
 	CheatWindow cheats;
+	DiplomacyWindow diplomacy;
+	std::vector<std::string> player_names;
 	FogOfWar fog;
 	SoundPlayer& sound_player;
 	MusicBox& music_box;

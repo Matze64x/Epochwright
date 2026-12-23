@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <utility>
 
 #include <glm/glm.hpp>
@@ -20,7 +21,8 @@ render::TerrainAsset load_terrain(const GameData& data, formats::TerrainMap map)
 // where the scenario puts its model
 glm::mat4 get_transform(const formats::MapObject& object, const formats::TerrainMap& map);
 
-glm::vec3 get_player_color(const GameData& data, uint32_t player);
+// colors by player, in GameData::colors
+glm::vec3 get_player_color(const GameData& data, std::span<const uint32_t> colors, uint32_t player);
 
 // Loads the models of the game's objects when they are first needed.
 class ModelLibrary

@@ -170,6 +170,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	effects(ui.get_data(), models, renderer, game.get_world()),
 	hud(ui, rules, terrain, renderer),
 	cheats(ui, rules),
+	diplomacy(ui),
 	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog, match.human.has_value()),
 	sound_player(sound_player),
 	music_box(music_box),
@@ -183,9 +184,13 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	is_space = is_in_space(terrain);
 	if (match.script)
 	{
-		std::vector<std::string> names;
-		for (const formats::ScenarioPlayer& player : match.scenario.players) names.push_back(player.name);
-		mission.emplace(ui, sound_player, *match.scenario.script, std::move(start.campaign_files), std::move(names), get_player());
+		for (const formats::ScenarioPlayer& player : match.scenario.players) player_names.push_back(player.name);
+		mission.emplace(ui, sound_player, *match.scenario.script, std::move(start.campaign_files), get_player());
+	}
+	player_names.resize(match.players.size());
+	for (std::size_t i = 0; i < player_names.size(); i++)
+	{
+		if (player_names[i].empty()) player_names[i] = std::format("Player {}", i);
 	}
 	renderer.set_terrain(load_terrain(ui.get_data(), terrain));
 	camera.show_all();
@@ -235,11 +240,12 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		else if (cheats.get_creation()) cheats.stop_creating();
 		else if (saved_games.is_open()) saved_games.close();
 		else if (options.is_open()) options.go_back();
-		else if (mission && !is_menu_open && mission->close_window()) {}
+		else if (!is_menu_open && ((mission && mission->close_window()) || diplomacy.close())) {}
 		else is_menu_open = !is_menu_open;
 		selection_start.reset();
 	}
 	if (mission && keys.was_pressed(KeyAction::Objectives)) mission->toggle_objectives();
+	if (keys.was_pressed(KeyAction::Diplomacy)) diplomacy.toggle();
 	if (is_watching())
 	{
 		stop_placing();
@@ -1084,7 +1090,7 @@ void GameView::update_instances(float seconds)
 		render::ModelInstance instance{
 			.model_index = *model,
 			.transform = glm::mat4(1.0f),
-			.player_color = get_player_color(ui.get_data(), entity.player),
+			.player_color = get_player_color(ui.get_data(), match.colors, entity.player),
 			// one's own hidden ones look like shadows
 			.brightness = fog.get_brightness(entity.position) * (entity.is_hidden ? 0.45f : 1.0f),
 			.layer = type.speed > sim::Fixed() && entity.player != 0 ? render::ModelLayer::Unit : type.is_building && (type.is_obstacle || type.is_gate) ? render::ModelLayer::Building : render::ModelLayer::Normal
@@ -1463,7 +1469,7 @@ void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits, uint32_t 
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
 	// red all over, as somebody's color may be red as well
 	const glm::vec3 tint = fits ? glm::vec3(1.0f) : glm::vec3(1.6f, 0.3f, 0.25f);
-	const glm::vec3 player_color = get_player_color(ui.get_data(), get_player());
+	const glm::vec3 player_color = get_player_color(ui.get_data(), match.colors, get_player());
 	const glm::vec3 color = fits ? player_color : glm::vec3(1.0f, 0.15f, 0.1f);
 	if (const std::optional<uint32_t> model = models.find(type, look, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(glm::rotate(transform, glm::radians(angle), glm::vec3(0.0f, 0.0f, 1.0f)), glm::vec3(ui.get_data().objects[type].scale)), .player_color = player_color, .tint = tint});
 	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(get_world().get_rules().types[type].size > 0 ? float(get_world().get_rules().types[type].size) * building_ring_size : 0.5f)), .player_color = color});
@@ -1679,7 +1685,7 @@ void GameView::draw_overlay()
 	{
 		for (const MissionView::Flare& flare : mission->get_flares()) marks.push_back(flare.position);
 	}
-	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations, .names = mission ? &mission->get_names() : nullptr, .marks = marks, .seconds = elapsed_seconds};
+	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations, .colors = match.colors, .names = mission ? &mission->get_names() : nullptr, .marks = marks, .seconds = elapsed_seconds};
 	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
 	for (std::size_t i = 0; i < corners.size(); i++) state.visible_ground[i] = find_ground(corners[i]).value_or(glm::vec2(0.0f));
 	Hud::Actions actions = hud.draw(state);
@@ -1694,8 +1700,11 @@ void GameView::draw_overlay()
 	if (mission)
 	{
 		mission->draw_scene(get_world(), hud_top);
-		mission->draw_windows(get_world(), hud_top, pending_commands);
+		mission->draw_windows(hud_top);
+		if (mission->takes_diplomacy()) diplomacy.toggle();
 	}
+	if (actions.wants_diplomacy) diplomacy.toggle();
+	diplomacy.draw({.world = get_world(), .player = get_player(), .names = player_names, .colors = match.colors, .civilizations = match.civilizations, .rules = rules, .is_mission = mission.has_value(), .can_give = !start.replay && match.human.has_value()}, pending_commands);
 	CheatWindow::Actions cheat_actions = cheats.draw(get_world(), get_player(), fog.is_enabled());
 	for (sim::Command& command : cheat_actions.commands) pending_commands.push_back(std::move(command));
 	if (cheat_actions.reveals_map) fog.disable();

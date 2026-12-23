@@ -43,7 +43,7 @@ public:
 	};
 
 	// the files are none if they can't be read; then the voices are missing
-	MissionView(Ui& ui, SoundPlayer& sound_player, formats::ScenarioScript script, std::optional<CampaignFiles> files, std::vector<std::string> player_names, sim::PlayerId player);
+	MissionView(Ui& ui, SoundPlayer& sound_player, formats::ScenarioScript script, std::optional<CampaignFiles> files, sim::PlayerId player);
 	~MissionView();
 	MissionView(const MissionView&) = delete;
 	MissionView& operator=(const MissionView&) = delete;
@@ -63,8 +63,10 @@ public:
 
 	// Behind the interface. The top is where the resources end.
 	void draw_scene(const sim::World& world, float top);
-	// the objectives and what belongs to them; adds what the player gives to others
-	void draw_windows(const sim::World& world, float top, std::vector<sim::Command>& commands);
+	// the objectives and what belongs to them
+	void draw_windows(float top);
+	// that the window with the players is to be opened or closed, once
+	bool takes_diplomacy() { return std::exchange(wants_diplomacy, false); }
 	void toggle_objectives() { are_objectives_shown = !are_objectives_shown; }
 	// that a cinematic has ended, once
 	bool take_end() { return std::exchange(has_ended, false); }
@@ -95,15 +97,13 @@ private:
 	{
 		None,
 		Hints,
-		History,
-		Diplomacy
+		History
 	};
 
 	Ui& ui;
 	SoundPlayer& sound_player;
 	formats::ScenarioScript script;
 	std::optional<CampaignFiles> files;
-	std::vector<std::string> player_names;
 	sim::PlayerId player;
 	std::size_t event_count = 0;
 	bool cinematic = false;
@@ -133,6 +133,7 @@ private:
 	bool are_objectives_shown = true;
 	bool has_new_objective = false;
 	Window window = Window::None;
+	bool wants_diplomacy = false;
 
 	void show_text(const formats::ScriptEffect& effect, const sim::World& world, const std::vector<sim::EntityId>& subjects, bool is_watched);
 	void move_camera(const formats::ScriptEffect& effect, const sim::World& world, RtsCamera& camera, bool is_watched);
@@ -140,10 +141,8 @@ private:
 	void play_sound(const std::string& name);
 	std::optional<std::vector<std::byte>> find_sound(const std::string& name) const;
 	std::string get_name(const sim::World& world, sim::EntityId id) const;
-	std::string get_player_name(std::size_t index) const { return index < player_names.size() && !player_names[index].empty() ? player_names[index] : "Player " + std::to_string(index); }
 	std::optional<glm::vec2> find_place(const sim::World& world, std::optional<uint32_t> area, std::optional<uint32_t> selector) const;
 	void draw_line(float top) const;
 	void draw_text(const char* title, const std::string& text);
-	void draw_diplomacy(const sim::World& world, std::vector<sim::Command>& commands);
 };
 } // namespace app

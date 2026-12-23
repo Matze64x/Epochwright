@@ -21,15 +21,36 @@ inline constexpr std::string_view skirmish_prefix = "skirmish:";
 // and those of missions, followed by the version of the game, the name of the campaign's file and that of the scenario
 inline constexpr std::string_view mission_prefix = "mission:";
 
+constexpr uint32_t max_player_count = 8;
+// what players can choose from, the first ones of GameData::colors
+constexpr uint32_t player_color_count = 16;
+
+struct PlayerSettings
+{
+	// of the computer, if it plays
+	ai::Difficulty difficulty = ai::Difficulty::Normal;
+	uint32_t color = 0;
+	// from 1; those with the same one are allies
+	uint32_t team = 1;
+
+	bool operator==(const PlayerSettings&) const = default;
+};
+using AllPlayerSettings = std::array<PlayerSettings, max_player_count>;
+
+// usual ways to make teams
 enum class Teams : uint32_t
 {
 	None,
 	Two,
-	// against the human
+	// against the first player
 	AllAgainstOne
 };
 
 constexpr std::array<const char*, 3> teams_names{"Everyone for themselves", "Two teams", "All against you"};
+
+void set_teams(AllPlayerSettings& players, Teams teams);
+// each with a color of its own, and without allies
+AllPlayerSettings make_usual_players(ai::Difficulty difficulty = ai::Difficulty::Normal);
 
 // SkirmishSettings::civilization; higher values are those of the game
 constexpr uint32_t no_civilizations = 0;
@@ -46,13 +67,16 @@ struct SkirmishSettings
 	// in starting_resources
 	uint32_t resources = 0;
 	uint32_t epoch = 0;
-	ai::Difficulty difficulty = ai::Difficulty::Normal;
-	Teams teams = Teams::None;
+	// only as many as play; the first one is the human
+	AllPlayerSettings players = make_usual_players();
 	// no human player, to watch
 	bool is_demo = false;
 	bool has_fog = true;
 	// of the human; the computer players get random ones, unless nobody has any
 	uint32_t civilization = no_civilizations;
+
+	// otherwise nobody would have to be beaten
+	bool has_opponents() const;
 };
 
 // everything that a game starts with
@@ -68,6 +92,8 @@ struct Match
 	bool has_fog = true;
 	// by player, in GameRules::civilizations
 	std::vector<std::optional<uint32_t>> civilizations;
+	// by player, in GameData::colors; that of nature doesn't matter
+	std::vector<uint32_t> colors;
 	// only for missions
 	std::optional<sim::Script> script;
 };

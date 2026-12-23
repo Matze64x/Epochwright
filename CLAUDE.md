@@ -41,7 +41,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/render`: owns the window and draws the frames. The sun's direction is in both `light_common.slang` and `shadow_map.cpp`. Only this and `src/app` may use vkte.
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
-  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
+  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion; three more per player are difficulty, color and team), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
   mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation,
   `mission_view` shows what it says (camera, dialogues, objectives), and `campaigns` finds the campaigns and keeps which missions are won. Missions need
   `GameRules` of their own, which have what only scenarios use. `--simulate` with a mission lists what of its script isn't supported, and its effects in order, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
@@ -90,7 +90,7 @@ To see how the computer plays without watching, let it play against itself; the 
 ./build/release/src/app/epochwright --simulate 1800 --map skirmish:1,0,70,2,0,0,1,1
 ```
 
-F2 opens the cheats in a game (`cheat_window`): resources, epochs, and any unit or building for any player. They are commands, so replays
+F4 shows who plays, and gives resources to allies (`diplomacy_window`). F2 opens the cheats in a game (`cheat_window`): resources, epochs, and any unit or building for any player. They are commands, so replays
 and saved games contain them.
 
 `--window <width>,<height>` opens a window of another size, to check that everything still reads well.

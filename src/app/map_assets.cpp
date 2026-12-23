@@ -142,10 +142,10 @@ glm::mat4 get_transform(const formats::MapObject& object, const formats::Terrain
 	return glm::transpose(glm::mat4(glm::vec4(rows[0], rows[1], rows[2], rows[3]), glm::vec4(rows[4], rows[5], rows[6], rows[7]), glm::vec4(rows[8], rows[9], rows[10], rows[11]), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)));
 }
 
-glm::vec3 get_player_color(const GameData& data, uint32_t player)
+glm::vec3 get_player_color(const GameData& data, std::span<const uint32_t> colors, uint32_t player)
 {
-	if (player == 0 || player > data.colors.size()) return glm::vec3(1.0f);
-	const std::array<float, 3>& color = data.colors[player - 1].color;
+	if (player == 0 || player >= colors.size() || colors[player] >= data.colors.size()) return glm::vec3(1.0f);
+	const std::array<float, 3>& color = data.colors[colors[player]].color;
 	return glm::vec3(color[0], color[1], color[2]);
 }
 

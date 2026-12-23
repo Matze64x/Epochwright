@@ -21,6 +21,7 @@ enum class KeyAction : uint8_t
 	Fullscreen,
 	Cheats,
 	Objectives,
+	Diplomacy,
 	SkipCinematic,
 	DebugWindow,
 	MoveUp,

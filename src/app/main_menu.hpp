@@ -92,6 +92,7 @@ private:
 	void draw_installation();
 	void draw_updates();
 	void draw_skirmish();
+	void draw_players(ImVec2 center, ImVec2 size);
 	void draw_civilization(ImVec2 center, ImVec2 size);
 	void draw_load();
 	void draw_campaigns();

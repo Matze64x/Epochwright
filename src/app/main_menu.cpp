@@ -5,10 +5,12 @@
 #include <cstdint>
 #include <format>
 #include <random>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
+#include "app/map_assets.hpp"
 #include "app/product.hpp"
 
 namespace app
@@ -41,6 +43,15 @@ struct MapSize
 	uint32_t side_length;
 };
 constexpr std::array<MapSize, 5> map_sizes{{{29700, "Tiny", 50}, {29701, "Small", 70}, {29702, "Medium", 90}, {29703, "Large", 120}, {29704, "Huge", 150}}};
+
+// "Player 2 (Red)" in the table
+std::string get_color_name(const GameData& data, uint32_t index)
+{
+	const std::string& name = data.colors.at(index).name;
+	const std::size_t start = name.find('(');
+	const std::size_t end = name.find(')', start);
+	return start == std::string::npos || end == std::string::npos ? name : name.substr(start + 1, end - start - 1);
+}
 
 void begin_window(const char* name, ImVec2 center, ImVec2 size)
 {
@@ -498,21 +509,128 @@ void MainMenu::draw_civilization(ImVec2 center, ImVec2 size)
 	ImGui::End();
 }
 
+// difficulty, color and team of everyone
+void MainMenu::draw_players(ImVec2 center, ImVec2 size)
+{
+	const GameData& data = ui.get_data();
+	const float scale = Ui::get_scale();
+	const float margin = 30.0f * scale;
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
+	begin_window("players", center, size);
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(margin, 26.0f * scale));
+	ImGui::TextUnformatted("Players");
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f * scale, 6.0f * scale));
+	ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(70, 52, 30, 230));
+	ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(110, 80, 40, 255));
+	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(145, 105, 52, 255));
+	ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(120, 85, 40, 255));
+	ImGui::PushStyleColor(ImGuiCol_PopupBg, IM_COL32(40, 30, 18, 250));
+	const float row_height = 52.0f * scale;
+	const float swatch = 36.0f * scale;
+	const float column_gap = 12.0f * scale;
+	const float first_field = margin + swatch + 150.0f * scale;
+	const float field_width = (size.x - first_field - margin - 2.0f * column_gap) / 3.0f;
+	const auto get_color = [&](uint32_t index)
+	{
+		const glm::vec3 color = get_player_color(data, std::array{0u, index}, 1);
+		return ImVec4(color.x, color.y, color.z, 1.0f);
+	};
+	constexpr ImGuiColorEditFlags swatch_flags = ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop;
+	const std::span<PlayerSettings> players = std::span(settings.players).first(settings.map.player_count);
+	for (uint32_t i = 0; i < players.size(); i++)
+	{
+		PlayerSettings& player = players[i];
+		const float y = 96.0f * scale + float(i) * row_height;
+		const auto start_field = [&](uint32_t column)
+		{
+			ImGui::SetCursorPos(ImVec2(first_field + float(column) * (field_width + column_gap), y));
+			ImGui::SetNextItemWidth(field_width);
+		};
+		ImGui::PushID(int(i));
+		ImGui::SetCursorPos(ImVec2(margin, y));
+		ImGui::ColorButton("swatch", get_color(player.color), swatch_flags, ImVec2(swatch, swatch));
+		ImGui::SetCursorPos(ImVec2(margin + swatch + column_gap, y));
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(i == 0 ? "You" : std::format("Player {}", i + 1).c_str());
+		start_field(0);
+		const auto get_difficulty = [&](uint32_t difficulty) { return data.get_text(difficulty_texts[difficulty], "?"); };
+		if (i > 0 && ImGui::BeginCombo("##difficulty", get_difficulty(uint32_t(player.difficulty)).c_str()))
+		{
+			for (uint32_t j = 0; j < difficulty_texts.size(); j++)
+			{
+				if (ImGui::Selectable(get_difficulty(j).c_str(), j == uint32_t(player.difficulty))) player.difficulty = ai::Difficulty(j);
+			}
+			ImGui::EndCombo();
+		}
+		start_field(1);
+		if (ImGui::BeginCombo("##color", get_color_name(data, player.color).c_str(), ImGuiComboFlags_HeightLargest))
+		{
+			for (uint32_t j = 0; j < player_color_count; j++)
+			{
+				ImGui::PushID(int(j));
+				ImGui::ColorButton("choice", get_color(j), swatch_flags | ImGuiColorEditFlags_NoInputs, ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
+				ImGui::SameLine();
+				if (ImGui::Selectable(get_color_name(data, j).c_str(), j == player.color))
+				{
+					// whoever has it gets this one's
+					const auto owner = std::ranges::find(settings.players, j, &PlayerSettings::color);
+					if (owner != settings.players.end()) owner->color = player.color;
+					player.color = j;
+				}
+				ImGui::PopID();
+			}
+			ImGui::EndCombo();
+		}
+		start_field(2);
+		if (ImGui::BeginCombo("##team", std::format("Team {}", player.team).c_str()))
+		{
+			for (uint32_t j = 1; j <= max_player_count; j++)
+			{
+				if (ImGui::Selectable(std::format("Team {}", j).c_str(), j == player.team)) player.team = j;
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::PopID();
+	}
+	ImGui::SetCursorPos(ImVec2(margin, 104.0f * scale + float(players.size()) * row_height));
+	for (std::size_t i = 0; i < teams_names.size(); i++)
+	{
+		if (i > 0) ImGui::SameLine(0.0f, column_gap);
+		if (ImGui::Button(teams_names[i])) set_teams(settings.players, Teams(i));
+	}
+	if (!settings.has_opponents())
+	{
+		ImGui::SameLine(0.0f, column_gap);
+		ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f), "You need an opponent");
+	}
+	ImGui::PopStyleColor(5);
+	ImGui::PopStyleVar();
+	ImGui::PopFont();
+	ImGui::End();
+}
+
 void MainMenu::draw_skirmish()
 {
 	ui.draw_background("textures/singleplayer");
 	const GameData& data = ui.get_data();
 	const float scale = Ui::get_scale();
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(860.0f * scale, (has_expansion ? 975.0f : 910.0f) * scale);
-	ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	const ImVec2 size(860.0f * scale, 975.0f * scale);
+	// the players are next to the settings, and below them what the civilization is good at
+	const float gap = 20.0f * scale;
+	const float width = std::min(960.0f * scale, screen_size.x - size.x - 3.0f * gap);
+	const ImVec2 center((screen_size.x - width - gap) / 2.0f, screen_size.y / 2.0f);
+	const float right_x = center.x + (size.x + width) / 2.0f + gap;
+	const float top = center.y - size.y / 2.0f;
+	const float players_height = settings.civilization >= first_civilization ? (190.0f + 52.0f * float(settings.map.player_count)) * scale : size.y;
+	draw_players(ImVec2(right_x, top + players_height / 2.0f), ImVec2(width, players_height));
 	if (settings.civilization >= first_civilization)
 	{
-		// next to the settings
-		const float gap = 20.0f * scale;
-		const float width = std::min(720.0f * scale, screen_size.x - size.x - 3.0f * gap);
-		center.x = (screen_size.x - width - gap) / 2.0f;
-		draw_civilization(ImVec2(center.x + (size.x + width) / 2.0f + gap, center.y), ImVec2(width, size.y));
+		const float height = size.y - players_height - gap;
+		draw_civilization(ImVec2(right_x, top + size.y - height / 2.0f), ImVec2(width, height));
 	}
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
 	begin_window("skirmish", center, size);
@@ -559,7 +677,7 @@ void MainMenu::draw_skirmish()
 	draw_choice(data.get_text(map_size_text, "Map Size"), map_size, uint32_t(map_sizes.size()), [&](uint32_t i) { return data.get_text(map_sizes[i].text, map_sizes[i].fallback); });
 	settings.map.side_length = map_sizes[map_size].side_length;
 	uint32_t opponents = settings.map.player_count - 2;
-	draw_choice("Opponents", opponents, 7, [](uint32_t i) { return std::to_string(i + 1); });
+	draw_choice("Other players", opponents, 7, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;
 	draw_choice("Civilization", settings.civilization, first_civilization + uint32_t(rules.civilizations.size()), [&](uint32_t i)
 	{
@@ -568,12 +686,6 @@ void MainMenu::draw_skirmish()
 		const GameCivilization& civilization = rules.civilizations[i - first_civilization];
 		return std::format("{} ({})", civilization.name, civilization.period);
 	});
-	uint32_t teams = uint32_t(settings.teams);
-	draw_choice("Teams", teams, uint32_t(teams_names.size()), [](uint32_t i) { return std::string(teams_names[i]); });
-	settings.teams = Teams(teams);
-	uint32_t difficulty = uint32_t(settings.difficulty);
-	draw_choice(data.get_text(difficulty_text, "Difficulty Level"), difficulty, uint32_t(difficulty_texts.size()), [&](uint32_t i) { return data.get_text(difficulty_texts[i], "?"); });
-	settings.difficulty = ai::Difficulty(difficulty);
 	draw_choice(data.get_text(resources_text, "Resources"), settings.resources, uint32_t(starting_resources.size()), [&](uint32_t i) { return data.get_text(starting_resources_texts[i], starting_resources[i].name); });
 	if (settings.map.kind == MapKind::Space)
 	{
@@ -600,7 +712,7 @@ void MainMenu::draw_skirmish()
 	ImGui::SetCursorPos(ImVec2(label_x, size.y - button.y - 30.0f * scale));
 	if (ui.draw_button(data.get_text(cancel_text, "Cancel").c_str(), button)) screen = Screen::Title;
 	ImGui::SameLine(size.x - button.x - label_x);
-	if (ui.draw_button(data.get_text(start_text, "Start Game").c_str(), button))
+	if (ui.draw_button(data.get_text(start_text, "Start Game").c_str(), button, settings.has_opponents()))
 	{
 		settings.is_demo = false;
 		screen = Screen::Loading;

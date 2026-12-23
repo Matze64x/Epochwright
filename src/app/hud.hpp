@@ -38,6 +38,8 @@ public:
 		bool is_paused;
 		// by player, in GameRules::civilizations
 		std::span<const std::optional<uint32_t>> civilizations;
+		// by player, in GameData::colors
+		std::span<const uint32_t> colors;
 		// of those that have one of their own
 		const std::map<sim::EntityId, std::string>* names = nullptr;
 		// places that are to be noticed on the small map, in cells
@@ -57,6 +59,8 @@ public:
 		std::optional<glm::vec2> order_target;
 		std::vector<sim::EntityId> selected_entities;
 		bool wants_idle_worker = false;
+		// opens or closes the window with the players
+		bool wants_diplomacy = false;
 		// why a click did nothing
 		std::optional<std::string> message;
 	};

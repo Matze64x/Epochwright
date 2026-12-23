@@ -28,7 +28,6 @@ vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 {
 	vkte::EngineSettings engine_settings;
 	engine_settings.shader_root_dir = settings.shader_directory.empty() ? ENGINE_SHADER_DIR : settings.shader_directory;
-	if (!settings.shader_directory.empty()) engine_settings.bundled_shader_dir = settings.shader_directory + "/vkte";
 	engine_settings.window_title = settings.window_title;
 	engine_settings.window_width = settings.window_width;
 	engine_settings.window_height = settings.window_height;

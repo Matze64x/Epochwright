@@ -1,6 +1,21 @@
 ; What CPack's script for Inno Setup doesn't have: updates that the program starts itself, with /UPDATE=1 (src/update). They wait for
 ; its end, and start it again with /RESTARTPROGRAM=1. The names of the mutexes are also in src/update/system_windows.cpp.
 
+; up to 0.1.7, the program compiled its shaders itself
+[InstallDelete]
+Type: files; Name: "{app}\slang-compiler.dll"
+Type: files; Name: "{app}\slang-glslang.dll"
+Type: files; Name: "{app}\shaders\*.slang"
+Type: filesandordirs; Name: "{app}\shaders\vkte"
+Type: files; Name: "{app}\licenses\Slang.txt"
+Type: files; Name: "{app}\licenses\cmark-gfm.txt"
+Type: files; Name: "{app}\licenses\glslang.txt"
+Type: files; Name: "{app}\licenses\SPIRV-Headers.txt"
+Type: files; Name: "{app}\licenses\SPIRV-Tools.txt"
+Type: files; Name: "{app}\licenses\LZ4.txt"
+Type: files; Name: "{app}\licenses\miniz.txt"
+Type: files; Name: "{app}\licenses\unordered_dense.txt"
+
 [Code]
 var
   InstallingMutex: THandle;

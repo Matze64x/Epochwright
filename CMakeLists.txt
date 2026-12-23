@@ -42,6 +42,8 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang
 endif()
 
 set(ENABLE_VKTE_LOGGING ON CACHE BOOL "Enable vkte logging")
+# cmake/shaders.cmake does it
+set(VKTE_SLANG OFF CACHE BOOL "Compile shaders with Slang at runtime instead of loading their SPIR-V" FORCE)
 add_subdirectory(dependencies/vkTurboEngine)
 
 include(FetchContent)
@@ -51,6 +53,7 @@ FetchContent_Declare(glm
 	SYSTEM
 )
 FetchContent_MakeAvailable(glm)
+include(cmake/shaders.cmake)
 
 # warnings and sanitizers for the engine's own targets, not for the dependencies
 add_library(engine_options INTERFACE)

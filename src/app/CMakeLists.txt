@@ -97,17 +97,13 @@ if (MSVC)
 endif()
 if (ENGINE_SANITIZE AND NOT MSVC)
 	target_sources(engine PRIVATE sanitizer_support.cpp)
-	target_compile_definitions(engine PRIVATE ENGINE_SLANG_OPTIMIZER_PATH="$<TARGET_FILE:slang-glslang>")
-	target_link_libraries(engine PRIVATE ${CMAKE_DL_LIBS})
-	# a loaded library is only found by name if it carries one, which CMake leaves out for this kind
-	target_link_options(slang-glslang PRIVATE LINKER:-soname,$<TARGET_FILE_NAME:slang-glslang>)
 endif()
 
-# vkte is static, but its dependencies may come as DLLs; Slang loads slang-glslang at runtime, so it is not among them
+# vkte is static, but its dependencies may come as DLLs
 if (WIN32)
 	add_custom_command(
 		TARGET engine POST_BUILD
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:engine> $<TARGET_FILE:slang-glslang> $<TARGET_FILE_DIR:engine>
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:engine> $<TARGET_FILE_DIR:engine>
 		COMMAND_EXPAND_LISTS
 	)
 endif()

@@ -18,7 +18,7 @@ add_library(render STATIC
 target_include_directories(render PUBLIC "${PROJECT_SOURCE_DIR}/src")
 # as system headers, so that the engine's warnings don't apply to them
 target_link_libraries(render PUBLIC formats glm::glm vkte PRIVATE engine_options)
-target_compile_definitions(render PRIVATE ENGINE_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+target_compile_definitions(render PRIVATE ENGINE_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}/shaders")
+compile_shaders(render_shaders "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+add_dependencies(render render_shaders)
 set_target_properties(vkte PROPERTIES SYSTEM ON)
-# Slang loads this library at runtime, so nothing links it
-add_dependencies(render slang-glslang)

@@ -7,8 +7,7 @@ set(ENGINE_COMPONENT engine)
 
 # next to the program instead of in the system
 set_target_properties(engine PROPERTIES INSTALL_RPATH "$ORIGIN")
-# Slang loads slang-glslang at runtime
-install(TARGETS engine SDL3-shared slang slang-glslang
+install(TARGETS engine SDL3-shared
 	RUNTIME DESTINATION . COMPONENT ${ENGINE_COMPONENT}
 	LIBRARY DESTINATION . COMPONENT ${ENGINE_COMPONENT} NAMELINK_SKIP
 	ARCHIVE DESTINATION lib COMPONENT engine_development EXCLUDE_FROM_ALL
@@ -21,14 +20,12 @@ if (MSVC)
 endif()
 
 set(VKTE_DIR "${PROJECT_SOURCE_DIR}/dependencies/vkTurboEngine")
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/src/render/shaders/" DESTINATION shaders COMPONENT ${ENGINE_COMPONENT} FILES_MATCHING PATTERN "*.slang")
-install(DIRECTORY "${VKTE_DIR}/shaders/vkte/" DESTINATION shaders/vkte COMPONENT ${ENGINE_COMPONENT} FILES_MATCHING PATTERN "*.slang")
+install(DIRECTORY "${PROJECT_BINARY_DIR}/src/render/shaders/" DESTINATION shaders COMPONENT ${ENGINE_COMPONENT} FILES_MATCHING PATTERN "*.spv")
 
 # of everything that is part of the program or its libraries
 function(install_license name file)
 	install(FILES "${file}" DESTINATION licenses RENAME "${name}.txt" COMPONENT ${ENGINE_COMPONENT})
 endfunction()
-set(SLANG_EXTERNAL_DIR "${VKTE_DIR}/dependencies/slang/external")
 install_license(SDL "${VKTE_DIR}/dependencies/SDL3/LICENSE.txt")
 install_license("Dear ImGui" "${VKTE_DIR}/dependencies/imgui/LICENSE.txt")
 install_license(spdlog "${VKTE_DIR}/dependencies/spdlog/LICENSE")
@@ -39,14 +36,6 @@ install_license("Vulkan Headers (Apache 2.0)" "${VKTE_DIR}/dependencies/Vulkan_H
 install_license("Vulkan Headers (MIT)" "${VKTE_DIR}/dependencies/Vulkan_Headers/LICENSES/MIT.txt")
 install_license(GLM "${glm_SOURCE_DIR}/copying.txt")
 install_license(dr_libs "${dr_libs_SOURCE_DIR}/LICENSE")
-install_license(Slang "${VKTE_DIR}/dependencies/slang/LICENSE")
-install_license(cmark-gfm "${SLANG_EXTERNAL_DIR}/cmark/COPYING")
-install_license(glslang "${SLANG_EXTERNAL_DIR}/glslang/LICENSE.txt")
-install_license("SPIRV-Headers" "${SLANG_EXTERNAL_DIR}/spirv-headers/LICENSE")
-install_license("SPIRV-Tools" "${SLANG_EXTERNAL_DIR}/spirv-tools/LICENSE")
-install_license(LZ4 "${SLANG_EXTERNAL_DIR}/lz4/LICENSE")
-install_license(miniz "${SLANG_EXTERNAL_DIR}/miniz/LICENSE")
-install_license(unordered_dense "${SLANG_EXTERNAL_DIR}/unordered_dense/LICENSE")
 
 configure_file("${CMAKE_CURRENT_LIST_DIR}/readme.txt.in" "${PROJECT_BINARY_DIR}/package/readme.txt" @ONLY NEWLINE_STYLE WIN32)
 install(FILES "${PROJECT_BINARY_DIR}/package/readme.txt" DESTINATION . COMPONENT ${ENGINE_COMPONENT})

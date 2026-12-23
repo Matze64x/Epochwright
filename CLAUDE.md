@@ -62,7 +62,8 @@ cmake --preset release && cmake --build --preset release
 ctest --preset debug
 ```
 
-The first build compiles Slang and takes several minutes; later ones are fast. To check rendering without watching:
+The build downloads Slang's released compiler and makes SPIR-V of the shaders with it (`cmake/shaders.cmake`), which is all that the
+program loads; vkte's own way, compiling them at runtime, is turned off (`VKTE_SLANG`). To check rendering without watching:
 
 ```sh
 ./build/debug/src/app/epochwright --validation --frames 60 --screenshot .claude/scratchpad/frame.ppm \
@@ -91,7 +92,7 @@ interface; add `--mute`, and `--user-data <directory>` to stay out of the user's
 
 `cmake --workflow --preset package` tests and makes the installer and the zip in `build/release/package` (`cmake/packaging.cmake`). What
 the program needs at runtime has to be installed there, licenses of new libraries included. An installed program finds its shaders
-in `shaders` next to it, one that was only built uses those in the sources. Never change `AppId`, by which updates are recognized.
+in `shaders` next to it, one that was only built uses those in its build directory. Never change `AppId`, by which updates are recognized.
 
 Always run the app with a timeout (`timeout -k 5 40 ...`). Present with mailbox, not FIFO: on Wayland a FIFO present blocks
 for as long as the window isn't visible, which freezes the whole process.

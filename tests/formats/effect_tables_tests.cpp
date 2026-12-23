@@ -68,6 +68,22 @@ TEST_CASE("effects have the value that belongs to their kind")
 	CHECK_THROWS_AS(formats::read_effect_table(data), formats::FormatError);
 }
 
+TEST_CASE("effects of the expansion have five more columns")
+{
+	std::vector<std::byte> data;
+	for (const uint32_t number : {11u, 12u})
+	{
+		append_effect(data, number, 5, 6, {1, 2, 3});
+		for (uint32_t i = 0; i < 5; i++) append_u32(data, 1);
+	}
+	const std::vector<formats::EffectEntry> effects = formats::read_effect_table(data, formats::GameVersion::Expansion);
+	REQUIRE(effects.size() == 2);
+	CHECK(effects[1].number == 12);
+	CHECK(effects[1].value == 2);
+	data.pop_back();
+	CHECK_THROWS_AS(formats::read_effect_table(data, formats::GameVersion::Expansion), formats::FormatError);
+}
+
 TEST_CASE("effects can change an attribute of an object or a set")
 {
 	std::vector<std::byte> data;

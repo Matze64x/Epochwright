@@ -161,6 +161,17 @@ TEST_CASE("a scenario has a rotated map")
 	CHECK(map.get_corner_height(3, 1) == 6.0f);
 }
 
+TEST_CASE("scenarios of the expansion are the same but for their version")
+{
+	for (const uint32_t version : {248u, 249u, 250u})
+	{
+		const formats::Scenario scenario = formats::read_scenario(make_scenario({}, version, make_objects(1, {{}})));
+		CHECK(scenario.objects.size() == 1);
+		CHECK(scenario.terrain.size == formats::read_scenario(make_scenario({})).terrain.size);
+	}
+	CHECK_THROWS_AS(formats::read_scenario(make_scenario({}, 240)), formats::FormatError);
+}
+
 TEST_CASE("the sides of a map can have any ratio")
 {
 	for (const auto& [width, height] : {std::pair(1u, 1u), std::pair(1u, 4u), std::pair(5u, 2u), std::pair(3u, 3u)})
@@ -237,6 +248,15 @@ TEST_CASE("what only looks like an object is ignored")
 	const TestObject without_transform{.owner = 1};
 	const TestObject wrong_transform{.owner = 1, .transform = scaled};
 	CHECK(read_objects(0, {outside, far_outside, no_object, without_transform, wrong_transform}).empty());
+}
+
+TEST_CASE("an object that isn't on the map is left out, but counts")
+{
+	constexpr uint32_t nowhere = uint32_t(-10000);
+	const std::vector<formats::MapObject> objects = read_objects(2, {{.x = nowhere, .y = nowhere}, {}, {.object_id = 467, .owner = 3, .transform = test_transform}});
+	REQUIRE(objects.size() == 2);
+	CHECK(objects[0].owner == 0);
+	CHECK(objects[1].object_id == 467);
 }
 
 TEST_CASE("a scenario with too few natural objects is rejected")

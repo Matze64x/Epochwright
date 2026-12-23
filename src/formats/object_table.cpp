@@ -10,7 +10,8 @@ namespace formats
 {
 namespace
 {
-constexpr std::size_t record_byte_size = 1948;
+constexpr std::size_t original_record_byte_size = 1948;
+constexpr std::size_t expansion_record_byte_size = 1960;
 constexpr std::size_t name_byte_size = 100;
 constexpr std::size_t family_index_offset = 104;
 constexpr std::size_t id_offset = 116;
@@ -69,8 +70,9 @@ std::optional<ResourceType> to_resource_type(uint32_t value)
 }
 } // namespace
 
-std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data)
+std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data, GameVersion version)
 {
+	const std::size_t record_byte_size = version == GameVersion::Expansion ? expansion_record_byte_size : original_record_byte_size;
 	std::vector<ObjectEntry> entries;
 	for (const std::span<const std::byte> record : read_fixed_records(data, record_byte_size, "object"))
 	{

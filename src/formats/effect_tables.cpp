@@ -31,14 +31,16 @@ std::vector<EventEntry> read_event_table(std::span<const std::byte> data)
 	return events;
 }
 
-std::vector<EffectEntry> read_effect_table(std::span<const std::byte> data)
+std::vector<EffectEntry> read_effect_table(std::span<const std::byte> data, GameVersion version)
 {
+	constexpr std::size_t expansion_columns_byte_size = 20;
 	std::vector<EffectEntry> effects;
 	ByteReader reader(data);
 	while (reader.get_remaining() > 0)
 	{
 		std::array<uint32_t, 17> fields;
 		for (uint32_t& field : fields) field = reader.read_u32();
+		if (version == GameVersion::Expansion) reader.read_bytes(expansion_columns_byte_size);
 		uint32_t value = nothing;
 		switch (EffectKind(fields[8]))
 		{

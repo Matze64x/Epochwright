@@ -123,6 +123,24 @@ TEST_CASE("an archive finds entries regardless of case and slashes")
 	CHECK(archive.find("stone.txt") == nullptr);
 }
 
+TEST_CASE("another file adds entries to an archive and replaces some")
+{
+	const TemporaryFile original(make_archive(test_entries));
+	const TemporaryFile expansion(make_archive({{"new.txt", to_bytes("new")}, {"textures/stone.txt", pack("better stone")}}));
+	formats::SsaArchive archive(original.get_path());
+	archive.add(expansion.get_path());
+	CHECK(archive.get_entries().size() == 4);
+	const auto read = [&](std::string_view name)
+	{
+		const formats::SsaArchive::Entry* const entry = archive.find(name);
+		REQUIRE(entry);
+		return archive.read(*entry);
+	};
+	CHECK(read("Textures/Stone.txt") == to_bytes("better stone"));
+	CHECK(read("packed.txt") == to_bytes("unpacked contents"));
+	CHECK(read("new.txt") == to_bytes("new"));
+}
+
 TEST_CASE("an archive without entries is valid")
 {
 	const TemporaryFile file(make_archive({}));

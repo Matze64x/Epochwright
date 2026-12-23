@@ -4,6 +4,7 @@
 
 #include "formats/byte_reader.hpp"
 #include "formats/error.hpp"
+#include "formats/texture_path.hpp"
 
 namespace formats
 {
@@ -22,7 +23,7 @@ std::vector<TerrainEntry> read_terrain_table(std::span<const std::byte> data)
 	for (uint32_t i = 0; i < entry_count; i++)
 	{
 		TerrainEntry entry;
-		entry.texture_path = reader.read_unterminated_string();
+		entry.texture_path = remove_texture_extension(reader.read_unterminated_string());
 		entry.name = reader.read_padded_string(name_byte_size);
 		entry.id = reader.read_u32();
 		reader.read_u32(); // the entry's index, if it is used

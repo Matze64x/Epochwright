@@ -107,6 +107,27 @@ TEST_CASE("a damaged texture is read or rejected, but nothing else happens")
 	for (int i = 0; i < 20000; i++) CHECK_NOTHROW(read_damaged());
 }
 
+TEST_CASE("a texture can be a TGA file with rows in either order")
+{
+	std::vector<std::byte> data;
+	append_image(data, 1, 2, 3, 1);
+	// only images in textures begin with this zero byte
+	data.erase(data.begin());
+	const formats::SstTexture texture = formats::read_tga_texture(data);
+	REQUIRE(texture.levels.size() == 1);
+	REQUIRE(texture.levels[0].size() == 1);
+	CHECK(texture.levels[0][0].width == 1);
+	CHECK(texture.levels[0][0].height == 2);
+	CHECK(texture.levels[0][0].pixels == make_bytes({6, 5, 4, 255, 3, 2, 1, 255}));
+	constexpr std::size_t descriptor_offset = 17;
+	data[descriptor_offset] = std::byte(0x20);
+	CHECK(formats::read_tga_texture(data).levels.at(0).at(0).pixels == make_bytes({3, 2, 1, 255, 6, 5, 4, 255}));
+	for (std::size_t size = 0; size < data.size(); size++) CHECK_THROWS_AS(formats::read_tga_texture(std::span(data).first(size)), formats::FormatError);
+	constexpr std::size_t width_offset = 12;
+	data[width_offset] = std::byte(0);
+	CHECK_THROWS_AS(formats::read_tga_texture(data), formats::FormatError);
+}
+
 TEST_CASE("mouse pointers are transparent where they are blue")
 {
 	std::vector<std::byte> data;

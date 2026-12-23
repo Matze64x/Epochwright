@@ -5,6 +5,7 @@
 
 #include "formats/byte_reader.hpp"
 #include "formats/error.hpp"
+#include "formats/texture_path.hpp"
 
 namespace formats
 {
@@ -55,15 +56,15 @@ std::vector<GraphicsEntry> read_graphics_table(std::span<const std::byte> data)
 		GraphicsEntry entry;
 		entry.name = reader.read_unterminated_string();
 		entry.look.model_path = reader.read_unterminated_string();
-		entry.look.texture_path = reader.read_unterminated_string();
+		entry.look.texture_path = remove_texture_extension(reader.read_unterminated_string());
 		for (GraphicsEntry::Look& look : entry.alternative_looks)
 		{
 			// here the texture comes first
-			look.texture_path = reader.read_unterminated_string();
+			look.texture_path = remove_texture_extension(reader.read_unterminated_string());
 			look.model_path = reader.read_unterminated_string();
 		}
 		if (!reader.read_unterminated_string().empty()) throw FormatError(std::format("The graphics entry \"{}\" uses an unknown field", entry.name));
-		entry.shadow_texture_path = reader.read_unterminated_string();
+		entry.shadow_texture_path = remove_texture_extension(reader.read_unterminated_string());
 		reader.read_bytes(internal_name_byte_size); // the name once more
 		entry.id = reader.read_u32();
 		const std::span<const std::byte> fields = reader.read_bytes(fields_byte_size);

@@ -17,6 +17,8 @@
 
 #include "formats/cem.hpp"
 #include "formats/damage_tables.hpp"
+#include "formats/effect_tables.hpp"
+#include "formats/game_version.hpp"
 #include "formats/graphics_table.hpp"
 #include "formats/music.hpp"
 #include "formats/object_table.hpp"
@@ -78,16 +80,18 @@ void extract(const formats::SsaArchive& archive, const std::filesystem::path& di
 }
 
 // throws if the data has a known format but isn't valid
-void parse(std::string_view name, std::span<const std::byte> data)
+void parse(std::string_view name, std::span<const std::byte> data, formats::GameVersion version)
 {
 	if (name.ends_with(".sst")) formats::read_sst(data);
+	else if (name.starts_with("textures/") && name.ends_with(".tga")) formats::read_tga_texture(data);
 	else if (name.ends_with(".cem")) formats::read_cem(data);
 	else if (name.ends_with(".scn")) formats::read_scenario(data);
 	else if (name.ends_with("/dbgraphics.dat")) formats::read_graphics_table(data);
-	else if (name.ends_with("/dbobjects.dat")) formats::read_object_table(data);
+	else if (name.ends_with("/dbobjects.dat")) formats::read_object_table(data, version);
 	else if (name.ends_with("/dbfamily.dat")) formats::read_family_table(data);
 	else if (name.ends_with("/dbweapontohit.dat")) formats::read_weapon_type_table(data);
-	else if (name.ends_with("/dbtechtree.dat")) formats::read_tech_tree(data);
+	else if (name.ends_with("/dbtechtree.dat")) formats::read_tech_tree(data, version);
+	else if (name.ends_with("/dbeffects.dat")) formats::read_effect_table(data, version);
 	else if (name.ends_with("/dbterrain.dat")) formats::read_terrain_table(data);
 }
 
@@ -95,6 +99,8 @@ void parse(std::string_view name, std::span<const std::byte> data)
 std::size_t verify(const std::filesystem::path& path)
 {
 	const formats::SsaArchive archive(path);
+	// only it has this table
+	const formats::GameVersion version = archive.find("db/dbcivpowers.dat") ? formats::GameVersion::Expansion : formats::GameVersion::Original;
 	std::size_t failure_count = 0;
 	std::size_t byte_size = 0;
 	for (const formats::SsaArchive::Entry& entry : archive.get_entries())
@@ -103,7 +109,7 @@ std::size_t verify(const std::filesystem::path& path)
 		{
 			const std::vector<std::byte> data = archive.read(entry);
 			byte_size += data.size();
-			parse(entry.name, data);
+			parse(entry.name, data, version);
 		}
 		catch (const std::exception& e)
 		{

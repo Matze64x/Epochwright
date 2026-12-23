@@ -1,6 +1,7 @@
 #include "formats/scenario.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -15,7 +16,8 @@ namespace formats
 {
 namespace
 {
-constexpr uint32_t version = 231;
+// the first is that of the original, the others are the expansion's
+constexpr std::array<uint32_t, 4> versions{231, 248, 249, 250};
 constexpr std::size_t chunk_header_byte_size = 16;
 constexpr uint32_t first_chunk_type = 1;
 constexpr uint32_t terrain_chunk_type = 4;
@@ -41,7 +43,7 @@ std::optional<std::vector<Chunk>> read_chunks(std::span<const std::byte> data, s
 		const uint32_t chunk_version = reader.read_u32();
 		const uint32_t type = reader.read_u32();
 		const uint32_t byte_size = reader.read_u32();
-		if (zero != 0 || chunk_version != version || byte_size > reader.get_remaining()) return std::nullopt;
+		if (zero != 0 || !std::ranges::contains(versions, chunk_version) || byte_size > reader.get_remaining()) return std::nullopt;
 		if (chunks.empty() && type != first_chunk_type) return std::nullopt;
 		chunks.push_back(Chunk{.type = type, .data = reader.read_bytes(byte_size)});
 		offset += chunk_header_byte_size + byte_size;
@@ -133,6 +135,7 @@ struct FoundObject
 	MapObject object;
 	// at least this many bytes belong to it
 	std::size_t byte_size;
+	bool is_on_map;
 };
 
 bool has_unit_rows(const std::array<float, 12>& transform)
@@ -178,6 +181,8 @@ std::optional<FoundObject> find_object(std::span<const std::byte> data, const Te
 	constexpr uint32_t max_object_id = 9999;
 	constexpr uint32_t max_kind = 15;
 	constexpr uint32_t one_as_float = 0x3f800000;
+	// where an object is that isn't on the map
+	constexpr uint32_t nowhere = uint32_t(-10000);
 	if (data.size() < object_header_byte_size) return std::nullopt;
 	ByteReader reader(data);
 	const uint32_t object_id = reader.read_u32();
@@ -186,11 +191,12 @@ std::optional<FoundObject> find_object(std::span<const std::byte> data, const Te
 	if (reader.read_u8() > 1 || reader.read_u8() > 1) return std::nullopt;
 	const uint32_t cell_x = reader.read_u32();
 	const uint32_t cell_y = reader.read_u32();
-	if (cell_x >= map.size || cell_y >= map.size || map.get_terrain_index(cell_x, cell_y) == TerrainMap::no_terrain) return std::nullopt;
+	const bool is_on_map = cell_x != nowhere || cell_y != nowhere;
+	if (is_on_map && (cell_x >= map.size || cell_y >= map.size || map.get_terrain_index(cell_x, cell_y) == TerrainMap::no_terrain)) return std::nullopt;
 	const uint32_t instance_id = reader.read_u32();
 	if (reader.read_u16() != 0 || reader.read_u8() > 1 || reader.read_u32() > max_kind || reader.read_u32() != one_as_float) return std::nullopt;
 
-	FoundObject found{.object = {.object_id = object_id, .owner = instance_id >> 24, .cell_x = cell_x, .cell_y = cell_y, .transform = std::nullopt, .look_index = 0}, .byte_size = object_header_byte_size};
+	FoundObject found{.object = {.object_id = object_id, .owner = instance_id >> 24, .cell_x = cell_x, .cell_y = cell_y, .transform = std::nullopt, .look_index = 0}, .byte_size = object_header_byte_size, .is_on_map = is_on_map};
 	if (const std::optional<Placement> placement = find_placement(data))
 	{
 		found.object.transform = placement->transform;
@@ -215,18 +221,20 @@ std::vector<MapObject> read_objects(std::span<const std::byte> data, const Terra
 	offset += reader.get_position();
 
 	std::vector<MapObject> objects;
+	uint32_t found_nature_count = 0;
 	while (offset < data.size())
 	{
 		const std::optional<FoundObject> found = find_object(data.subspan(offset), map);
-		const bool is_nature = objects.size() < nature_count;
+		const bool is_nature = found_nature_count < nature_count;
 		if (found && (is_nature ? found->object.owner == 0 : found->object.transform.has_value()))
 		{
-			objects.push_back(found->object);
+			if (is_nature) found_nature_count++;
+			if (found->is_on_map) objects.push_back(found->object);
 			offset += found->byte_size;
 		}
 		else offset++;
 	}
-	if (objects.size() < nature_count) throw FormatError(std::format("The scenario has {} of its {} natural objects", objects.size(), nature_count));
+	if (found_nature_count < nature_count) throw FormatError(std::format("The scenario has {} of its {} natural objects", found_nature_count, nature_count));
 	return objects;
 }
 } // namespace

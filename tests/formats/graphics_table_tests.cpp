@@ -8,6 +8,7 @@
 #include "formats/byte_writer.hpp"
 #include "formats/error.hpp"
 #include "formats/graphics_table.hpp"
+#include "formats/texture_path.hpp"
 
 namespace
 {
@@ -60,6 +61,14 @@ TEST_CASE("a graphics table has the looks of every entry")
 	CHECK(attack.seconds_per_frame == 0.09f);
 	CHECK(attack.pause_seconds == 1.0f);
 	CHECK(entries[1].animations[std::size_t(formats::GraphicsEntry::Action::Walk)].seconds_per_frame == 0.0f);
+}
+
+TEST_CASE("textures of a graphics table lose their extension")
+{
+	CHECK(formats::remove_texture_extension("textures\\houseT.sst") == "textures\\houseT");
+	CHECK(formats::remove_texture_extension("house.SST") == "house");
+	CHECK(formats::remove_texture_extension("sst") == "sst");
+	CHECK(formats::remove_texture_extension("").empty());
 }
 
 TEST_CASE("a damaged graphics table is rejected")

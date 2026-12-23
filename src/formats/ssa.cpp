@@ -45,8 +45,15 @@ std::string normalize_name(std::string_view name)
 }
 } // namespace
 
-SsaArchive::SsaArchive(const std::filesystem::path& path) : path(path)
+SsaArchive::SsaArchive(const std::filesystem::path& path)
 {
+	add(path);
+}
+
+void SsaArchive::add(const std::filesystem::path& path)
+{
+	const std::size_t file = paths.size();
+	paths.push_back(path);
 	const uint64_t file_byte_size = std::filesystem::file_size(path);
 	if (file_byte_size < header_byte_size) throw FormatError("The file is too short for an archive");
 	const std::vector<std::byte> header = read_file_range(path, 0, header_byte_size);
@@ -65,7 +72,7 @@ SsaArchive::SsaArchive(const std::filesystem::path& path) : path(path)
 	uint64_t properties_end = file_byte_size;
 	while (reader.get_position() < directory.size())
 	{
-		Entry entry;
+		Entry entry{.file = file, .name = {}, .offset = 0, .byte_size = 0};
 		entry.name = reader.read_string();
 		std::ranges::replace(entry.name, '\\', '/');
 		entry.offset = reader.read_u32();
@@ -73,8 +80,14 @@ SsaArchive::SsaArchive(const std::filesystem::path& path) : path(path)
 		entry.byte_size = reader.read_u32();
 		if (entry.offset < directory_end || last_offset >= file_byte_size || last_offset + 1 != entry.offset + entry.byte_size) throw FormatError(std::format("The archive's entry \"{}\" has an invalid position", entry.name));
 		properties_end = std::min(properties_end, entry.offset);
-		if (!indices.emplace(normalize_name(entry.name), entries.size()).second) throw FormatError(std::format("The archive has several entries named \"{}\"", entry.name));
-		entries.push_back(std::move(entry));
+		const auto [index, is_new] = indices.emplace(normalize_name(entry.name), entries.size());
+		if (is_new)
+		{
+			entries.push_back(std::move(entry));
+			continue;
+		}
+		if (entries[index->second].file == file) throw FormatError(std::format("The archive has several entries named \"{}\"", entry.name));
+		entries[index->second] = std::move(entry);
 	}
 
 	const uint64_t properties_byte_size = properties_end - directory_end;
@@ -97,7 +110,7 @@ const SsaArchive::Entry* SsaArchive::find(std::string_view name) const
 
 std::vector<std::byte> SsaArchive::read(const Entry& entry) const
 {
-	std::vector<std::byte> data = read_file_range(path, entry.offset, entry.byte_size);
+	std::vector<std::byte> data = read_file_range(paths.at(entry.file), entry.offset, entry.byte_size);
 	return is_packed_block(data) ? unpack_block(data) : data;
 }
 } // namespace formats

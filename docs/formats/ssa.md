@@ -28,3 +28,8 @@ files all use uncoded literals and the 4 KiB dictionary (header bytes 0 and 6).
 - A 0 bit introduces a literal, a 1 bit a match: a length code, its extra bits, a distance code, and the low distance bits
   (always 2 for matches of length 2). Length 519 ends the data.
 - The three Huffman codes are fixed and canonical, with inverted bits.
+
+## The expansion
+
+Its `data.ssa` only has what is new or changed. Its files take the place of those of the original with the same name, and all others are
+still needed.

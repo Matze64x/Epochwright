@@ -10,6 +10,8 @@
 
 #include "formats/damage_tables.hpp"
 
+#include "formats/game_version.hpp"
+
 namespace formats
 {
 enum class ResourceType : uint32_t
@@ -87,5 +89,5 @@ struct ObjectEntry
 	uint32_t tech_id;
 };
 
-std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data);
+std::vector<ObjectEntry> read_object_table(std::span<const std::byte> data, GameVersion version = GameVersion::Original);
 } // namespace formats

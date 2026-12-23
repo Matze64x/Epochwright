@@ -17,6 +17,8 @@ class SsaArchive
 public:
 	struct Entry
 	{
+		// among the files of the archive
+		std::size_t file;
 		// as stored, but with forward slashes
 		std::string name;
 		uint64_t offset;
@@ -32,6 +34,8 @@ public:
 
 	// throws a FormatError if the file isn't a valid archive, a std::runtime_error if it can't be read
 	explicit SsaArchive(const std::filesystem::path& path);
+	// Adds what another file has, as the expansion does: its entries take the place of those with the same name.
+	void add(const std::filesystem::path& path);
 
 	std::span<const Entry> get_entries() const { return entries; }
 	std::span<const Property> get_properties() const { return properties; }
@@ -41,7 +45,7 @@ public:
 	std::vector<std::byte> read(const Entry& entry) const;
 
 private:
-	std::filesystem::path path;
+	std::vector<std::filesystem::path> paths;
 	std::vector<Entry> entries;
 	std::vector<Property> properties;
 	std::unordered_map<std::string, std::size_t> indices;

@@ -143,9 +143,9 @@ std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index
 	const auto found = images.find(key);
 	if (found != images.end()) return found->second;
 	std::optional<UiImage> image;
-	if (const formats::SsaArchive::Entry* const entry = data.archive.find(path + ".sst"))
+	if (std::optional<formats::SstTexture> texture = formats::find_texture(data.archive, path))
 	{
-		formats::PixelImage pixels = formats::read_sst(data.archive.read(*entry)).levels.at(0).at(index);
+		formats::PixelImage pixels = std::move(texture->levels.at(0).at(index));
 		// the original doesn't care that one of its icons is completely transparent
 		bool is_visible = false;
 		for (std::size_t i = 3; i < pixels.pixels.size(); i += 4) is_visible |= pixels.pixels[i] != std::byte(0);

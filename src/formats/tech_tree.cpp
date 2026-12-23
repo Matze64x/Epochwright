@@ -7,7 +7,8 @@ namespace formats
 namespace
 {
 constexpr std::size_t name_byte_size = 100;
-constexpr std::size_t fixed_byte_size = 264;
+constexpr std::size_t original_byte_size = 264;
+constexpr std::size_t expansion_byte_size = 268;
 constexpr std::size_t id_offset = 104;
 constexpr std::size_t first_epoch_offset = 108;
 constexpr std::size_t last_epoch_offset = 112;
@@ -23,9 +24,9 @@ constexpr std::size_t object_id_offset = 172;
 constexpr std::size_t button_id_offset = 176;
 constexpr std::size_t description_offset = 184;
 
-TechEntry read_tech(ByteReader& reader)
+TechEntry read_tech(ByteReader& reader, GameVersion version)
 {
-	const std::span<const std::byte> fields = reader.read_bytes(fixed_byte_size);
+	const std::span<const std::byte> fields = reader.read_bytes(version == GameVersion::Expansion ? expansion_byte_size : original_byte_size);
 	const auto read_u32_at = [&](std::size_t offset) { return ByteReader(fields.subspan(offset)).read_u32(); };
 	TechEntry tech;
 	tech.name = ByteReader(fields).read_padded_string(name_byte_size);
@@ -54,7 +55,7 @@ TechEntry read_tech(ByteReader& reader)
 }
 } // namespace
 
-std::vector<TechEpoch> read_tech_tree(std::span<const std::byte> data)
+std::vector<TechEpoch> read_tech_tree(std::span<const std::byte> data, GameVersion version)
 {
 	ByteReader reader(data);
 	std::vector<TechEpoch> epochs;
@@ -63,8 +64,8 @@ std::vector<TechEpoch> read_tech_tree(std::span<const std::byte> data)
 		// doesn't include the epoch's own entry
 		const uint32_t tech_count = reader.read_u32();
 		TechEpoch epoch;
-		epoch.advance = read_tech(reader);
-		for (uint32_t i = 0; i < tech_count; i++) epoch.techs.push_back(read_tech(reader));
+		epoch.advance = read_tech(reader, version);
+		for (uint32_t i = 0; i < tech_count; i++) epoch.techs.push_back(read_tech(reader, version));
 		epochs.push_back(std::move(epoch));
 	}
 	return epochs;

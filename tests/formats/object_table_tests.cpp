@@ -124,6 +124,24 @@ TEST_CASE("an object table has the confirmed columns")
 	CHECK(entries[1].tech_id == 1007);
 }
 
+TEST_CASE("an object of the expansion has a longer record")
+{
+	std::vector<std::byte> data;
+	append_u32(data, 2);
+	for (const uint32_t id : {6u, 7u})
+	{
+		append(data, make_record("Somebody", id));
+		append_u32(data, 0);
+		append_u32(data, 0);
+		append_u32(data, 0);
+	}
+	const std::vector<formats::ObjectEntry> entries = formats::read_object_table(data, formats::GameVersion::Expansion);
+	REQUIRE(entries.size() == 2);
+	CHECK(entries[1].id == 7);
+	CHECK(entries[1].tech_id == 1007);
+	CHECK_THROWS_AS(formats::read_object_table(data), formats::FormatError);
+}
+
 TEST_CASE("an object can lack a weapon, graphics and a resource")
 {
 	std::vector<std::byte> data;

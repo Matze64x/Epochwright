@@ -2,8 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
+
+#include "formats/ssa.hpp"
 
 namespace formats
 {
@@ -26,6 +30,10 @@ struct SstTexture
 };
 
 SstTexture read_sst(std::span<const std::byte> data);
+// The expansion also has textures that are TGA files. Some have something after the image.
+SstTexture read_tga_texture(std::span<const std::byte> data);
+// Of either kind, by its path without the extension; none if there isn't one. That of the file that was added last counts.
+std::optional<SstTexture> find_texture(const SsaArchive& archive, const std::string& path);
 // one of the mouse pointers, which are images on their own; blue is transparent there
 PixelImage read_pointer(std::span<const std::byte> data);
 } // namespace formats

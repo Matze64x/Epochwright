@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "formats/game_version.hpp"
+
 namespace formats
 {
 struct ResourceCosts
@@ -54,5 +56,5 @@ struct TechEpoch
 	std::vector<TechEntry> techs;
 };
 
-std::vector<TechEpoch> read_tech_tree(std::span<const std::byte> data);
+std::vector<TechEpoch> read_tech_tree(std::span<const std::byte> data, GameVersion version = GameVersion::Original);
 } // namespace formats

@@ -1,6 +1,7 @@
 #include "formats/cem.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <format>
 #include <map>
@@ -28,6 +29,20 @@ std::array<float, count> read_floats(ByteReader& reader)
 {
 	std::array<float, count> values;
 	for (float& value : values) value = reader.read_f32();
+	return values;
+}
+
+// The market of the expansion has vertices with undefined numbers.
+template<std::size_t count>
+std::array<float, count> read_vertex_floats(ByteReader& reader)
+{
+	std::array<float, count> values;
+	for (float& value : values)
+	{
+		value = std::bit_cast<float>(reader.read_u32());
+		if (std::isnan(value)) value = 0.0f;
+		if (!std::isfinite(value)) throw FormatError("The model has an infinite vertex");
+	}
 	return values;
 }
 
@@ -96,9 +111,9 @@ CemFrame read_frame(ByteReader& reader, uint32_t vertex_count, uint32_t attachme
 	frame.vertices.resize(vertex_count);
 	for (CemVertex& vertex : frame.vertices)
 	{
-		vertex.position = read_floats<3>(reader);
-		vertex.normal = read_floats<3>(reader);
-		vertex.texture_coordinates = read_floats<2>(reader);
+		vertex.position = read_vertex_floats<3>(reader);
+		vertex.normal = read_vertex_floats<3>(reader);
+		vertex.texture_coordinates = read_vertex_floats<2>(reader);
 	}
 	read_frame_end(reader, attachment_point_count, frame);
 	return frame;

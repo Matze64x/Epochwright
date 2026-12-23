@@ -25,9 +25,9 @@ constexpr std::string_view camera_object_name = "x Camera Object";
 
 std::optional<formats::PixelImage> load_image(const formats::SsaArchive& archive, const std::string& path)
 {
-	const formats::SsaArchive::Entry* const entry = archive.find(path + ".sst");
-	if (!entry) return std::nullopt;
-	return formats::read_sst(archive.read(*entry)).levels.at(0).at(0);
+	const std::optional<formats::SstTexture> texture = formats::find_texture(archive, path);
+	if (!texture) return std::nullopt;
+	return texture->levels.at(0).at(0);
 }
 
 // the images side by side, row by row from the bottom; none if one is missing or has another size
@@ -60,9 +60,7 @@ std::optional<render::ModelAsset> load_look(const formats::SsaArchive& archive, 
 	const std::string model_path = look.model_path.substr(0, look.model_path.find_last_not_of(" !") + 1);
 	const formats::SsaArchive::Entry* const entry = archive.find(model_path + ".cem");
 	if (!entry) return std::nullopt;
-	render::ModelAsset asset{.model = formats::read_cem(archive.read(*entry)), .texture = std::nullopt};
-	if (const formats::SsaArchive::Entry* const texture = archive.find(look.texture_path + ".sst")) asset.texture = formats::read_sst(archive.read(*texture));
-	return asset;
+	return render::ModelAsset{.model = formats::read_cem(archive.read(*entry)), .texture = formats::find_texture(archive, look.texture_path)};
 }
 } // namespace
 

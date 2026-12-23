@@ -12,7 +12,8 @@ the engine.
   translated from the disassembly.
 - The original is a reference, not a specification. Improving behavior, physics or AI is welcome, as is designing our own
   solution where the original can't be worked out.
-- Only the first game is a target, not the expansion or the sequels.
+- The first game and its expansion, The Art of Conquest, are targets, not the sequels. The expansion stays optional: everything has to
+  work without it.
 
 ## Committing
 

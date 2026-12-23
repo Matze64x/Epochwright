@@ -22,6 +22,7 @@ add_library(formats STATIC
 	fixed_records.hpp
 	dls.cpp
 	dls.hpp
+	game_version.hpp
 	graphics_table.cpp
 	graphics_table.hpp
 	music.cpp
@@ -47,6 +48,8 @@ add_library(formats STATIC
 	upgrade_table.cpp
 	upgrade_table.hpp
 	terrain_table.cpp
+	texture_path.cpp
+	texture_path.hpp
 	terrain_table.hpp
 )
 target_include_directories(formats PUBLIC "${PROJECT_SOURCE_DIR}/src")

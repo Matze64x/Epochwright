@@ -3,6 +3,19 @@
 `db/*.dat` in `data.ssa`. Numbers are little-endian with 32 bits. Most tables are a count followed by that many records of the
 same size, without any description of their columns. The columns are being worked out one table at a time.
 
+## The expansion
+
+The tables of The Art of Conquest have the same columns at the same places. Some records are longer, by columns at their end that
+aren't known yet:
+
+| Table | Original | Expansion |
+|---|---|---|
+| dbobjects | 1948 | 1960 |
+| dbtechtree, before the count | 264 | 268 |
+| dbeffects | 68 | 88 |
+
+In dbgraphics, dbbuttons and dbterrain, the paths of textures end with `.sst`, also if the file is a `.tga`.
+
 ## dbgraphics
 
 What objects look like. The count, then per entry 33 texts, each a length followed by as many characters without a

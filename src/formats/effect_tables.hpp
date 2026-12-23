@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "formats/game_version.hpp"
+
 namespace formats
 {
 // something that happens in a game, such as reaching an epoch, from db/dbevents.dat (see docs/formats/dat.md)
@@ -85,5 +87,5 @@ struct EffectEntry
 };
 
 std::vector<EventEntry> read_event_table(std::span<const std::byte> data);
-std::vector<EffectEntry> read_effect_table(std::span<const std::byte> data);
+std::vector<EffectEntry> read_effect_table(std::span<const std::byte> data, GameVersion version = GameVersion::Original);
 } // namespace formats

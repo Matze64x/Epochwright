@@ -9,7 +9,7 @@ end of the file, so the first one can be found by trying where such a sequence s
 | Size | Contents |
 |---|---|
 | 4 | 0 |
-| 4 | version, 231 in all of the game's campaigns |
+| 4 | version: 231 in all of the original's campaigns, 248 to 250 in most of the expansion's, which are the same otherwise |
 | 4 | type |
 | 4 | size of the contents |
 | | contents, mostly [packed](ssa.md) with the `PK01` header |
@@ -82,3 +82,5 @@ what looks like the start of one.
 
 Walls use the looks 9 (straight), 10 (diagonal), 6 (corner) and 11 (a tower where segments meet). A gate takes up several cells, of
 which those in the middle have look 11, an invisible model. Units have 7 or 8, for which they have no model.
+
+An object with -10000 as both coordinates of its cell isn't on the map, but is counted.

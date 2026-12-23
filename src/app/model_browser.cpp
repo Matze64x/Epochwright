@@ -83,7 +83,7 @@ std::optional<formats::SstTexture> ModelBrowser::load_texture(const std::string&
 	paths.push_back(std::format("textures/{}t", model_name));
 	for (const std::string& path : paths)
 	{
-		if (const formats::SsaArchive::Entry* const entry = archive.find(path + ".sst")) return formats::read_sst(archive.read(*entry));
+		if (std::optional<formats::SstTexture> texture = formats::find_texture(archive, path)) return texture;
 	}
 	return std::nullopt;
 }

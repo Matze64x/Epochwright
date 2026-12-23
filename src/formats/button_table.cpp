@@ -2,6 +2,7 @@
 
 #include "formats/byte_reader.hpp"
 #include "formats/fixed_records.hpp"
+#include "formats/texture_path.hpp"
 
 namespace formats
 {
@@ -22,7 +23,7 @@ std::vector<ButtonEntry> read_button_table(std::span<const std::byte> data)
 		ByteReader reader(record);
 		ButtonEntry entry;
 		entry.name = reader.read_padded_string(text_byte_size);
-		entry.texture_path = reader.read_padded_string(text_byte_size);
+		entry.texture_path = remove_texture_extension(reader.read_padded_string(text_byte_size));
 		entry.id = ByteReader(record.subspan(id_offset)).read_u32();
 		const uint32_t position = ByteReader(record.subspan(position_offset)).read_u32();
 		if (position != no_position) entry.position = position;

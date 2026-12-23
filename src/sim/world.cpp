@@ -998,6 +998,9 @@ void World::remove_entity(EntityId id)
 			if (entities[part].is_alive && entities[part].gate_group == entity.gate_group) remove_entity(part);
 		}
 	}
+	// nobody else can have its place otherwise
+	if (entity.carrier) std::erase(entities[*entity.carrier].passengers, id);
+	entity.carrier.reset();
 	// they go down with it
 	for (const EntityId passenger : std::exchange(entity.passengers, {})) remove_entity(passenger);
 }

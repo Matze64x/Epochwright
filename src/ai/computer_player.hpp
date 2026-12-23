@@ -92,6 +92,8 @@ private:
 	// calamities and the like, where they do enough harm
 	void use_powers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	std::optional<sim::Vec2> find_power_target(const sim::World& world, const Overview& overview, sim::EntityId user, uint32_t power) const;
+	// undoes what a person who has left before had ordered
+	void take_over(const sim::World& world, std::vector<sim::Command>& commands) const;
 	void trade(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	// moves somebody to what is missing most
 	void rebalance(const sim::World& world, Overview& overview);

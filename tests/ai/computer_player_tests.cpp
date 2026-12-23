@@ -67,9 +67,9 @@ sim::Setup make_setup()
 	return setup;
 }
 
-World play(std::vector<ai::ComputerPlayer> computers, uint32_t minutes)
+World play(std::vector<ai::ComputerPlayer> computers, uint32_t minutes, const sim::Setup& setup = make_setup())
 {
-	World world(make_setup());
+	World world(setup);
 	for (uint32_t i = 0; i < minutes * 60 * uint32_t(sim::ticks_per_second) && !world.get_winner(); i++)
 	{
 		std::vector<sim::Command> commands;
@@ -92,6 +92,32 @@ TEST_CASE("the computer builds up a town with an army and gets to the next epoch
 	CHECK(count(world, 1, Soldier) >= 3);
 	CHECK(count(world, 1, Barracks) >= 1);
 	CHECK(world.get_players()[1].epoch == 1);
+}
+
+TEST_CASE("the others work although somebody is locked in")
+{
+	sim::Setup setup = make_setup();
+	const auto worker = std::ranges::find_if(setup.entities, [](const auto& entity) { return entity.type == Worker && entity.player == 1; });
+	worker->position = {Fixed::from_ratio(3, 2), Fixed::from_ratio(3, 2)};
+	for (int64_t i = 0; i < 9; i++)
+	{
+		if (i != 4) add_entity(setup, Tree, 0, i % 3, i / 3);
+	}
+	const World world = play({ai::ComputerPlayer(1, ai::Difficulty::Normal, 1)}, 6, setup);
+	CHECK(count(world, 1, Worker) >= 12);
+	CHECK(count(world, 1, Barracks) >= 1);
+}
+
+TEST_CASE("the computer changes the orders of whoever has played before")
+{
+	sim::Setup setup = make_setup();
+	add_entity(setup, Soldier, 1, 20, 20);
+	const sim::EntityId soldier = sim::EntityId(setup.entities.size() - 1);
+	World world(setup);
+	world.tick(std::vector<sim::Command>{sim::StanceCommand{.player = 1, .entities = {soldier}, .stance = sim::Stance::Peaceful}});
+	ai::ComputerPlayer computer(1, ai::Difficulty::Normal, 1);
+	for (int i = 0; i < 100; i++) world.tick(computer.play(world));
+	CHECK(world.get_entities()[soldier].stance == sim::Stance::Guard);
 }
 
 TEST_CASE("every difficulty defeats somebody who does nothing")

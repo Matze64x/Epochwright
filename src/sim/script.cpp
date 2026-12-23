@@ -530,7 +530,9 @@ void World::set_unit_value(const Script::Effect& effect, EntityId id)
 		if (entity.hit_points == 0) remove_entity(id);
 		return;
 	case Script::UnitValue::Resources:
-		if (type.resource) entity.resource_left = change_part(entity.resource_left, entity.resource_left);
+		if (!type.resource) return;
+		entity.resource_left = change_part(entity.resource_left, entity.resource_left);
+		if (type.resource_amount > 0 && entity.resource_left == 0) remove_entity(id);
 		return;
 	case Script::UnitValue::FlightTime:
 	{
@@ -666,12 +668,7 @@ void World::apply(uint32_t index)
 	case Kind::SetStance: for_subjects([&](Entity& entity, EntityId) { entity.stance = effect.stance; }); break;
 	case Kind::Lock:
 	case Kind::Unlock:
-		for_subjects([&](Entity& entity, EntityId id)
-		{
-			if (!get_type(entity).is_gate) return;
-			entity.is_locked = effect.kind == Kind::Lock;
-			update_gate(id);
-		});
+		for_subjects([&](Entity& entity, EntityId id) { execute(LockCommand{.player = entity.player, .entities = {id}, .is_locked = effect.kind == Kind::Lock}); });
 		break;
 	case Kind::Stop:
 		for_subjects([&](Entity& entity, EntityId id)

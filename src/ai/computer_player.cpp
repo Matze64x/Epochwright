@@ -121,6 +121,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 		last_epoch_tick = tick;
 	}
 	learn_roles(world);
+	if (!is_mission) take_over(world, commands);
 	Overview overview = look_around(world);
 	train_workers(world, overview, commands);
 	if (!is_mission) advance(world, overview, commands);
@@ -414,6 +415,25 @@ void ComputerPlayer::use_powers(const World& world, const Overview& overview, st
 }
 
 // turns what it has too much of into gold, and gold into what it lacks
+void ComputerPlayer::take_over(const World& world, std::vector<Command>& commands) const
+{
+	const std::span<const Entity> entities = world.get_entities();
+	std::vector<EntityId> locked_gates;
+	std::vector<EntityId> others;
+	for (EntityId id = 0; id < entities.size(); id++)
+	{
+		const Entity& entity = entities[id];
+		if (!entity.is_on_map() || entity.player != player) continue;
+		const EntityType& type = world.get_type(entity);
+		if (type.is_gate && entity.is_locked) locked_gates.push_back(id);
+		if (is_soldier(type) && entity.stance != sim::Stance::Guard) others.push_back(id);
+		// it doesn't use those that fly
+		if (type.medium == sim::Medium::Air && type.hangar_capacity == 0 && !entity.passengers.empty() && entity.order == Order::Idle) commands.push_back(sim::UnloadCommand{.player = player, .entities = {id}, .target = entity.position});
+	}
+	if (!locked_gates.empty()) commands.push_back(sim::LockCommand{.player = player, .entities = std::move(locked_gates), .is_locked = false});
+	if (!others.empty()) commands.push_back(sim::StanceCommand{.player = player, .entities = std::move(others), .stance = sim::Stance::Guard});
+}
+
 void ComputerPlayer::trade(const World& world, const Overview& overview, std::vector<Command>& commands)
 {
 	constexpr uint32_t plenty = 1500;
@@ -636,7 +656,10 @@ bool ComputerPlayer::build_storage(const World& world, Overview& overview, std::
 		for (const EntityId worker : overview.gatherers[i])
 		{
 			const Entity& resource = entities[entities[worker].target];
-			if (!types[resource.type].resource || entities[worker].is_returning) continue;
+			const auto accepts = [&](EntityId id) { return types[entities[id].type].accepts[i]; };
+			// without any, they stand around with a full hand
+			const bool has_storage = std::ranges::any_of(overview.buildings, accepts) || std::ranges::any_of(overview.unfinished_buildings, accepts);
+			if (!types[resource.type].resource || (entities[worker].is_returning && has_storage)) continue;
 			const auto is_close = [&](EntityId id) { return types[entities[id].type].accepts[i] && sim::get_length(entities[id].position - resource.position) < max_storage_distance; };
 			if (std::ranges::any_of(overview.buildings, is_close) || std::ranges::any_of(overview.unfinished_buildings, is_close)) continue;
 			std::optional<uint32_t> cheapest;
@@ -714,6 +737,11 @@ void ComputerPlayer::assign_workers(const World& world, Overview& overview, std:
 	if (overview.idle_workers.empty()) return;
 	const std::span<const Entity> entities = world.get_entities();
 	const std::vector<EntityType>& types = world.get_rules().types;
+	// Those in one place at a time, as others may not get to the same resources. Nobody waits for somebody who is locked in.
+	const auto get_area = [&](EntityId id) { return get_land_area(world, entities[id].position); };
+	const bool has_home = std::ranges::any_of(overview.idle_workers, [&](EntityId id) { return get_area(id) == overview.home_area; });
+	const uint32_t area = has_home ? overview.home_area : get_area(overview.idle_workers[get_random(uint32_t(overview.idle_workers.size()))]);
+	std::erase_if(overview.idle_workers, [&](EntityId id) { return get_area(id) != area; });
 	const std::array<uint32_t, sim::resource_count> gatherer_weights = get_gatherer_weights(world);
 	const Vec2 town = entities[overview.center.value_or(overview.idle_workers[0])].position;
 	// with room for more, the closest ones to the town first
@@ -979,7 +1007,10 @@ void ComputerPlayer::send_transports(const World& world, const Overview& overvie
 		if (world.get_tick_count() < invasion_tick + max_boarding_ticks && std::ranges::any_of(overview.soldiers, [&](EntityId soldier) { return entities[soldier].order == Order::Board; })) return;
 		ready.push_back(id);
 	}
-	if (!ready.empty() && invasion_target) commands.push_back(sim::UnloadCommand{.player = player, .entities = ready, .target = *invasion_target});
+	if (ready.empty()) return;
+	// a person has left them; they come home before they go anywhere
+	const Vec2 home = entities[overview.center.value_or(ready[0])].position;
+	commands.push_back(sim::UnloadCommand{.player = player, .entities = ready, .target = invasion_target.value_or(home)});
 }
 
 void ComputerPlayer::fight(const World& world, const Overview& overview, std::vector<Command>& commands)
@@ -996,6 +1027,7 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 	Fixed intruder_distance = max_defense_distance;
 	Fixed goal_distance;
 	bool has_wonder = false;
+	const auto resident = std::ranges::find_if(overview.soldiers, [&](EntityId id) { return is_at_home(entities[id].position); });
 	for (EntityId id = 0; id < entities.size(); id++)
 	{
 		const Entity& entity = entities[id];
@@ -1019,6 +1051,8 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 		}
 		// docks can be reached from the land
 		if (type.medium == sim::Medium::Water) weighted += Fixed::from_int(500);
+		// only if there is nobody else, and then ships are needed
+		if (!overview.needs_transports && resident != overview.soldiers.end() && !world.can_reach(entities[*resident], entity)) weighted += Fixed::from_int(5000);
 		if ((type.medium == sim::Medium::Land || (type.medium == sim::Medium::Water && type.is_building)) && (!goal || weighted < goal_distance))
 		{
 			goal = id;

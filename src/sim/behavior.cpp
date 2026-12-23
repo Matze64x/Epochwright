@@ -439,8 +439,9 @@ void World::update_boarding(EntityId id)
 	const Fixed reach = boarding_range + get_type(entity).radius + get_type(transport).radius;
 	if (get_distance(entity, transport) > reach && entity.is_moving && (tick_count + id) % ticks_between_boarding_paths != 0) return;
 	if (!approach(entity, transport, boarding_range)) return;
+	const EntityId carrier = entity.target;
 	set_order(entity, Order::Idle);
-	entity.carrier = entity.target;
+	entity.carrier = carrier;
 	transport.passengers.push_back(id);
 }
 
@@ -720,7 +721,9 @@ void World::land(const Shot& shot)
 	{
 		const Entity& other = entities[id];
 		const bool is_target = shot.weapon_type ? other.is_on_map() && get_type(other).hit_points > 0 && are_enemies(attacker.player, other.player) : can_attack(attacker, other);
-		if (!is_target || get_type(other).medium != medium) return;
+		// missiles and bombs were not aimed at anybody, and hit whatever isn't in the air
+		const bool is_in_reach = shot.weapon_type ? get_type(other).medium != Medium::Air : get_type(other).medium == medium;
+		if (!is_target || !is_in_reach) return;
 		const Fixed extent = get_type(other).size > 0 ? Fixed::from_ratio(get_type(other).size, 2) : get_type(other).radius;
 		if (get_length(other.position - shot.target_position) <= type.splash_radius + extent) hit.push_back(id);
 	};
@@ -960,15 +963,16 @@ void World::work_on_conversion(Entity& entity)
 		{
 			if (worker.is_alive && worker.player == target.player && worker.target == entity.target && (worker.order == Order::Gather || worker.order == Order::Build)) set_order(worker, Order::Idle);
 		}
-		for (const uint32_t tech : target.queue)
-		{
-			const Resources costs = get_costs(target.player, rules.techs[tech]);
-			for (std::size_t i = 0; i < resource_count; i++) players[target.player].resources[i] += costs[i];
-		}
-		target.queue.clear();
-		target.queue_ticks = 0;
-		target.rally_point.reset();
 	}
+	// also of carriers
+	for (const uint32_t tech : target.queue)
+	{
+		const Resources costs = get_costs(target.player, rules.techs[tech]);
+		for (std::size_t i = 0; i < resource_count; i++) players[target.player].resources[i] += costs[i];
+	}
+	target.queue.clear();
+	target.queue_ticks = 0;
+	target.rally_point.reset();
 	if (is_center)
 	{
 		const std::set<uint32_t> known = players[target.player].research;

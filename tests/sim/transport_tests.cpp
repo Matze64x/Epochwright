@@ -66,6 +66,7 @@ TEST_CASE("a transport takes as many units across the water as fit in")
 
 	run(world, {sim::InteractCommand{.player = 1, .entities = units, .target = transport}}, 800);
 	CHECK(world.get_entities()[transport].passengers.size() == 3);
+	for (const EntityId id : world.get_entities()[transport].passengers) CHECK(world.get_entities()[id].carrier == transport);
 	CHECK(count_on_map(world, units) == 1);
 	CHECK(world.get_players()[1].population == population);
 	CHECK(!world.get_players()[1].is_defeated);

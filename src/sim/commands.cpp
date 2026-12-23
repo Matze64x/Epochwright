@@ -67,7 +67,7 @@ void World::execute(const InteractCommand& command)
 			if (target.passengers.size() >= target_type.capacity) continue;
 			set_order(entity, Order::Board, command.target);
 			// ships come to the coast
-			if (target.order != Order::Idle) continue;
+			if (target.order != Order::Idle || target.is_frozen || target.warp_ticks > 0) continue;
 			set_order(target, Order::Move);
 			move_to(target, entity.position);
 		}
@@ -335,7 +335,7 @@ bool World::can_use_ability(const Entity& entity) const
 {
 	const Skills& skills = get_type(entity).skills;
 	const uint32_t epoch = players[entity.player].epoch;
-	if (skills.ability == Ability::None || !entity.is_alive || entity.ticks_to_build > 0 || entity.disabled_ticks > 0 || entity.ability_ticks > 0) return false;
+	if (skills.ability == Ability::None || !entity.is_alive || entity.ticks_to_build > 0 || entity.disabled_ticks > 0 || entity.ability_ticks > 0 || entity.is_frozen || entity.warp_ticks > 0) return false;
 	if (epoch < skills.first_ability_epoch || epoch > skills.last_ability_epoch) return false;
 	if (skills.ability == Ability::Hurry && (entity.queue.empty() || !rules.techs[entity.queue.front()].type)) return false;
 	if (skills.ability == Ability::Frenzy && entity.hit_points <= get_type(entity).hit_points / frenzy_price) return false;

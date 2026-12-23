@@ -275,6 +275,20 @@ TEST_CASE("a full hangar trains no more planes, and those inside go down with it
 	CHECK(std::ranges::none_of(world.get_entities(), &Entity::is_alive));
 }
 
+TEST_CASE("destroyed planes leave their places in the hangar to others")
+{
+	sim::Setup setup = make_airfield();
+	const EntityId base = add_entity(setup, airport, {Fixed::from_int(30), Fixed::from_int(20)});
+	World world(setup);
+	const sim::TrainCommand train{.player = 1, .building = base, .tech = train_fighter};
+	run(world, {train, train}, 60);
+	REQUIRE(get(world, base).passengers.size() == 2);
+	run(world, {sim::DestroyCommand{.player = 1, .entities = get(world, base).passengers}}, 2);
+	CHECK(get(world, base).passengers.empty());
+	run(world, {train}, 60);
+	CHECK(get(world, base).passengers.size() == 1);
+}
+
 TEST_CASE("aircraft carriers have a hangar as well")
 {
 	sim::Setup setup = make_airfield(make_setup(std::vector<std::string_view>(40, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~")));

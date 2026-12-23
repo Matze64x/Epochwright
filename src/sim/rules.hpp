@@ -97,6 +97,8 @@ struct Civilization
 	uint32_t conversion_resistance = 0;
 	// more damage for units on land that stand higher than their target
 	uint32_t high_ground = 0;
+	// what it can do that others can't, see Tech::power
+	std::optional<uint32_t> power{};
 };
 
 // what something does to those around it
@@ -257,6 +259,9 @@ struct Tech
 	std::vector<Upgrade> upgrades{};
 	// in Rules::research
 	std::optional<uint32_t> research{};
+	// only for civilizations with this power, or only for those without the other one, which have something better
+	std::optional<uint32_t> power{};
+	std::optional<uint32_t> replacing_power{};
 
 	bool advances_epoch() const { return !type && upgrades.empty() && !research; }
 };

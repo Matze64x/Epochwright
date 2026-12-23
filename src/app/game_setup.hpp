@@ -36,6 +36,7 @@ private:
 	void add_upgrades(const GameData& data);
 	void remove_useless_buildings();
 	void add_training_improvements();
+	void set_powers(const GameData& data);
 };
 
 struct StartingResources

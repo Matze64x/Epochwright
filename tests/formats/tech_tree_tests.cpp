@@ -96,6 +96,12 @@ TEST_CASE("a tech of the expansion has one more column")
 	REQUIRE(epochs[0].techs.size() == 2);
 	CHECK(epochs[0].techs[0].producer_ids == std::vector<uint32_t>{32, 480});
 	CHECK(epochs[1].advance.name == "Second epoch");
+	// the padding sets all of its flags
+	CHECK(epochs[0].techs[0].is_for_scenarios);
+	std::vector<std::byte> for_skirmishes = data;
+	constexpr std::size_t second_tech_offset = 4 + 268 + 4;
+	for_skirmishes[second_tech_offset + 245] = std::byte(0);
+	CHECK_FALSE(formats::read_tech_tree(for_skirmishes, formats::GameVersion::Expansion)[0].techs[0].is_for_scenarios);
 	CHECK_THROWS_AS(formats::read_tech_tree(data), formats::FormatError);
 }
 

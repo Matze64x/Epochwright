@@ -15,6 +15,11 @@ aren't known yet:
 | dbeffects | 68 | 88 |
 | dbcivilization | 416 | 600: 23 more bonuses, which are the powers of civilizations |
 
+Column 244 of dbtechtree is one of the new ones, with a flag in each of its bytes. If the second is 1, it is only there for
+scenarios. dbcivpowers is new and has the 23 powers in records of 152 bytes: the name in 100 bytes, at offset 104 its position in the
+bonuses of dbcivilization, counted from 1, and at 116 the number of a tech, or -1. A civilization with the power has done that from the
+start: its event replaces units by their better versions, and other techs need it.
+
 In dbgraphics, dbbuttons and dbterrain, the paths of textures end with `.sst`, also if the file is a `.tga`.
 
 ## dbgraphics

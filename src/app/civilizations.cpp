@@ -26,6 +26,9 @@ constexpr std::array<Period, 4> periods{{{31816, 0, 4}, {31817, 5, 8}, {31818, 9
 
 // the names of the bonuses follow each other in Language.dll
 constexpr uint32_t first_bonus_string_id = 29717;
+// those of the powers, in that of the expansion
+constexpr uint32_t first_power_string_id = 32818;
+constexpr uint32_t first_power_description_id = 32950;
 
 // in formats::BonusGroupEntry::bonuses; the others have no meaning, or none here
 enum class BonusKind : uint32_t
@@ -92,6 +95,15 @@ bool add_bonus(sim::Bonus& bonus, BonusKind kind, uint32_t percentage, const sim
 GameCivilization make_civilization(const GameData& data, const sim::Rules& rules, const formats::CivilizationFile& file)
 {
 	GameCivilization civilization{.name = file.name, .period = {}, .first_epoch = 0, .last_epoch = 0, .bonuses = {}, .descriptions = {}};
+	for (const formats::CivilizationBonus& entry : file.bonuses)
+	{
+		if (entry.bonus < formats::original_bonus_count) continue;
+		const uint32_t power = entry.bonus - uint32_t(formats::original_bonus_count);
+		// most only have effects that don't exist yet
+		if (std::ranges::none_of(rules.techs, [&](const sim::Tech& tech) { return tech.power == power; })) continue;
+		civilization.bonuses.power = power;
+		civilization.descriptions.push_back(std::format("{}: {}", data.get_text(first_power_string_id + power, "Power"), data.get_text(first_power_description_id + power, "")));
+	}
 	for (uint32_t group_index = 0; group_index < data.bonus_groups.size(); group_index++)
 	{
 		const formats::BonusGroupEntry& group = data.bonus_groups[group_index];

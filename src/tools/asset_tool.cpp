@@ -93,6 +93,7 @@ void parse(std::string_view name, std::span<const std::byte> data, formats::Game
 	else if (name.ends_with("/dbweapontohit.dat")) formats::read_weapon_type_table(data);
 	else if (name.ends_with("/dbtechtree.dat")) formats::read_tech_tree(data, version);
 	else if (name.ends_with("/dbcivilization.dat")) formats::read_bonus_table(data, version);
+	else if (name.ends_with("/dbcivpowers.dat")) formats::read_power_table(data);
 	else if (name.ends_with(".civ")) formats::read_civilization(data);
 	else if (name.ends_with("/dbeffects.dat")) formats::read_effect_table(data, version);
 	else if (name.ends_with("/dbterrain.dat")) formats::read_terrain_table(data);

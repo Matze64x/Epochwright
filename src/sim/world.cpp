@@ -60,6 +60,12 @@ uint64_t hash_setup(const Setup& setup)
 		for (const uint32_t cost : tech.costs) hash.add(cost);
 		for (const uint32_t value : {tech.ticks, tech.first_epoch, tech.last_epoch}) hash.add(value);
 		hash.add(tech.is_kept);
+		// only if there are any, so that games without them stay the same
+		if (tech.power || tech.replacing_power)
+		{
+			hash.add(tech.power ? uint64_t(*tech.power) + 1 : 0);
+			hash.add(tech.replacing_power ? uint64_t(*tech.replacing_power) + 1 : 0);
+		}
 		for (const uint32_t producer : tech.producers) hash.add(producer);
 		for (const Upgrade& upgrade : tech.upgrades)
 		{
@@ -112,6 +118,7 @@ uint64_t hash_setup(const Setup& setup)
 		}
 		for (const uint32_t value : civilization.gathering) hash.add(value);
 		for (const uint32_t value : {civilization.population, civilization.conversion_resistance, civilization.high_ground}) hash.add(value);
+		if (civilization.power) hash.add(uint64_t(*civilization.power) + 1);
 	}
 	return hash.get();
 }
@@ -163,7 +170,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		// whoever starts later has done everything up to then
 		for (const Tech& tech : rules.techs)
 		{
-			if (tech.first_epoch > player.epoch) continue;
+			if (tech.first_epoch > player.epoch || !is_for(id, tech)) continue;
 			for (const Upgrade& upgrade : tech.upgrades) players[id].upgraded_types.emplace(upgrade.old_type, upgrade.new_type);
 			if (tech.research) finish_research(id, *tech.research);
 		}
@@ -468,8 +475,15 @@ bool World::can_afford(PlayerId player, const Resources& costs) const
 	return std::ranges::equal(costs, players[player].resources, std::less_equal());
 }
 
+bool World::is_for(PlayerId player, const Tech& tech) const
+{
+	const std::optional<uint32_t>& power = civilizations[player].power;
+	return (!tech.power || tech.power == power) && (!tech.replacing_power || tech.replacing_power != power);
+}
+
 bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const
 {
+	if (!is_for(player, tech)) return false;
 	const uint32_t epoch = players[player].epoch;
 	const bool is_outdated = epoch > tech.last_epoch && !(tech.is_kept && players[player].first_epoch <= tech.last_epoch);
 	if (epoch < tech.first_epoch || is_outdated || !std::ranges::contains(tech.producers, producer_type)) return false;

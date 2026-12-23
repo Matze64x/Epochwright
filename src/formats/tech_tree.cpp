@@ -23,6 +23,9 @@ constexpr std::size_t required_id_offset = 156;
 constexpr std::size_t object_id_offset = 172;
 constexpr std::size_t button_id_offset = 176;
 constexpr std::size_t description_offset = 184;
+// only in the expansion, a byte for each of four flags
+constexpr std::size_t flags_offset = 244;
+constexpr uint32_t scenario_flag = 0x100;
 
 TechEntry read_tech(ByteReader& reader, GameVersion version)
 {
@@ -48,6 +51,7 @@ TechEntry read_tech(ByteReader& reader, GameVersion version)
 	if (required_id != 0 && required_id != 0xffffffff) tech.required_id = required_id;
 	tech.description_string_id = read_u32_at(description_offset);
 	tech.button_id = read_u32_at(button_id_offset);
+	tech.is_for_scenarios = version == GameVersion::Expansion && (read_u32_at(flags_offset) & scenario_flag) != 0;
 	// one at a time, so that a wrong count runs into the end of the data instead of allocating memory for it
 	const uint32_t producer_count = reader.read_u32();
 	for (uint32_t i = 0; i < producer_count; i++) tech.producer_ids.push_back(reader.read_u32());

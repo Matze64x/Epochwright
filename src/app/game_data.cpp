@@ -45,6 +45,7 @@ GameData::GameData(const std::filesystem::path& game_directory, const std::optio
 	unit_sets = formats::read_unit_set_table(read_file("db/dbunitset.dat"));
 	bonus_groups = formats::read_bonus_table(read_file("db/dbcivilization.dat"), version);
 	premade_civilizations = formats::read_premade_civilization_table(read_file("db/dbpremadecivs.dat"));
+	if (version == formats::GameVersion::Expansion) powers = formats::read_power_table(read_file("db/dbcivpowers.dat"));
 	read_epoch_changes();
 	strings = load_strings(game_directory / "Language.dll");
 	if (!expansion_directory) return;

@@ -35,8 +35,11 @@ constexpr double seconds_per_nuclear_bomb = 30.0;
 constexpr uint32_t airport_runway_length = 6;
 
 // The table doesn't seem to tell, but every kind of unit has its own AI scripts.
-sim::Medium get_medium(std::string_view script_name)
+sim::Medium get_medium(const formats::ObjectEntry& object)
 {
+	const std::string_view script_name = object.ai_script_name;
+	// Spaceships have some of the scripts of ships. There is no space on our maps, so they fly.
+	if (object.name.starts_with("Sp15 - ") || script_name == "Space Fighter") return sim::Medium::Air;
 	constexpr std::array<std::string_view, 7> water{"Sea", "Sea Patrolling", "Sea Transport", "Fishing boat", "Aircraft Carrier", "Nuclear Submarine", "Torpedo"};
 	constexpr std::array<std::string_view, 8> air{"Air", "Bomber", "Eagle", "helicopter", "helicopter transport", "Nuke Missile", "Projectile", "Anti Matter Storm"};
 	if (std::ranges::contains(water, script_name)) return sim::Medium::Water;
@@ -52,8 +55,8 @@ bool is_walkable(const formats::ObjectEntry& object)
 // Some are only markers, and some are the parts of something that doesn't exist in the game yet.
 bool is_usable(const formats::TechEntry& tech)
 {
-	constexpr std::array<std::string_view, 5> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding"};
-	if (tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
+	constexpr std::array<std::string_view, 6> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding", "cp "};
+	if (tech.is_for_scenarios || tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
 	// The capitol is only there at the start. Women do the same as men.
 	return !tech.name.contains("xSP") && !tech.name.contains("Capitol") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
 }
@@ -117,7 +120,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 	// the class of an object in dbfamily tells buildings from the rest
 	const bool is_building = object.ai_script_name.ends_with("uilding") || object.ai_script_name == "Land Garrison" || object.ai_script_name == "Gate" || object.name.starts_with("b ") || object.name.starts_with("w ");
 	const sim::Fixed speed = is_building ? sim::Fixed() : to_fixed(object.speed) * tick_length;
-	const sim::Medium medium = get_medium(object.ai_script_name);
+	const sim::Medium medium = get_medium(object);
 	sim::EntityType type{
 		.medium = object.name == "b  Dock" || object.name == "b  Navy Yard" || object.ai_script_name == "Stationary Naval Resource" ? sim::Medium::Water : medium,
 		.speed = speed,
@@ -140,7 +143,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.is_worker = object.ai_script_name == "Citizen" || object.ai_script_name == "Fishing boat",
 		.population = speed > sim::Fixed() ? object.population : 0,
 		// heroes
-		.is_unique = object.name.starts_with("h "),
+		.is_unique = object.name.starts_with("h ") || object.name.starts_with("h1 ") || object.name.starts_with("h2 "),
 		.improvement = object.upgrade_index,
 		.auras = {},
 		.converts = object.ai_script_name == "Land Priest",
@@ -174,7 +177,7 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 	type.is_animal = speed > sim::Fixed() && type.resource && medium == sim::Medium::Land;
 	// one for each of its cells
 	if (is_building && type.resource) type.max_workers = object.tile_count * object.tile_count;
-	if (object.flight_seconds > 0 && (object.ai_script_name == "Air" || object.ai_script_name == "Bomber"))
+	if (object.flight_seconds > 0 && (object.ai_script_name == "Air" || object.ai_script_name == "Bomber" || object.ai_script_name == "Space Fighter"))
 	{
 		type.is_plane = true;
 		type.flight_ticks = to_ticks(object.flight_seconds);
@@ -290,6 +293,8 @@ GameRules::GameRules(const GameData& data)
 			const auto type = types_by_object_id.find(*entry.object_id);
 			if (type == types_by_object_id.end()) continue;
 			const sim::EntityType& created = rules.types[type->second];
+			// add_gates() makes those
+			if (created.is_gate) continue;
 			// what can't do anything yet
 			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.hangar_capacity == 0 && created.auras.empty()) continue;
 			add_tech(entry, type->second, entry.first_epoch, entry.last_epoch);
@@ -306,10 +311,46 @@ GameRules::GameRules(const GameData& data)
 	}
 	add_gates(data);
 	add_upgrades(data);
+	set_powers(data);
 	replace_old_versions(data);
 	remove_useless_buildings();
 	add_training_improvements();
 	civilizations = make_civilizations(data, rules);
+}
+
+// What needs the tech of a power is only for the civilizations that have it, and what that replaces is for all others.
+void GameRules::set_powers(const GameData& data)
+{
+	for (const formats::PowerEntry& power : data.powers)
+	{
+		if (!power.tech_id) continue;
+		const uint32_t number = power.bonus - uint32_t(formats::original_bonus_count);
+		std::set<uint32_t> old_types;
+		std::set<uint32_t> new_types;
+		for (const formats::TechEpoch& epoch : data.epochs)
+		{
+			const auto entry = std::ranges::find(epoch.techs, *power.tech_id, &formats::TechEntry::id);
+			if (entry == epoch.techs.end() || !entry->event_index) continue;
+			const auto event = std::ranges::find(data.events, *entry->event_index, &formats::EventEntry::index);
+			if (event == data.events.end()) continue;
+			for (const formats::EffectEntry& effect : data.effects)
+			{
+				if (effect.kind != formats::EffectKind::Replacement || !std::ranges::contains(event->effects, effect.number)) continue;
+				const auto old_type = types_by_object_id.find(effect.object_id);
+				const auto new_type = types_by_object_id.find(effect.value);
+				if (old_type == types_by_object_id.end() || new_type == types_by_object_id.end()) continue;
+				old_types.insert(old_type->second);
+				new_types.insert(new_type->second);
+			}
+		}
+		for (std::size_t i = 0; i < rules.techs.size(); i++)
+		{
+			sim::Tech& tech = rules.techs[i];
+			const auto creates = [&](const std::set<uint32_t>& types) { return (tech.type && types.contains(*tech.type)) || std::ranges::any_of(tech.upgrades, [&](const sim::Upgrade& upgrade) { return types.contains(upgrade.new_type); }); };
+			if (techs[i]->required_id == power.tech_id || creates(new_types)) tech.power = number;
+			else if (creates(old_types)) tech.replacing_power = number;
+		}
+	}
 }
 
 // Everything that trains or researches can learn to do it faster.
@@ -352,7 +393,7 @@ void GameRules::add_upgrades(const GameData& data)
 	{
 		for (const formats::TechEntry& entry : epoch.techs)
 		{
-			if (entry.object_id || !entry.event_index || entry.name.empty()) continue;
+			if (entry.object_id || !entry.event_index || entry.name.empty() || entry.is_for_scenarios) continue;
 			const auto event = std::ranges::find(data.events, *entry.event_index, &formats::EventEntry::index);
 			if (event == data.events.end()) continue;
 			sim::Tech tech{
@@ -427,6 +468,8 @@ void GameRules::replace_old_versions(const GameData& data)
 		const auto is_upgrade = [&](const sim::Upgrade& upgrade) { return new_tech && upgrade.new_type == rules.techs[*new_tech].type; };
 		if (std::ranges::any_of(rules.techs, [&](const sim::Tech& tech) { return std::ranges::any_of(tech.upgrades, is_upgrade); })) continue;
 		if (!old_tech || !new_tech) continue;
+		// a power does it from the start
+		if (rules.techs[*new_tech].power && rules.techs[*old_tech].replacing_power == rules.techs[*new_tech].power) continue;
 		const uint32_t old_type = *rules.techs[*old_tech].type;
 		const uint32_t new_type = *rules.techs[*new_tech].type;
 		if (!predecessors.emplace(new_type, old_type).second) continue;

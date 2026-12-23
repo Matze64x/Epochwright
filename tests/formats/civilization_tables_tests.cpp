@@ -76,6 +76,29 @@ TEST_CASE("bonus groups of the expansion also have powers")
 	CHECK_THROWS_AS(formats::read_bonus_table(data), formats::FormatError);
 }
 
+TEST_CASE("powers are a bonus and can have a tech")
+{
+	std::vector<std::byte> data;
+	append_u32(data, 2);
+	for (const uint32_t bonus : {38u, 60u})
+	{
+		const std::size_t start = data.size();
+		append_padding(data, start + 104);
+		append_u32(data, bonus);
+		append_padding(data, start + 116);
+		append_u32(data, bonus == 38 ? 1044 : 0xffffffff);
+		append_padding(data, start + 152);
+	}
+	const std::vector<formats::PowerEntry> powers = formats::read_power_table(data);
+	REQUIRE(powers.size() == 2);
+	CHECK(powers[0].bonus == 37);
+	CHECK(powers[0].tech_id == 1044);
+	CHECK(powers[1].bonus == 59);
+	CHECK_FALSE(powers[1].tech_id);
+	data[4 + 104] = std::byte(37);
+	CHECK_THROWS_AS(formats::read_power_table(data), formats::FormatError);
+}
+
 TEST_CASE("premade civilizations have names and a period")
 {
 	std::vector<std::byte> data;

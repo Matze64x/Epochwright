@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -53,6 +54,15 @@ struct PremadeCivilizationEntry
 	uint32_t period_string_id;
 };
 
+// one of the expansion's powers of civilizations, from db/dbcivpowers.dat
+struct PowerEntry
+{
+	// in BonusGroupEntry::bonuses
+	uint32_t bonus;
+	// TechEntry::id of what a civilization with the power has done from the start; none for most
+	std::optional<uint32_t> tech_id;
+};
+
 // what a civilization has, from a .civ file
 struct CivilizationBonus
 {
@@ -72,5 +82,6 @@ std::vector<UnitSetEntry> read_unit_set_table(std::span<const std::byte> data);
 // without the unused entries, as the files don't count them
 std::vector<BonusGroupEntry> read_bonus_table(std::span<const std::byte> data, GameVersion version = GameVersion::Original);
 std::vector<PremadeCivilizationEntry> read_premade_civilization_table(std::span<const std::byte> data);
+std::vector<PowerEntry> read_power_table(std::span<const std::byte> data);
 CivilizationFile read_civilization(std::span<const std::byte> data);
 } // namespace formats

@@ -227,6 +227,8 @@ public:
 	bool can_afford(PlayerId player, const Resources& costs) const;
 	// that the player's epoch allows it and that this type offers it
 	bool is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const;
+	// whether the player's civilization can ever use it
+	bool is_for(PlayerId player, const Tech& tech) const;
 	// what the player has of this type now, after all upgrades
 	uint32_t get_current_type(PlayerId player, uint32_t type) const;
 	// whether a building fits there; the position has to be from align_building()

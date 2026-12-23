@@ -121,6 +121,42 @@ TEST_CASE("a civilization pays less and gets it sooner")
 	CHECK(world.get_players()[1].resources == sim::Resources{960, 1000, 1000, 980, 1000});
 }
 
+TEST_CASE("a power gives a civilization something else than the others have")
+{
+	constexpr uint32_t power = 3;
+	constexpr uint32_t train_elite = 2;
+	constexpr uint32_t upgrade_soldier = 3;
+	sim::Civilization civilization;
+	civilization.power = power;
+	sim::Setup setup = make_game(civilization);
+	const uint32_t elite = uint32_t(setup.rules.types.size());
+	setup.rules.types.push_back(setup.rules.types[soldier]);
+	sim::Tech elite_tech = setup.rules.techs[train_soldier];
+	elite_tech.type = elite;
+	elite_tech.power = power;
+	setup.rules.techs[train_soldier].replacing_power = power;
+	setup.rules.techs.push_back(elite_tech);
+	const auto is_available = [](const World& world, sim::PlayerId player, uint32_t tech) { return world.is_available(player, world.get_rules().techs[tech], barracks); };
+	SECTION("from the start")
+	{
+		const World world(setup);
+		CHECK(is_available(world, 1, train_elite));
+		CHECK_FALSE(is_available(world, 1, train_soldier));
+		CHECK_FALSE(is_available(world, 2, train_elite));
+		CHECK(is_available(world, 2, train_soldier));
+	}
+	SECTION("only its own upgrades are done for a later start")
+	{
+		sim::Tech upgrade{.costs = {1, 0, 0, 0, 0}, .ticks = 1, .first_epoch = 0, .last_epoch = 9, .producers = {barracks}, .upgrades = {{.old_type = worker, .new_type = elite}}};
+		upgrade.power = power;
+		setup.rules.techs.push_back(upgrade);
+		const World world(setup);
+		CHECK(world.get_players()[1].upgraded_types.contains(worker));
+		CHECK_FALSE(world.get_players()[2].upgraded_types.contains(worker));
+		CHECK_FALSE(is_available(world, 2, upgrade_soldier));
+	}
+}
+
 TEST_CASE("an unfinished building pays back what it cost the civilization")
 {
 	sim::Setup setup = make_game({.types = {{barracks, {.cost_reduction = 15}}}});

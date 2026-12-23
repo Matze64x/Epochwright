@@ -54,6 +54,8 @@ struct GameData
 	std::vector<formats::UnitSetEntry> unit_sets;
 	std::vector<formats::BonusGroupEntry> bonus_groups;
 	std::vector<formats::PremadeCivilizationEntry> premade_civilizations;
+	// only in the expansion
+	std::vector<formats::PowerEntry> powers;
 	// What is different about an object from an epoch on, if anything. The rest is as in the object table.
 	struct EpochChanges
 	{

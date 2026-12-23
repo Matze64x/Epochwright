@@ -80,6 +80,24 @@ std::vector<PremadeCivilizationEntry> read_premade_civilization_table(std::span<
 	return entries;
 }
 
+std::vector<PowerEntry> read_power_table(std::span<const std::byte> data)
+{
+	constexpr std::size_t record_byte_size = 152;
+	constexpr std::size_t bonus_offset = 104;
+	constexpr std::size_t tech_id_offset = 116;
+	std::vector<PowerEntry> entries;
+	for (const std::span<const std::byte> record : read_fixed_records(data, record_byte_size, "power"))
+	{
+		// counted from 1
+		const uint32_t bonus = ByteReader(record.subspan(bonus_offset)).read_u32();
+		if (bonus <= original_bonus_count || bonus > bonus_count) throw FormatError("A power is an unknown bonus");
+		PowerEntry entry{.bonus = bonus - 1, .tech_id = std::nullopt};
+		if (const uint32_t tech_id = ByteReader(record.subspan(tech_id_offset)).read_u32(); tech_id != nothing) entry.tech_id = tech_id;
+		entries.push_back(entry);
+	}
+	return entries;
+}
+
 CivilizationFile read_civilization(std::span<const std::byte> data)
 {
 	constexpr uint32_t bonus_bits = 6;

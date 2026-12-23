@@ -91,6 +91,7 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 			else if (type.medium == sim::Medium::Air) kind = Remains::Kind::Aircraft;
 			Remains& remain = remains.emplace_back(Remains{.instance = drawn.instance, .kind = kind, .graphics = drawn.graphics, .height = drawn.height});
 			if (kind == Remains::Kind::Unit) remain.instance.model_index = drawn.usual_model;
+			if (remain.instance.layer != render::ModelLayer::Submerged) remain.instance.layer = render::ModelLayer::Normal;
 			const glm::vec3 position(drawn.instance.transform[3]);
 			if (kind == Remains::Kind::Building) particles.add_collapse(position, float(std::max(type.size, 1u)));
 			// wooden ships and siege engines don't explode

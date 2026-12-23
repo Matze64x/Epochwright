@@ -35,10 +35,13 @@ struct ModelAsset
 enum class ModelLayer : uint8_t
 {
 	Normal,
+	// hides units, which get an outline then
+	Building,
+	Unit,
 	// is seen through the water
 	Submerged
 };
-constexpr std::size_t model_layer_count = 2;
+constexpr std::size_t model_layer_count = 4;
 
 // a model somewhere in the world
 struct ModelInstance
@@ -91,6 +94,10 @@ public:
 	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
 	// those that are under water, after the water
 	void draw_submerged(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
+	// only their depth
+	void draw_buildings(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view) const;
+	// into the mask for the outlines, compared with that depth
+	void draw_unit_mask(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view) const;
 	// into the shadow map
 	void draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, const glm::mat4& light_view_projection, vkte::BufferHandle shadow_map) const;
 
@@ -99,7 +106,11 @@ private:
 	{
 		Normal,
 		Submerged,
-		Shadows
+		Shadows,
+		// for the outlines
+		Buildings,
+		HiddenUnits,
+		VisibleUnits
 	};
 
 	struct Draw
@@ -133,6 +144,7 @@ private:
 
 	vkte::PipelineHandle pipeline;
 	vkte::PipelineHandle shadow_pipeline;
+	vkte::PipelineHandle mask_pipeline;
 	vkte::ImageHandle fallback_texture;
 	std::vector<Model> models;
 	// one per frame in flight, as the instances change all the time

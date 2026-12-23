@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "render/model_renderer.hpp"
+#include "render/outline_renderer.hpp"
 #include "render/particle_renderer.hpp"
 #include "render/shadow_map.hpp"
 #include "render/terrain_renderer.hpp"
@@ -89,6 +90,7 @@ private:
 	TerrainRenderer terrain_renderer;
 	ParticleRenderer particle_renderer;
 	ShadowMap shadow_map;
+	OutlineRenderer outline_renderer;
 	vkte::Engine engine;
 	std::array<FrameResources, vkte::frames_in_flight> frames;
 	// per swapchain image, since presenting uses them until the image is acquired again

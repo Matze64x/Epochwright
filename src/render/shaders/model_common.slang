@@ -49,6 +49,8 @@ namespace model
 	// the alpha that is written tells how much of the pixel is covered
 	public static const uint has_coverage = 2;
 	public static const uint is_submerged = 4;
+	// something is in front of it
+	public static const uint is_hidden = 8;
 
 	float3 turn(float3 v, float3 axis, float angle)
 	{
@@ -70,6 +72,14 @@ namespace model
 	{
 		public float4 position : SV_Position;
 		public float2 uv : TEXCOORD0;
+	};
+
+	// what the mask for the outlines needs
+	public struct MaskVaryings
+	{
+		public float4 position : SV_Position;
+		public float2 uv : TEXCOORD0;
+		public nointerpolation float3 player_color : COLOR0;
 	};
 
 	// a vertex of an instance in the world

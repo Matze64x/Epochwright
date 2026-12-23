@@ -2,6 +2,8 @@ add_library(render STATIC
 	model_renderer.cpp
 	model_renderer.hpp
 	multisampling.hpp
+	outline_renderer.cpp
+	outline_renderer.hpp
 	particle_renderer.cpp
 	particle_renderer.hpp
 	renderer.cpp

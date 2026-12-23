@@ -55,10 +55,12 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 	engine.register_component(terrain_renderer);
 	engine.register_component(particle_renderer);
 	engine.register_component(shadow_map);
+	engine.register_component(outline_renderer);
 	vkte::FrameSettings frame_settings;
 	frame_settings.color_format = engine.get_swapchain().get_color_format();
 	frame_settings.depth_format = engine.get_swapchain().get_depth_format();
 	engine.construct_components(frame_settings);
+	outline_renderer.resize(engine.get_memory_manager(), engine.get_swapchain().get_extent());
 }
 
 Renderer::~Renderer()
@@ -236,6 +238,7 @@ bool Renderer::resize()
 	if (!engine.resize(present_settings)) return false;
 	ensure_render_finished_semaphores();
 	create_sampled_images();
+	outline_renderer.resize(engine.get_memory_manager(), engine.get_swapchain().get_extent());
 	resize_requested = false;
 	return true;
 }
@@ -277,6 +280,9 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 		model_renderer.draw_shadows(engine, memory_manager, cb, view.model, shadow_map.get_view_projection(), shadow_buffer);
 		shadow_map.end(memory_manager, cb);
 	}
+
+	const bool has_outlines = std::ranges::contains(view.model.instances, ModelLayer::Unit, &ModelInstance::layer) && std::ranges::contains(view.model.instances, ModelLayer::Building, &ModelInstance::layer);
+	if (has_outlines) outline_renderer.draw_mask(memory_manager, cb, [&] { model_renderer.draw_buildings(engine, memory_manager, cb, view.model); }, [&] { model_renderer.draw_unit_mask(engine, memory_manager, cb, view.model); });
 
 	vkte::perform_image_layout_transition(cb, vkte::ImageTransitionDescription{
 		.image = color_image,
@@ -372,6 +378,7 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 		depth_attachment.imageView = swapchain.get_depth_view();
 		cb.beginRendering(rendering_info);
 	}
+	if (has_outlines) outline_renderer.draw(engine, cb);
 	// ImGui skips windows that are fully transparent, along with their input
 	ImGui::GetStyle().Alpha = show_debug_window ? 1.0f : 0.0f;
 	engine.get_ui().new_frame("Debug");

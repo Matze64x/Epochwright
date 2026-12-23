@@ -32,7 +32,7 @@ struct PushConstants
 	uint32_t first_vertex;
 	uint32_t vertex_count;
 	uint32_t frame_count;
-	// 1 for the player's color, 2 for coverage, 4 for being under water
+	// 1 for the player's color, 2 for coverage, 4 for being under water, 8 for being hidden
 	uint32_t flags;
 	glm::vec3 player_color;
 	uint32_t shadow_map_id;
@@ -91,6 +91,11 @@ void ModelRenderer::declare_resources(vkte::ResourceDeclarations& declarations, 
 	settings.color_formats.clear();
 	settings.rasterization_samples = vk::SampleCountFlagBits::e1;
 	shadow_pipeline = declarations.add_pipeline(settings);
+	settings.shaders.clear();
+	settings.shaders.emplace_back("model_mask.vert.slang", vk::ShaderStageFlagBits::eVertex);
+	settings.shaders.emplace_back("model_mask.frag.slang", vk::ShaderStageFlagBits::eFragment);
+	settings.color_formats = {vk::Format::eR8G8B8A8Unorm};
+	mask_pipeline = declarations.add_pipeline(settings);
 
 	const formats::PixelImage gray{.width = 1, .height = 1, .has_alpha = false, .pixels = {std::byte(160), std::byte(160), std::byte(160), std::byte(255)}};
 	fallback_texture = add_texture(memory_manager, "fallback texture", gray);
@@ -192,6 +197,18 @@ void ModelRenderer::draw_submerged(const vkte::Engine& engine, vkte::MemoryManag
 	draw_models(engine, memory_manager, cb, view, shadow_map, sample_count, Pass::Submerged);
 }
 
+void ModelRenderer::draw_buildings(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view) const
+{
+	draw_models(engine, memory_manager, cb, view, vkte::BufferHandle(), vk::SampleCountFlagBits::e1, Pass::Buildings);
+}
+
+void ModelRenderer::draw_unit_mask(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view) const
+{
+	// who can be seen covers those behind the building that it stands in front of
+	draw_models(engine, memory_manager, cb, view, vkte::BufferHandle(), vk::SampleCountFlagBits::e1, Pass::HiddenUnits);
+	draw_models(engine, memory_manager, cb, view, vkte::BufferHandle(), vk::SampleCountFlagBits::e1, Pass::VisibleUnits);
+}
+
 void ModelRenderer::draw_shadows(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, const glm::mat4& light_view_projection, vkte::BufferHandle shadow_map) const
 {
 	draw_models(engine, memory_manager, cb, ModelView{.view_projection = light_view_projection, .seconds = view.seconds}, shadow_map, vk::SampleCountFlagBits::e1, Pass::Shadows);
@@ -201,18 +218,35 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 {
 	if (first_instances.empty()) return;
 	const vkte::BufferHandle instance_buffer = instance_buffers[engine.get_current_frame()].handle;
-	const vkte::PipelineHandle used_pipeline = pass == Pass::Shadows ? shadow_pipeline : pipeline;
+	const bool is_mask = pass == Pass::HiddenUnits || pass == Pass::VisibleUnits;
+	const bool has_only_depth = pass == Pass::Shadows || pass == Pass::Buildings;
+	const vkte::PipelineHandle used_pipeline = has_only_depth ? shadow_pipeline : is_mask ? mask_pipeline : pipeline;
 	engine.bind(cb, used_pipeline);
+	if (is_mask)
+	{
+		cb.setDepthWriteEnable(VK_FALSE);
+		cb.setDepthCompareOp(pass == Pass::HiddenUnits ? vk::CompareOp::eGreater : vk::CompareOp::eLessOrEqual);
+	}
+	// which layers of each model
+	std::size_t first_layer = 0;
+	std::size_t layer_count = 1;
+	switch (pass)
+	{
+	case Pass::Normal: layer_count = std::size_t(ModelLayer::Submerged); break;
+	case Pass::Shadows: layer_count = model_layer_count; break;
+	case Pass::Submerged: first_layer = std::size_t(ModelLayer::Submerged); break;
+	case Pass::Buildings: first_layer = std::size_t(ModelLayer::Building); break;
+	case Pass::HiddenUnits:
+	case Pass::VisibleUnits: first_layer = std::size_t(ModelLayer::Unit); break;
+	}
 	const bool has_coverage = sample_count != vk::SampleCountFlagBits::e1;
 	set_sample_count(cb, sample_count, has_coverage);
 	for (std::size_t i = 0; i < models.size(); i++)
 	{
 		const Model& model = models[i];
-		// shadows come from all layers
-		const std::size_t first_group = i * model_layer_count + (pass == Pass::Submerged ? std::size_t(ModelLayer::Submerged) : 0);
-		const std::size_t group_count = pass == Pass::Shadows ? model_layer_count : 1;
+		const std::size_t first_group = i * model_layer_count + first_layer;
 		const uint32_t first_instance = first_instances[first_group];
-		const uint32_t instance_count = first_instances[first_group + group_count] - first_instance;
+		const uint32_t instance_count = first_instances[first_group + layer_count] - first_instance;
 		if (instance_count == 0 || model.draws.empty() || (pass == Pass::Shadows && !model.casts_shadow)) continue;
 		cb.bindIndexBuffer(memory_manager.get_buffer(model.index_buffer).get(), 0, vk::IndexType::eUint32);
 		for (const Draw& draw : model.draws)
@@ -228,7 +262,7 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 				.first_vertex = draw.first_vertex,
 				.vertex_count = draw.vertex_count,
 				.frame_count = draw.frame_count,
-				.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u) | (pass == Pass::Submerged ? 4u : 0u),
+				.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u) | (pass == Pass::Submerged ? 4u : 0u) | (pass == Pass::HiddenUnits ? 8u : 0u),
 				.player_color = view.player_color,
 				.shadow_map_id = shadow_map.id,
 				.shadow_map_generation = shadow_map.generation,

@@ -936,7 +936,8 @@ void GameView::update_instances(float seconds)
 			.model_index = *model,
 			.transform = glm::mat4(1.0f),
 			.player_color = get_player_color(ui.get_data(), entity.player),
-			.brightness = fog.get_brightness(entity.position)
+			.brightness = fog.get_brightness(entity.position),
+			.layer = type.speed > sim::Fixed() && entity.player != 0 ? render::ModelLayer::Unit : type.is_building && (type.is_obstacle || type.is_gate) ? render::ModelLayer::Building : render::ModelLayer::Normal
 		};
 		if (type.speed > sim::Fixed())
 		{

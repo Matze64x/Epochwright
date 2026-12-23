@@ -155,6 +155,7 @@ void TerrainRenderer::set_terrain(vkte::MemoryManager& memory_manager, const Ter
 	}
 	first_water_texture = uint32_t(references.size());
 	water_frame_count = uint32_t(asset.water_frames.size());
+	is_space = asset.is_space;
 	for (const formats::PixelImage& frame : asset.water_frames)
 	{
 		const vkte::ImageHandle texture = textures.emplace_back(add_texture(memory_manager, "water texture", frame));
@@ -177,7 +178,7 @@ void TerrainRenderer::update_heights(vkte::MemoryManager& memory_manager, const 
 	}
 	Mesh mesh = build_mesh(map);
 	ground_index_count = uint32_t(mesh.ground_indices.size());
-	water_index_count = water_frame_count == 0 ? 0 : uint32_t(mesh.water_indices.size());
+	water_index_count = water_frame_count == 0 && !is_space ? 0 : uint32_t(mesh.water_indices.size());
 	if (mesh.ground_indices.empty()) return;
 	std::vector<uint32_t> indices = std::move(mesh.ground_indices);
 	indices.insert(indices.end(), mesh.water_indices.begin(), mesh.water_indices.end());

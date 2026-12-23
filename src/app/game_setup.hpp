@@ -22,6 +22,8 @@ struct GameRules
 	std::vector<const formats::TechEntry*> techs;
 	// by the number of the object
 	std::map<uint32_t, uint32_t> types_by_object_id;
+	// These fly, but on a map in space they are its ships and docks.
+	std::vector<uint32_t> spaceships;
 	std::vector<GameCivilization> civilizations;
 
 	// For sorting techs in Rules::techs. What takes the place of another unit or building, by an upgrade or in a later epoch, has the same one.
@@ -49,6 +51,10 @@ struct StartingResources
 
 // what the game offers in dbstartingresources, in ascending order
 extern const std::array<StartingResources, 3> starting_resources;
+
+// the index in dbterrain, only in the expansion
+constexpr uint8_t space_terrain = 79;
+bool is_in_space(const formats::TerrainMap& map);
 
 // The start of the game on a map. The entities are in the order of the scenario's objects. Without players, nobody fights.
 sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& rules, std::vector<sim::Setup::Player> players);

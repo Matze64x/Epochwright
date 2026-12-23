@@ -29,7 +29,7 @@ constexpr uint32_t loading_text = 30293;
 constexpr uint32_t reveal_map_text = 30283;
 constexpr std::array<uint32_t, 2> no_yes_texts{30289, 30288};
 
-constexpr std::array<uint32_t, 5> map_kind_texts{27000, 27006, 27002, 27001, 27003};
+constexpr std::array<uint32_t, 6> map_kind_texts{27000, 27006, 27002, 27001, 27003, 0};
 constexpr std::array<uint32_t, 3> difficulty_texts{30269, 30248, 30270};
 constexpr std::array<uint32_t, 3> starting_resources_texts{7149, 7148, 7150};
 
@@ -126,7 +126,7 @@ void MainMenu::draw_overlay()
 		if (!options.is_open()) screen = Screen::Title;
 		break;
 	case Screen::Loading:
-		ui.draw_background("textures/splash");
+		ui.draw_background(settings.version == formats::GameVersion::Expansion ? "textures/bkg_splash" : "textures/splash");
 		ImGui::PushFont(ui.get_title_font());
 		{
 			const std::string text = ui.get_data().get_text(loading_text, "Creating the world...");
@@ -145,7 +145,7 @@ void MainMenu::draw_overlay()
 
 void MainMenu::draw_title()
 {
-	ui.draw_background("textures/mainmenuback");
+	ui.draw_background(has_expansion ? "textures/bkg_title" : "textures/mainmenuback");
 	const GameData& data = ui.get_data();
 	const float scale = Ui::get_scale();
 	const ImVec2 button(440.0f * scale, 92.0f * scale);
@@ -338,8 +338,10 @@ void MainMenu::draw_skirmish()
 		draw_choice("Game", version, 2, [](uint32_t i) { return std::string(i == 0 ? "Empire Earth" : "The Art of Conquest"); });
 		settings.version = formats::GameVersion(version);
 	}
-	uint32_t kind = uint32_t(settings.map.kind);
-	draw_choice(data.get_text(map_type_text, "Map Type"), kind, uint32_t(map_kind_names.size()), [&](uint32_t i) { return data.get_text(map_kind_texts[i], map_kind_names[i]); });
+	// the last one is in space
+	const uint32_t map_kind_count = uint32_t(map_kind_names.size()) - (settings.version == formats::GameVersion::Expansion ? 0 : 1);
+	uint32_t kind = std::min(uint32_t(settings.map.kind), map_kind_count - 1);
+	draw_choice(data.get_text(map_type_text, "Map Type"), kind, map_kind_count, [&](uint32_t i) { return data.get_text(map_kind_texts[i], map_kind_names[i]); });
 	settings.map.kind = MapKind(kind);
 	uint32_t map_size = uint32_t(std::ranges::find(map_sizes, settings.map.side_length, &MapSize::side_length) - map_sizes.begin());
 	draw_choice(data.get_text(map_size_text, "Map Size"), map_size, uint32_t(map_sizes.size()), [&](uint32_t i) { return data.get_text(map_sizes[i].text, map_sizes[i].fallback); });
@@ -361,7 +363,13 @@ void MainMenu::draw_skirmish()
 	draw_choice(data.get_text(difficulty_text, "Difficulty Level"), difficulty, uint32_t(difficulty_texts.size()), [&](uint32_t i) { return data.get_text(difficulty_texts[i], "?"); });
 	settings.difficulty = ai::Difficulty(difficulty);
 	draw_choice(data.get_text(resources_text, "Resources"), settings.resources, uint32_t(starting_resources.size()), [&](uint32_t i) { return data.get_text(starting_resources_texts[i], starting_resources[i].name); });
-	draw_choice(data.get_text(epoch_text, "Starting Epoch"), settings.epoch, uint32_t(data.epochs.size()), [&](uint32_t i) { return data.get_epoch_name(i); });
+	if (settings.map.kind == MapKind::Space)
+	{
+		uint32_t choice = 0;
+		draw_choice(data.get_text(epoch_text, "Starting Epoch"), choice, 1, [&](uint32_t) { return space_epoch < data.epochs.size() ? data.get_epoch_name(space_epoch) : "Space Age"; });
+		settings.epoch = space_epoch;
+	}
+	else draw_choice(data.get_text(epoch_text, "Starting Epoch"), settings.epoch, uint32_t(data.epochs.size()), [&](uint32_t i) { return data.get_epoch_name(i); });
 	uint32_t reveals_map = settings.has_fog ? 0 : 1;
 	draw_choice(data.get_text(reveal_map_text, "Reveal Map"), reveals_map, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
 	settings.has_fog = reveals_map == 0;

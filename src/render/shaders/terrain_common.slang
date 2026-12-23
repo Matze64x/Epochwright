@@ -28,6 +28,7 @@ namespace terrain
 		public vkte.BufferHandle textures;
 		public uint map_size;
 		public uint first_water_texture;
+		// 0 for space, which has stars instead
 		public uint water_frame_count;
 		public float seconds;
 		// per cell, only if there is one

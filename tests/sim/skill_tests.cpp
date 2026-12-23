@@ -328,3 +328,45 @@ TEST_CASE("paratroopers jump off at the place and are paid then")
 		if (entity.type == types.soldier) CHECK(sim::get_length(entity.position - at(28, 20)) < Fixed::from_int(5));
 	}
 }
+
+TEST_CASE("a teleporter sends those around it")
+{
+	Types types{};
+	sim::Setup setup = make_game(types);
+	setup.rules.types[types.building].ticks_between_attacks = 15 * second;
+	setup.rules.types[types.building].skills = {.ability = Ability::Teleport, .teleported_units = 3, .teleport_range = Fixed::from_int(25)};
+	setup.entities = {{.type = types.building, .player = 1, .position = at(10, 10)}, {.type = types.building, .player = 2, .position = at(36, 36)}, {.type = types.soldier, .player = 2, .position = at(10, 13)}, {.type = types.soldier, .player = 1, .position = at(20, 10)}};
+	setup.rules.types[types.soldier].damage = 0;
+	for (int i = 0; i < 4; i++) setup.entities.push_back({.type = types.soldier, .player = 1, .position = at(12 + i % 2, 9 + i)});
+	World world(setup);
+	const auto count_at = [&](sim::Vec2 place) { return std::ranges::count_if(world.get_entities(), [&](const Entity& entity) { return entity.type == types.soldier && sim::get_length(entity.position - place) < Fixed::from_int(3); }); };
+	SECTION("as many as fit, once in a while")
+	{
+		run(world, {AbilityCommand{.player = 1, .entities = {0}, .target = at(28, 14)}}, 1);
+		CHECK(count_at(at(28, 14)) == 3);
+		CHECK(world.get_entities()[2].position == at(10, 13));
+		CHECK(world.get_entities()[3].position == at(20, 10));
+		CHECK_FALSE(world.can_use_ability(world.get_entities()[0]));
+		run(world, {}, 15 * second);
+		run(world, {AbilityCommand{.player = 1, .entities = {0}, .target = at(28, 14)}}, 1);
+		CHECK(count_at(at(28, 14)) == 4);
+	}
+	SECTION("not too far")
+	{
+		run(world, {AbilityCommand{.player = 1, .entities = {0}, .target = at(38, 30)}}, 1);
+		CHECK(count_at(at(38, 30)) == 0);
+		CHECK(world.can_use_ability(world.get_entities()[0]));
+	}
+}
+
+TEST_CASE("farms can work without workers")
+{
+	Types types{};
+	sim::Setup setup = make_game(types);
+	setup.rules.types[types.building].ticks_per_food = second;
+	setup.entities = {{.type = types.building, .player = 1, .position = at(10, 10)}, {.type = types.building, .player = 1, .position = at(14, 10)}, {.type = types.worker, .player = 2, .position = at(30, 30)}};
+	World world(setup);
+	run(world, {}, 60 * second);
+	CHECK(world.get_players()[1].resources == sim::Resources{1120, 1000, 1000, 1000, 1000});
+	CHECK(world.get_players()[2].resources[0] == 1000);
+}

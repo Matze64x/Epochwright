@@ -18,10 +18,12 @@ enum class MapKind : uint32_t
 	// flat land without water
 	Plains,
 	// one for every player, and some without any
-	Islands
+	Islands,
+	// the same with planets in space; only for the expansion and its last epoch
+	Space
 };
 
-constexpr std::array<const char*, 5> map_kind_names{"Continental", "Mediterranean", "Highlands", "Plains", "Islands"};
+constexpr std::array<const char*, 6> map_kind_names{"Continental", "Mediterranean", "Highlands", "Plains", "Islands", "Planets in space"};
 
 struct RandomMapSettings
 {

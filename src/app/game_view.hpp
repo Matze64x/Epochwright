@@ -105,6 +105,8 @@ private:
 	// the building whose place is being chosen, in Rules::techs
 	std::optional<uint32_t> building_tech;
 	bool is_choosing_ability_target = false;
+	// instead of water
+	bool is_space = false;
 	// chosen by the player instead of by what is around it
 	std::optional<uint32_t> gate_direction;
 	// of all other buildings, see World::get_building_facing

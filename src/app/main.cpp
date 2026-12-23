@@ -287,7 +287,10 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	app::GameView* game_view = nullptr;
 	// those of the last game
 	std::optional<app::SkirmishSettings> skirmish_settings = continuation.skirmish_settings;
-	const bool has_expansion = app::find_expansion(data.game_directory).has_value();
+	const std::optional<std::filesystem::path> expansion = app::find_expansion(data.game_directory);
+	const bool has_expansion = expansion.has_value();
+	// the title screen is the same whichever game is loaded
+	if (expansion && data.version == formats::GameVersion::Original) ui.add_images(*expansion / "Data" / "data.ssa");
 	const auto show_menu = [&]
 	{
 		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, rules, save_directory, skirmish_settings, updates, has_expansion);
@@ -498,7 +501,7 @@ int check_replay(const app::Options& options)
 	return EXIT_SUCCESS;
 }
 
-void print_players(const app::GameRules& rules, const sim::World& world)
+void print_players(const sim::World& world)
 {
 	std::printf("%llu:%02llu\n", static_cast<unsigned long long>(world.get_tick_count() / 1200), static_cast<unsigned long long>(world.get_tick_count() / 20 % 60));
 	for (std::size_t i = 1; i < world.get_players().size(); i++)
@@ -512,7 +515,7 @@ void print_players(const app::GameRules& rules, const sim::World& world)
 		for (const sim::Entity& entity : world.get_entities())
 		{
 			if (!entity.is_alive || entity.player != i) continue;
-			const sim::EntityType& type = rules.rules.types[entity.type];
+			const sim::EntityType& type = world.get_rules().types[entity.type];
 			if (type.is_building) buildings++;
 			else if (type.medium == sim::Medium::Water) ships++;
 			else if (type.medium == sim::Medium::Air) aircraft++;
@@ -543,11 +546,11 @@ void simulate(const app::Options& options)
 		}
 		game.tick(std::move(commands));
 		longest = std::max(longest, std::chrono::steady_clock::now() - tick_start);
-		if (i % print_interval == 0) print_players(rules, game.get_world());
+		if (i % print_interval == 0) print_players(game.get_world());
 	}
 	if (const std::optional<uint32_t> winner = game.get_world().get_winner())
 	{
-		print_players(rules, game.get_world());
+		print_players(game.get_world());
 		std::printf("Team %u has won\n", *winner);
 	}
 	const auto to_ms = [](std::chrono::steady_clock::duration duration) { return std::chrono::duration<double, std::milli>(duration).count(); };

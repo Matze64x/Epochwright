@@ -501,6 +501,9 @@ void World::update_building(EntityId id)
 		}
 	}
 	if (get_type(entities[id]).hangar_capacity > 0) update_hangar(id);
+	const uint32_t ticks_per_food = get_type(entities[id]).ticks_per_food;
+	uint32_t& food = players[entities[id].player].resources[std::size_t(Resource::Food)];
+	if (ticks_per_food > 0 && (tick_count + id) % ticks_per_food == 0 && entities[id].player != 0 && food < max_resources) food++;
 	update_production(id);
 }
 

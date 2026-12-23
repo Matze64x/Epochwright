@@ -62,8 +62,8 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 		if (!is_last) name.remove_prefix(1);
 	}
 	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams, has_fog, civilization, version] = values;
-	const uint32_t last_epoch = version == uint32_t(formats::GameVersion::Expansion) ? 14 : 13;
-	if (kind >= map_kind_names.size() || side_length < 30 || side_length > 200 || player_count < 2 || player_count > 8 || resources >= starting_resources.size() || epoch > last_epoch || version > uint32_t(formats::GameVersion::Expansion) || difficulty > 2 || teams >= teams_names.size()) throw std::runtime_error("The name of the skirmish is invalid");
+	const uint32_t last_epoch = version == uint32_t(formats::GameVersion::Expansion) ? space_epoch : space_epoch - 1;
+	if (kind >= map_kind_names.size() || side_length < 30 || side_length > 200 || player_count < 2 || player_count > 8 || resources >= starting_resources.size() || epoch > last_epoch || version > uint32_t(formats::GameVersion::Expansion) || difficulty > 2 || teams >= teams_names.size() || (MapKind(kind) == MapKind::Space && epoch != space_epoch)) throw std::runtime_error("The name of the skirmish is invalid");
 	return SkirmishSettings{
 		.version = formats::GameVersion(version),
 		.map = {.seed = seed, .kind = MapKind(kind), .side_length = side_length, .player_count = player_count},

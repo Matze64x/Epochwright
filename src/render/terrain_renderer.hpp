@@ -36,6 +36,8 @@ struct TerrainAsset
 	std::vector<std::optional<TerrainTexture>> textures;
 	// an animation; without it, there is no water
 	std::vector<formats::PixelImage> water_frames;
+	// stars instead of water
+	bool is_space = false;
 };
 
 struct TerrainView
@@ -87,6 +89,7 @@ private:
 	uint32_t water_index_count = 0;
 	uint32_t first_water_texture = 0;
 	uint32_t water_frame_count = 0;
+	bool is_space = false;
 
 	void destroy_terrain(vkte::MemoryManager& memory_manager);
 };

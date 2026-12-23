@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "app/game_setup.hpp"
 #include "sim/fixed.hpp"
 
 namespace app
@@ -25,6 +26,11 @@ constexpr uint8_t rock = 18;
 constexpr uint8_t underwater = 26;
 constexpr uint8_t beach = 31;
 constexpr uint8_t forest_floor = 56;
+// of planets
+constexpr uint8_t red_craters = 82;
+constexpr uint8_t red_rocks = 88;
+constexpr uint8_t volcanic_rocks = 89;
+constexpr uint8_t striations = 91;
 
 // numbers in dbobjects
 constexpr uint32_t capitol = 41;
@@ -38,6 +44,9 @@ constexpr uint32_t goat = 326;
 constexpr uint32_t deer = 261;
 constexpr uint32_t fish = 315;
 constexpr std::array<uint32_t, 8> trees{338, 339, 340, 341, 342, 238, 239, 282};
+
+// they have wood
+constexpr std::array<uint32_t, 3> carbon_rocks{763, 774, 775};
 
 constexpr uint32_t starting_citizen_count = 6;
 constexpr Fixed half = Fixed::from_ratio(1, 2);
@@ -98,11 +107,11 @@ public:
 	{
 		place_towns();
 		make_heights();
-		if (settings.kind != MapKind::Islands) connect_towns();
+		if (!has_islands()) connect_towns();
 		choose_terrain();
 		for (uint32_t i = 0; i < towns.size(); i++) add_town(i);
 		add_wilderness();
-		if (settings.kind != MapKind::Islands) clear_ways();
+		if (!has_islands()) clear_ways();
 		return formats::Scenario{.terrain = std::move(map), .objects = std::move(objects)};
 	}
 
@@ -113,6 +122,9 @@ private:
 	std::vector<Vec2> towns;
 	std::vector<formats::MapObject> objects;
 	std::vector<bool> is_taken;
+
+	bool has_islands() const { return settings.kind == MapKind::Islands || settings.kind == MapKind::Space; }
+	bool is_space() const { return settings.kind == MapKind::Space; }
 
 	Vec2 get_center() const { return {Fixed::from_int(map.size) * half, Fixed::from_int(map.size) * half}; }
 
@@ -155,7 +167,7 @@ private:
 		const Noise medium(random, map.size, 11);
 		const Noise fine(random, map.size, 5);
 		const Fixed island_radius = get_island_radius();
-		const Fixed flat_radius = settings.kind == MapKind::Islands ? island_radius : Fixed::from_int(20);
+		const Fixed flat_radius = has_islands() ? island_radius : Fixed::from_int(20);
 		const Fixed center_radius = Fixed::from_ratio(settings.side_length, 1);
 		for (uint32_t y = 0; y <= map.size; y++)
 		{
@@ -171,6 +183,7 @@ private:
 				case MapKind::Mediterranean: height = (center_distance - Fixed::from_ratio(38, 100)) * Fixed::from_int(8) + (noise - half) * Fixed::from_int(4); break;
 				case MapKind::Highlands: height = Fixed::from_ratio(1, 2) + noise * noise * Fixed::from_int(14); break;
 				case MapKind::Islands:
+				case MapKind::Space:
 				{
 					const Fixed town_distance = get_town_distance(position);
 					height = (island_radius - town_distance) * Fixed::from_ratio(1, 4) + (noise - half) * Fixed::from_int(4);
@@ -253,6 +266,14 @@ private:
 				const std::array<float, 4> heights = get_heights(x, y);
 				const auto [lowest, highest] = std::ranges::minmax(heights);
 				uint8_t& terrain = map.terrain_indices[std::size_t(y) * map.size + x];
+				if (is_space())
+				{
+					// only where the ground has vanished in the dark, so that the cells don't show at the edges
+					if (highest < -1.2f) terrain = space_terrain;
+					else if (highest - lowest > 1.1f || lowest < 0.35f) terrain = volcanic_rocks;
+					else terrain = patches.get(x, y) > Fixed::from_ratio(64, 100) ? striations : patches.get(x, y) < Fixed::from_ratio(36, 100) ? red_craters : red_rocks;
+					continue;
+				}
 				if (lowest < -0.8f) terrain = underwater;
 				else if (lowest < 0.35f) terrain = beach;
 				else if (highest - lowest > 1.1f || lowest > 6.5f) terrain = rock;
@@ -413,8 +434,9 @@ private:
 				const Fixed distance = sim::get_length({Fixed::from_int(x - (*spot)[0]), Fixed::from_int(y - (*spot)[1])}) + random.get_part() * Fixed::from_int(2);
 				// not in the middle of a town
 				if (distance > reach || !is_free_land(x, y) || get_town_distance({Fixed::from_int(x), Fixed::from_int(y)}) < Fixed::from_int(9)) continue;
-				map.terrain_indices[std::size_t(y) * map.size + std::size_t(x)] = forest_floor;
-				if (random.get(100) < 72) add_natural(trees[random.get(uint32_t(trees.size()))], x, y);
+				map.terrain_indices[std::size_t(y) * map.size + std::size_t(x)] = is_space() ? volcanic_rocks : forest_floor;
+				if (random.get(100) >= 72) continue;
+				add_natural(is_space() ? carbon_rocks[random.get(uint32_t(carbon_rocks.size()))] : trees[random.get(uint32_t(trees.size()))], x, y);
 			}
 		}
 	}
@@ -434,11 +456,12 @@ private:
 			add_placed(i % 2 == 0 ? citizen : female_citizen, player, town + offset + Vec2{half, half});
 		}
 		// everything that a town needs, at the same distances for everybody
-		add_town_group(town, 6, 9, forage_bush, 3);
+		// nothing grows or lives on planets, so they need farms
+		if (!is_space()) add_town_group(town, 6, 9, forage_bush, 3);
 		add_town_group(town, 7, 11, gold_mine, 2);
 		add_town_group(town, 8, 12, stone_mine, 2);
 		add_town_group(town, 9, 13, iron_mine, 2);
-		add_town_group(town, 6, 11, goat, 5);
+		if (!is_space()) add_town_group(town, 6, 11, goat, 5);
 		for (int i = 0; i < 3; i++) add_forest(town, 13, 18, 4);
 	}
 
@@ -452,9 +475,11 @@ private:
 			add_group(center, 0, settings.side_length, gold_mine, 2);
 			add_group(center, 0, settings.side_length, iron_mine, 2);
 			add_group(center, 0, settings.side_length, stone_mine, 1);
+			if (is_space()) continue;
 			add_group(center, 0, settings.side_length, forage_bush, 2);
 			add_group(center, 0, settings.side_length, deer, 4);
 		}
+		if (is_space()) return;
 		for (uint32_t i = 0; i < area / 40; i++)
 		{
 			const uint32_t x = random.get(map.size);

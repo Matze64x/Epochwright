@@ -11,6 +11,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "app/game_setup.hpp"
 #include "formats/cem.hpp"
 #include "formats/sst.hpp"
 
@@ -118,7 +119,8 @@ render::TerrainAsset load_terrain(const GameData& data, formats::TerrainMap map)
 		std::optional<formats::PixelImage> image = join_images(images, terrain.texture_column_count);
 		if (image) asset.textures[index] = render::TerrainTexture{.image = std::move(*image), .cell_counts = glm::vec2(terrain.texture_column_count, terrain.texture_row_count)};
 	}
-	for (uint32_t i = 0; i < water_frame_count; i++)
+	asset.is_space = is_in_space(map);
+	for (uint32_t i = 0; i < water_frame_count && !asset.is_space; i++)
 	{
 		if (std::optional<formats::PixelImage> image = load_image(data.archive, std::format("{}_{}", water_texture_path, i + 1))) asset.water_frames.push_back(std::move(*image));
 	}

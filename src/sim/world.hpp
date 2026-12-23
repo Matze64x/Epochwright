@@ -17,6 +17,9 @@
 
 namespace sim
 {
+// of each kind that a player can have
+constexpr uint32_t max_resources = 1000000;
+
 enum class Order : uint8_t
 {
 	Idle,
@@ -410,6 +413,8 @@ private:
 	// returns whether it is still there
 	bool burn(EntityId building);
 	void drop_troops(EntityId plane);
+	// returns whether anybody was sent
+	bool teleport(EntityId building, Vec2 target);
 	void land(const Shot& shot);
 	// or on another one of the same kind close to it if there is no room; returns whether it found a place
 	bool start_gathering(EntityId worker, EntityId target);

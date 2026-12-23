@@ -34,6 +34,9 @@ constexpr uint32_t no_civilizations = 0;
 constexpr uint32_t random_civilization = 1;
 constexpr uint32_t first_civilization = 2;
 
+// only in the expansion
+constexpr uint32_t space_epoch = 14;
+
 struct SkirmishSettings
 {
 	formats::GameVersion version = formats::GameVersion::Original;

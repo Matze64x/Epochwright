@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -10,6 +11,7 @@
 #include <glm/glm.hpp>
 #include <imgui.h>
 
+#include "formats/ssa.hpp"
 #include "app/game_data.hpp"
 #include "app/key_bindings.hpp"
 #include "app/mouse_pointer.hpp"
@@ -55,6 +57,8 @@ public:
 	// loads it when it is first used; none if the game doesn't have it
 	// and one of its images, as animations have several
 	std::optional<UiImage> find_image(const std::string& path, std::size_t index = 0);
+	// where it looks for what the game doesn't have
+	void add_images(const std::filesystem::path& archive) { more_images.emplace(archive); }
 	// has to be called while something is drawn, in every frame
 	void show_pointer(Pointer new_pointer) { pointer.show(new_pointer, get_scale()); }
 	// one of the pictures that fill the screen, which are cut into 3 x 4 parts
@@ -68,6 +72,7 @@ public:
 
 private:
 	const KeyBindings& keys;
+	std::optional<formats::SsaArchive> more_images;
 	const GameData& data;
 	render::Renderer& renderer;
 	UiFonts fonts;

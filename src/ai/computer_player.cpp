@@ -32,6 +32,7 @@ constexpr uint32_t food_for_worker = 50;
 // from one resource to another in a turn
 constexpr int max_moved_workers = 3;
 constexpr uint32_t min_worker_count = 14;
+constexpr uint32_t max_robotic_farm_count = 8;
 // more of them don't raise the morale any further
 constexpr uint32_t max_house_count = 5;
 // it improves only types that it has at least this many of
@@ -227,6 +228,8 @@ std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(c
 		else if (amount > 4 * goals[i]) weights[i] = 0;
 		else if (amount > 2 * goals[i]) weights[i] /= 4;
 	}
+	// machines do it
+	if (std::ranges::any_of(world.get_entities(), [&](const Entity& entity) { return entity.is_alive && entity.player == player && world.get_type(entity).ticks_per_food > 0; })) weights[std::size_t(Resource::Food)] = 0;
 	return weights;
 }
 
@@ -286,8 +289,22 @@ void ComputerPlayer::use_abilities(const World& world, const Overview& overview,
 		case sim::Ability::Hurry:
 			if (is_in_danger || std::ranges::min(budget) > plenty) target = entity.position;
 			break;
-		// it has no such planes
-		case sim::Ability::DropTroops: break;
+		case sim::Ability::DropTroops:
+		{
+			// only a full plane, and if it can pay for all of them
+			constexpr uint32_t enough = 600;
+			constexpr Fixed drop_distance = Fixed::from_int(20);
+			if (entity.order != Order::Idle || entity.attacks_left < world.get_type(entity).ammunition || std::min(budget[std::size_t(sim::Resource::Food)], budget[std::size_t(sim::Resource::Iron)]) < enough) break;
+			const auto center = std::ranges::find_if(entities, [&](const Entity& other) { return is_enemy(other) && types[other.type].is_building && std::ranges::all_of(types[other.type].accepts, std::identity()); });
+			if (center == entities.end()) break;
+			// on its side of the town, outside of the reach of most that shoots at planes
+			const Vec2 place = center->position + sim::normalize(entity.position - center->position) * drop_distance;
+			const std::optional<sim::CellIndex> cell = world.get_grid().find_cell(place);
+			if (cell && world.get_grid().get_terrain(*cell) == sim::Terrain::Land) target = place;
+			break;
+		}
+		// it doesn't build any
+		case sim::Ability::Teleport: break;
 		}
 		if (!target) continue;
 		commands.push_back(sim::AbilityCommand{.player = player, .entities = {id}, .target = *target});
@@ -453,7 +470,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 	{
 		if (overview.building_counts[type] == 0) continue;
 		if (trains_soldiers(world, type, player)) military_count += overview.building_counts[type];
-		if (types[type].resource) farm_count += overview.building_counts[type];
+		if (types[type].resource || types[type].ticks_per_food > 0) farm_count += overview.building_counts[type];
 		if (roles[type] == Role::AntiAir) anti_air_count += overview.building_counts[type];
 		else if (types[type].damage > 0 || types[type].converts) tower_count += overview.building_counts[type];
 		if (types[type].hangar_capacity > 0) hangar_count += overview.building_counts[type];
@@ -461,6 +478,8 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 	const uint32_t military_goal = std::min(1 + uint32_t(world.get_tick_count() / (4 * ticks_per_minute)), difficulty == Difficulty::Easy ? 3u : difficulty == Difficulty::Normal ? 6u : 9u);
 	std::optional<uint32_t> best;
 	std::optional<Vec2> dock_place;
+	// such as on planets
+	const bool needs_farms = farm_count < 2 && std::ranges::none_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == 0 && types[entity.type].resource == sim::Resource::Food; });
 	const bool looks_for_dock = get_random(turns_between_sailing) == 0;
 	uint32_t best_priority = 0;
 	for (uint32_t i = 0; i < techs.size(); i++)
@@ -484,7 +503,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 			// one of each kind first
 			if (military_count < military_goal) priority = count == 0 ? 60 : 30;
 		}
-		else if (type.resource && farm_count < 2 + epoch * 2) priority = 50;
+		else if ((type.resource || type.ticks_per_food > 0) && farm_count < (type.ticks_per_food > 0 ? max_robotic_farm_count : 2 + epoch * 2)) priority = needs_farms ? 70 : 50;
 		else if (type.is_market && count == 0 && military_count > 0) priority = 35;
 		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
 		else if ((type.damage > 0 || type.converts) && tower_count < epoch) priority = 20;

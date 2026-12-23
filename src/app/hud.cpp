@@ -82,6 +82,7 @@ formats::PixelImage make_map_image(const formats::TerrainMap& map)
 {
 	formats::PixelImage image{.width = map.size, .height = map.size, .has_alpha = false, .pixels = {}};
 	image.pixels.reserve(std::size_t(map.size) * map.size * 4);
+	const bool is_space = is_in_space(map);
 	for (uint32_t y = 0; y < map.size; y++)
 	{
 		for (uint32_t x = 0; x < map.size; x++)
@@ -96,12 +97,18 @@ formats::PixelImage make_map_image(const formats::TerrainMap& map)
 			case 52: color = glm::vec3(0.52f, 0.38f, 0.24f); break;
 			case 56: color = glm::vec3(0.27f, 0.31f, 0.16f); break;
 			case 70: color = glm::vec3(0.7f, 0.66f, 0.56f); break;
+			// planets
+			case 80: case 81: case 90: color = glm::vec3(0.75f, 0.74f, 0.74f); break;
+			case 83: color = glm::vec3(0.68f, 0.58f, 0.38f); break;
+			case 82: case 84: case 91: color = glm::vec3(0.56f, 0.33f, 0.27f); break;
+			case 85: case 86: case 87: case 88: case 89: color = glm::vec3(0.45f, 0.25f, 0.2f); break;
 			default: break;
 			}
 			// lit from the west, so that hills can be seen
 			const float slope = map.get_corner_height(x, y + 1) - map.get_corner_height(x + 1, y);
 			color *= std::clamp(1.0f - slope * 0.25f, 0.6f, 1.4f);
-			if (height < 0.0f) color = glm::mix(glm::vec3(0.32f, 0.5f, 0.62f), glm::vec3(0.12f, 0.27f, 0.45f), std::min(-height / 2.0f, 1.0f));
+			if (is_space && (height < 0.0f || map.get_terrain_index(x, y) == space_terrain)) color = glm::vec3(0.04f, 0.05f, 0.09f);
+			else if (height < 0.0f) color = glm::mix(glm::vec3(0.32f, 0.5f, 0.62f), glm::vec3(0.12f, 0.27f, 0.45f), std::min(-height / 2.0f, 1.0f));
 			for (int i = 0; i < 3; i++) image.pixels.push_back(std::byte(std::lround(std::clamp(color[i], 0.0f, 1.0f) * 255.0f)));
 			image.pixels.push_back(std::byte(255));
 		}
@@ -371,6 +378,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	x += 250.0f * scale;
 	y = position.y;
 	if (const uint32_t morale = type.speed > sim::Fixed() ? state.world.get_morale(entity) : 0; morale > 0) add_line(std::format("Morale +{}", morale), dim_text_color);
+	if (type.ticks_per_food > 0) add_line(std::format("{} food per minute, without workers", 60 * uint32_t(sim::ticks_per_second) / type.ticks_per_food), dim_text_color);
 	if (entity.is_hidden) add_line("Hidden from enemies", dim_text_color);
 	if (entity.disabled_ticks > 0) add_line("Disabled by a cyber ninja", dim_text_color);
 	if (entity.effect_ticks > 0) add_line(std::format("{} for {} seconds", type.skills.ability == sim::Ability::Cloak ? "Cloaks the buildings around" : "Fanatic", entity.effect_ticks / uint32_t(sim::ticks_per_second) + 1), dim_text_color);
@@ -455,7 +463,7 @@ void Hud::draw_ability(const State& state, ImVec2 position, Actions& actions)
 		const char* description;
 	};
 	// by sim::Ability
-	constexpr std::array<Info, 8> infos{{
+	constexpr std::array<Info, 9> infos{{
 		{nullptr, nullptr},
 		{"textures/but_fanaticism_15t", "Fanaticism\n50 % more damage for 20 seconds, for a quarter of the hit points"},
 		{"textures/but_bundeswer_10t", "Bundeswehr\nThis citizen becomes a partisan"},
@@ -463,7 +471,8 @@ void Hud::draw_ability(const State& state, ImVec2 position, Actions& actions)
 		{"textures/but_icbm_15t", "Launch a nuclear missile\nThen click on its target, anywhere on the map"},
 		{"textures/but_cloak", "Cloak the buildings around\nEnemies can't see them for a minute, unless they come close"},
 		{"textures/but_jit_on_10t", "Just in time\nCompletes the first unit in the queue at once, for half of its price"},
-		{"textures/act_paratroopdrop_11t", "Drop the paratroopers\nThen click on the place. Each of them costs as much as a soldier usually does."}
+		{"textures/act_paratroopdrop_11t", "Drop the paratroopers\nThen click on the place. Each of them costs as much as a soldier usually does."},
+		{"textures/mp_teleport", "Teleport\nSends up to 15 units that stand around it to the place where you click then"}
 	}};
 	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
 	const sim::Skills& skills = state.world.get_type(first).skills;
@@ -478,7 +487,7 @@ void Hud::draw_ability(const State& state, ImVec2 position, Actions& actions)
 	ImGui::SetCursorScreenPos(position);
 	const bool can_use = std::ranges::any_of(state.selection, [&](sim::EntityId id) { return state.world.can_use_ability(state.world.get_entities()[id]); });
 	if (!draw_icon_button("ability", ui.find_image(info.picture), description, size, can_use)) return;
-	if (skills.ability == sim::Ability::LaunchMissile || skills.ability == sim::Ability::DropTroops) actions.wants_ability_target = true;
+	if (sim::has_target(skills.ability)) actions.wants_ability_target = true;
 	else actions.commands.push_back(sim::AbilityCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .target = first.position});
 }
 

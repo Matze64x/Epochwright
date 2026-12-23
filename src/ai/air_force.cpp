@@ -54,7 +54,7 @@ uint32_t get_damage_percentage(const sim::Rules& rules, const EntityType& attack
 
 bool is_aircraft(const EntityType& type)
 {
-	return type.medium == sim::Medium::Air && type.speed > Fixed() && type.damage > 0;
+	return type.medium == sim::Medium::Air && type.speed > Fixed() && (type.damage > 0 || type.skills.ability == sim::Ability::DropTroops);
 }
 
 void ComputerPlayer::learn_roles(const World& world)
@@ -72,7 +72,8 @@ void ComputerPlayer::learn_roles(const World& world)
 	for (std::size_t i = 0; i < roles.size(); i++)
 	{
 		const EntityType& type = rules.types[i];
-		if (is_bomber(type) && type.damage > 0) roles[i] = Role::Bomber;
+		if (type.is_plane && type.skills.ability == sim::Ability::DropTroops) roles[i] = Role::Paratroopers;
+		else if (is_bomber(type) && type.damage > 0) roles[i] = Role::Bomber;
 		else if (can_hit(type, is_bomber)) roles[i] = is_aircraft(type) ? Role::Fighter : Role::AntiAir;
 		else if (is_aircraft(type) && (can_hit(type, is_building) || can_hit(type, is_soldier))) roles[i] = type.is_plane ? Role::Bomber : Role::Helicopter;
 	}
@@ -96,7 +97,7 @@ void ComputerPlayer::train_aircraft(const World& world, const Overview& overview
 	const std::vector<EntityType>& types = world.get_rules().types;
 	const std::span<const Entity> entities = world.get_entities();
 	if (overview.soldiers.size() < min_soldier_count) return;
-	static constexpr std::array<Role, 3> aircraft_roles{Role::Bomber, Role::Fighter, Role::Helicopter};
+	static constexpr std::array<Role, 4> aircraft_roles{Role::Bomber, Role::Fighter, Role::Helicopter, Role::Paratroopers};
 	std::array<uint32_t, aircraft_roles.size()> counts{};
 	uint32_t plane_count = 0;
 	uint32_t plane_limit = 0;
@@ -116,7 +117,7 @@ void ComputerPlayer::train_aircraft(const World& world, const Overview& overview
 			if (techs[tech].type) add(*techs[tech].type);
 		}
 	}
-	std::array<uint32_t, aircraft_roles.size()> goals = difficulty == Difficulty::Easy ? std::array<uint32_t, 3>{1, 1, 0} : difficulty == Difficulty::Normal ? std::array<uint32_t, 3>{3, 2, 2} : std::array<uint32_t, 3>{5, 3, 4};
+	std::array<uint32_t, aircraft_roles.size()> goals = difficulty == Difficulty::Easy ? std::array<uint32_t, 4>{1, 1, 0, 0} : difficulty == Difficulty::Normal ? std::array<uint32_t, 4>{3, 2, 2, 1} : std::array<uint32_t, 4>{5, 3, 4, 2};
 	// against those of others
 	if (difficulty != Difficulty::Easy) goals[1] += std::min(overview.enemy_aircraft_count / 2, 4u);
 	for (const EntityId id : overview.buildings)
@@ -222,7 +223,8 @@ void ComputerPlayer::fly(const World& world, const Overview& overview, std::vect
 		if (type.is_plane && (!entity.carrier || entity.attacks_left < type.ammunition || entity.flight_ticks_left < type.flight_ticks / 4 * 3)) continue;
 		if (roles[entity.type] == Role::Bomber) bombers.push_back(id);
 		else if (roles[entity.type] == Role::Fighter) fighters.push_back(id);
-		else helicopters.push_back(id);
+		// see use_abilities
+		else if (roles[entity.type] != Role::Paratroopers) helicopters.push_back(id);
 	}
 	const Vec2 town = entities[overview.center.value_or(overview.aircraft[0])].position;
 

@@ -8,8 +8,6 @@ namespace sim
 {
 namespace
 {
-// what a cheat fills up to
-constexpr uint32_t max_resources = 1000000;
 constexpr std::size_t max_queue_length = 10;
 // the part of its hit points that a frenzy costs
 constexpr uint32_t frenzy_price = 4;
@@ -349,6 +347,50 @@ void World::draft(EntityId id)
 	entity.type = new_index;
 }
 
+bool World::teleport(EntityId id, Vec2 target)
+{
+	constexpr Fixed reach = Fixed::from_int(4);
+	const Entity& building = entities[id];
+	const Skills& skills = get_type(building).skills;
+	if (get_length(target - building.position) > skills.teleport_range) return false;
+	const std::optional<CellIndex> goal = grid.find_closest_of_kind(target, Terrain::Land);
+	// what was built or destroyed in this tick changes the areas
+	if (!goal || grid.get_area(*goal) == NavGrid::no_area || get_length(grid.get_center(*goal) - target) > reach) return false;
+	std::vector<EntityId> passengers;
+	for (const EntityId other : movable_entities)
+	{
+		const Entity& entity = entities[other];
+		if (entity.is_on_map() && entity.player == building.player && get_type(entity).medium == Medium::Land && get_distance(building, entity) <= reach) passengers.push_back(other);
+	}
+	// the closest first
+	std::ranges::sort(passengers, {}, [&](EntityId other) { return std::pair(get_distance(building, entities[other]), other); });
+	if (passengers.size() > skills.teleported_units) passengers.resize(skills.teleported_units);
+	const uint32_t area = grid.get_area(*goal);
+	const Vec2 middle = grid.get_center(*goal);
+	// each on a cell of its own, in growing squares
+	std::vector<Vec2> places;
+	for (int64_t distance = 0; distance <= reach.floor() && places.size() < passengers.size(); distance++)
+	{
+		for (int64_t y = -distance; y <= distance; y++)
+		{
+			for (int64_t x = -distance; x <= distance; x++)
+			{
+				if (std::max(std::abs(x), std::abs(y)) != distance) continue;
+				const std::optional<CellIndex> cell = grid.find_cell(middle + Vec2{Fixed::from_int(x), Fixed::from_int(y)});
+				if (cell && grid.get_area(*cell) == area) places.push_back(grid.get_center(*cell));
+			}
+		}
+	}
+	for (std::size_t i = 0; i < std::min(places.size(), passengers.size()); i++)
+	{
+		Entity& entity = entities[passengers[i]];
+		set_order(entity, Order::Idle);
+		entity.position = places[i];
+		entity.previous_position = places[i];
+	}
+	return !passengers.empty();
+}
+
 void World::execute(const AbilityCommand& command)
 {
 	// the map's distances to missiles that cross it
@@ -397,6 +439,9 @@ void World::execute(const AbilityCommand& command)
 			set_order(entity, Order::Unload);
 			entity.unload_target = target;
 			entity.destination = target;
+			break;
+		case Ability::Teleport:
+			if (teleport(id, target)) entities[id].ability_ticks = get_type(entities[id]).ticks_between_attacks;
 			break;
 		}
 	}

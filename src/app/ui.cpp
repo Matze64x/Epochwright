@@ -143,7 +143,9 @@ std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index
 	const auto found = images.find(key);
 	if (found != images.end()) return found->second;
 	std::optional<UiImage> image;
-	if (std::optional<formats::SstTexture> texture = formats::find_texture(data.archive, path))
+	std::optional<formats::SstTexture> texture = formats::find_texture(data.archive, path);
+	if (!texture && more_images) texture = formats::find_texture(*more_images, path);
+	if (texture)
 	{
 		formats::PixelImage pixels = std::move(texture->levels.at(0).at(index));
 		// the original doesn't care that one of its icons is completely transparent

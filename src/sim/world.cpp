@@ -40,6 +40,11 @@ void add_skills(Hash& hash, const Skills& skills)
 	if (skills == Skills()) return;
 	for (const uint32_t value : {uint32_t(skills.ability), skills.ability_type, skills.first_ability_epoch, skills.last_ability_epoch}) hash.add(value);
 	for (const uint32_t cost : skills.ability_costs) hash.add(cost);
+	if (skills.teleported_units > 0)
+	{
+		hash.add(skills.teleported_units);
+		hash.add(skills.teleport_range);
+	}
 	for (const bool value : {skills.is_cloaked, skills.hides_when_idle, skills.passes_forests, skills.takes_towns, skills.recruits_defeated, skills.sets_on_fire, skills.disables_buildings}) hash.add(value);
 }
 
@@ -74,6 +79,7 @@ uint64_t hash_setup(const Setup& setup)
 		if (type.shot_speed > Fixed()) hash.add(type.shot_speed);
 		if (type.is_wall) hash.add(true);
 		if (type.is_market) hash.add(true);
+		if (type.ticks_per_food > 0) hash.add(type.ticks_per_food);
 		add_skills(hash, type.skills);
 		for (const Aura& aura : type.auras) add_aura(aura);
 	}

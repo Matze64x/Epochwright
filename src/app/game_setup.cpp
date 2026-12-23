@@ -33,12 +33,16 @@ constexpr double cells_between_bombs = 0.6;
 constexpr double seconds_per_nuclear_bomb = 30.0;
 // that of the model, beyond the cells in the table
 constexpr uint32_t airport_runway_length = 6;
+// about as much as from two citizens, our own choice
+constexpr double seconds_per_robotic_food = 0.5;
+constexpr std::string_view robotic_farm = "b  Robotic Farm";
+constexpr std::string_view space_dock = "b  Space Dock";
 
 // The table doesn't seem to tell, but every kind of unit has its own AI scripts.
 sim::Medium get_medium(const formats::ObjectEntry& object)
 {
 	const std::string_view script_name = object.ai_script_name;
-	// Spaceships have some of the scripts of ships. There is no space on our maps, so they fly.
+	// Spaceships have some of the scripts of ships, but fly unless the map is in space, see make_setup.
 	if (object.name.starts_with("Sp15 - ") || script_name == "Space Fighter") return sim::Medium::Air;
 	constexpr std::array<std::string_view, 7> water{"Sea", "Sea Patrolling", "Sea Transport", "Fishing boat", "Aircraft Carrier", "Nuclear Submarine", "Torpedo"};
 	constexpr std::array<std::string_view, 8> air{"Air", "Bomber", "Eagle", "helicopter", "helicopter transport", "Nuke Missile", "Projectile", "Anti Matter Storm"};
@@ -49,7 +53,7 @@ sim::Medium get_medium(const formats::ObjectEntry& object)
 
 bool is_walkable(const formats::ObjectEntry& object)
 {
-	return object.name.starts_with("Amb ") || object.name == "x Camera Object" || object.ai_script_name == "farm" || object.ai_script_name == "Gate";
+	return object.name.starts_with("Amb ") || object.name == "x Camera Object" || object.ai_script_name == "farm" || object.name == robotic_farm || object.ai_script_name == "Gate";
 }
 
 // Some are only markers, and some are the parts of something that doesn't exist in the game yet.
@@ -83,7 +87,7 @@ std::vector<sim::Aura> make_auras(const formats::ObjectEntry& object, std::optio
 		aura.kind = sim::Aura::Kind::Healing;
 		aura.amount = effect->healing;
 		// docks heal ships and airports aircraft
-		aura.medium = object.name.contains("Airport") ? sim::Medium::Air : medium;
+		aura.medium = object.name.contains("Airport") || object.name == space_dock ? sim::Medium::Air : medium;
 		break;
 	case formats::AreaEffectKind::Morale:
 		aura.kind = sim::Aura::Kind::Morale;
@@ -152,7 +156,8 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.is_wall = object.name.starts_with("b  Wall - "),
 		.capacity = object.ai_script_name == "Sea Transport" || object.ai_script_name == "helicopter transport" ? object.capacity : 0,
 		.is_wonder = object.name.starts_with("w "),
-		.is_market = object.name == "b  Market (CP)"
+		.is_market = object.name == "b  Market (CP)",
+		.ticks_per_food = object.name == robotic_farm ? to_ticks(seconds_per_robotic_food) : 0
 	};
 	if (object.accepts_all_resources) type.accepts.fill(true);
 	else if (object.resource_type)
@@ -216,6 +221,22 @@ std::vector<sim::Fixed> make_heights(const formats::TerrainMap& map)
 	return heights;
 }
 
+// Space takes the place of the water, and spaceships that of ships.
+void use_space(sim::Rules& rules, const std::vector<uint32_t>& spaceships)
+{
+	for (const uint32_t type : spaceships)
+	{
+		rules.types[type].medium = sim::Medium::Water;
+		for (sim::Aura& aura : rules.types[type].auras) aura.medium = sim::Medium::Water;
+	}
+	for (sim::Tech& tech : rules.techs)
+	{
+		const bool is_for_water = tech.type && rules.types[*tech.type].medium == sim::Medium::Water && !std::ranges::contains(spaceships, *tech.type);
+		// never
+		if (is_for_water) tech.first_epoch = UINT32_MAX;
+	}
+}
+
 // The terrain of a cell depends on the height of its middle.
 std::vector<sim::Terrain> make_terrain(const formats::TerrainMap& map)
 {
@@ -226,7 +247,7 @@ std::vector<sim::Terrain> make_terrain(const formats::TerrainMap& map)
 		{
 			const sim::Fixed height = to_fixed(map.get_corner_height(x, y)) + to_fixed(map.get_corner_height(x + 1, y)) + to_fixed(map.get_corner_height(x, y + 1)) + to_fixed(map.get_corner_height(x + 1, y + 1));
 			if (map.get_terrain_index(x, y) == formats::TerrainMap::no_terrain) terrain.push_back(sim::Terrain::None);
-			else terrain.push_back(height < sim::Fixed() ? sim::Terrain::Water : sim::Terrain::Land);
+			else terrain.push_back(height < sim::Fixed() || map.get_terrain_index(x, y) == space_terrain ? sim::Terrain::Water : sim::Terrain::Land);
 		}
 	}
 	return terrain;
@@ -243,6 +264,7 @@ GameRules::GameRules(const GameData& data)
 {
 	for (const formats::ObjectEntry& object : data.objects)
 	{
+		if ((object.name.starts_with("Sp15 - ") && object.ai_script_name != "Space Fighter") || object.name == space_dock) spaceships.push_back(uint32_t(rules.types.size()));
 		types_by_object_id.emplace(object.id, uint32_t(rules.types.size()));
 		sim::EntityType type = make_type(object);
 		type.auras = make_auras(object, object.area_effect, type.medium, data);
@@ -325,6 +347,8 @@ void GameRules::set_skills(const GameData& data)
 	// our own choice, as is what the bombs do
 	constexpr uint32_t soldiers_per_flight = 8;
 	constexpr double seconds_to_load = 60.0;
+	// the table has this number, but doesn't tell what it is
+	constexpr sim::Fixed teleport_range = sim::Fixed::from_int(99);
 	const auto find_type = [&](std::string_view name) -> std::optional<uint32_t>
 	{
 		const auto object = std::ranges::find(data.objects, name, &formats::ObjectEntry::name);
@@ -361,6 +385,7 @@ void GameRules::set_skills(const GameData& data)
 		};
 		find_costs();
 	}
+	if (const std::optional<uint32_t> teleporter = find_type("b  Teleporter")) rules.types[*teleporter].skills = {.ability = sim::Ability::Teleport, .teleported_units = data.objects[*teleporter].capacity, .teleport_range = teleport_range};
 	const std::optional<uint32_t> soldier = find_type("Inf10 - Doughboy");
 	if (const std::optional<uint32_t> plane = find_type("a Paratrooper Plane"); plane && soldier && data.objects[*plane].flight_seconds > 0)
 	{
@@ -588,7 +613,7 @@ void GameRules::remove_useless_buildings()
 	{
 		if (!tech.type) return true;
 		const sim::EntityType& type = rules.types[*tech.type];
-		if (!type.is_building || type.damage > 0 || type.resource || type.is_house || type.is_wonder || type.is_market || type.converts || type.skills.ability != sim::Ability::None || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
+		if (!type.is_building || type.damage > 0 || type.resource || type.is_house || type.is_wonder || type.is_market || type.ticks_per_food > 0 || type.converts || type.skills.ability != sim::Ability::None || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
 		return std::ranges::any_of(rules.techs, [&](const sim::Tech& other) { return std::ranges::contains(other.producers, *tech.type); });
 	};
 	std::vector<sim::Tech> useful_techs;
@@ -603,12 +628,18 @@ void GameRules::remove_useless_buildings()
 	techs = std::move(useful_entries);
 }
 
+bool is_in_space(const formats::TerrainMap& map)
+{
+	return std::ranges::contains(map.terrain_indices, space_terrain);
+}
+
 sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_rules, std::vector<sim::Setup::Player> players)
 {
 	sim::Setup setup{.map_size = scenario.terrain.size, .terrain = make_terrain(scenario.terrain), .heights = make_heights(scenario.terrain), .rules = game_rules.rules, .players = std::move(players), .entities = {}};
 	// something unknown is just there
 	const uint32_t unknown_type = uint32_t(setup.rules.types.size());
 	setup.rules.types.push_back(sim::EntityType{});
+	if (is_in_space(scenario.terrain)) use_space(setup.rules, game_rules.spaceships);
 	const sim::Fixed half = sim::Fixed::from_ratio(1, 2);
 	for (const formats::MapObject& object : scenario.objects)
 	{

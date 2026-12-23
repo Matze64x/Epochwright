@@ -38,6 +38,7 @@ private:
 		Bomber,
 		Fighter,
 		Helicopter,
+		Paratroopers,
 		// on the ground
 		AntiAir
 	};

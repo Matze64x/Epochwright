@@ -75,8 +75,16 @@ enum class Ability : uint8_t
 	// completes the first unit in its queue at once for half its price
 	Hurry,
 	// a plane lets soldiers jump off at a place; each one costs what he usually does
-	DropTroops
+	DropTroops,
+	// a building sends the units around it to another place
+	Teleport
 };
+
+// whether its target is a place that somebody chooses
+constexpr bool has_target(Ability ability)
+{
+	return ability == Ability::LaunchMissile || ability == Ability::DropTroops || ability == Ability::Teleport;
+}
 
 // what only some civilizations and units can do
 struct Skills
@@ -88,6 +96,9 @@ struct Skills
 	// the epochs in which it can be used
 	uint32_t first_ability_epoch = 0;
 	uint32_t last_ability_epoch = UINT32_MAX;
+	// only for teleporting: how many units, and how far
+	uint32_t teleported_units = 0;
+	Fixed teleport_range{};
 	// enemies can't see it, unless they are close or it attacks
 	bool is_cloaked = false;
 	// the same, but only after it hasn't done anything for a while
@@ -263,6 +274,8 @@ struct EntityType
 	bool is_wonder = false;
 	// sells and buys resources for gold
 	bool is_market = false;
+	// a farm without workers brings one food every that many ticks; 0 for all others
+	uint32_t ticks_per_food = 0;
 	Skills skills{};
 };
 

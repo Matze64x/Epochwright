@@ -1,4 +1,5 @@
 add_library(ai STATIC
+	air_force.cpp
 	computer_player.cpp
 	computer_player.hpp
 )

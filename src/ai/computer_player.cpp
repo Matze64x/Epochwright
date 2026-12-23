@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <iterator>
 #include <map>
 
 namespace ai
@@ -103,6 +104,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 		known_epoch = world.get_players()[player].epoch;
 		last_epoch_tick = tick;
 	}
+	learn_roles(world);
 	Overview overview = look_around(world);
 	train_workers(world, overview, commands);
 	advance(world, overview, commands);
@@ -110,9 +112,11 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	build(world, overview, commands);
 	rebalance(world, overview);
 	assign_workers(world, overview, commands);
+	train_aircraft(world, overview, commands);
 	train_soldiers(world, overview, commands);
 	improve_soldiers(world, overview, commands);
 	sail(world, overview, commands);
+	fly(world, overview, commands);
 	fight(world, overview, commands);
 	return commands;
 }
@@ -132,8 +136,15 @@ ComputerPlayer::Overview ComputerPlayer::look_around(const World& world) const
 	for (EntityId id = 0; id < entities.size(); id++)
 	{
 		const Entity& entity = entities[id];
-		if (!entity.is_on_map() || entity.player != player) continue;
+		if (!entity.is_alive) continue;
 		const EntityType& type = types[entity.type];
+		if (is_aircraft(type))
+		{
+			if (entity.player == player) overview.aircraft.push_back(id);
+			else if (world.are_enemies(player, entity.player)) overview.enemy_aircraft_count++;
+			continue;
+		}
+		if (!entity.is_on_map() || entity.player != player) continue;
 		if (type.is_building)
 		{
 			overview.building_counts[entity.type]++;
@@ -155,7 +166,6 @@ ComputerPlayer::Overview ComputerPlayer::look_around(const World& world) const
 		}
 		else if (type.is_worker) overview.fishing_boats.push_back(id);
 		else if (type.capacity > 0 && type.medium == sim::Medium::Water) overview.transports.push_back(id);
-		// what flies attacks together with the others
 		else if (is_soldier(type)) (type.medium == sim::Medium::Water ? overview.warships : overview.soldiers).push_back(id);
 	}
 	std::optional<EntityId> resident = overview.center;
@@ -360,12 +370,16 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 	uint32_t military_count = 0;
 	uint32_t farm_count = 0;
 	uint32_t tower_count = 0;
+	uint32_t anti_air_count = 0;
+	uint32_t hangar_count = 0;
 	for (uint32_t type = 0; type < types.size(); type++)
 	{
 		if (overview.building_counts[type] == 0) continue;
 		if (trains_soldiers(world, type, player)) military_count += overview.building_counts[type];
 		if (types[type].resource) farm_count += overview.building_counts[type];
-		if (types[type].damage > 0) tower_count += overview.building_counts[type];
+		if (roles[type] == Role::AntiAir) anti_air_count += overview.building_counts[type];
+		else if (types[type].damage > 0) tower_count += overview.building_counts[type];
+		if (types[type].hangar_capacity > 0) hangar_count += overview.building_counts[type];
 	}
 	const uint32_t military_goal = std::min(1 + uint32_t(world.get_tick_count() / (4 * ticks_per_minute)), difficulty == Difficulty::Easy ? 3u : difficulty == Difficulty::Normal ? 6u : 9u);
 	std::optional<uint32_t> best;
@@ -385,6 +399,8 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 			if (overview.docks.empty() && is_time && !dock_place && looks_for_dock && can_pay(world, techs[i]) && best_priority < usual_priority) dock_place = find_dock_place(world, type, town, overview.home_area);
 			if (dock_place) priority = usual_priority;
 		}
+		else if (roles[*techs[i].type] == Role::AntiAir) priority = anti_air_count < get_anti_air_goal(overview) ? 45 : 0;
+		else if (type.hangar_capacity > 0) priority = hangar_count >= get_hangar_goal() || military_count < 3 ? 0 : hangar_count == 0 ? 40 : 22;
 		else if (!overview.center && std::ranges::all_of(type.accepts, std::identity()) && trains_workers(world, *techs[i].type, player)) priority = 100;
 		else if (trains_soldiers(world, *techs[i].type, player) && !std::ranges::all_of(type.accepts, std::identity()))
 		{
@@ -561,6 +577,11 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 		{
 			if (techs[i].type && is_soldier(types[*techs[i].type]) && types[*techs[i].type].medium == sim::Medium::Land && world.is_available(player, techs[i], building.type) && can_pay(world, techs[i])) choices.push_back(i);
 		}
+		// those against aircraft only if there are some
+		std::vector<uint32_t> anti_air;
+		std::ranges::copy_if(choices, std::back_inserter(anti_air), [&](uint32_t i) { return roles[*techs[i].type] == Role::AntiAir; });
+		if (overview.enemy_aircraft_count == 0) std::erase_if(choices, [&](uint32_t i) { return std::ranges::contains(anti_air, i); });
+		else if (!anti_air.empty() && get_random(3) == 0) choices = anti_air;
 		if (choices.empty()) continue;
 		// mostly the newest ones
 		const std::size_t skipped = choices.size() > 3 ? choices.size() - 3 : 0;
@@ -741,6 +762,7 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 	const std::vector<EntityType>& types = world.get_rules().types;
 	const Vec2 town = entities[overview.center.value_or(overview.soldiers[0])].position;
 	const auto is_at_home = [&](Vec2 position) { return get_land_area(world, position) == overview.home_area; };
+	const auto can_be_hit = [&](const Entity& target) { return std::ranges::any_of(overview.soldiers, [&](EntityId id) { return world.can_attack(entities[id], target); }); };
 	std::optional<EntityId> intruder;
 	std::optional<EntityId> goal;
 	Fixed intruder_distance = max_defense_distance;
@@ -752,8 +774,8 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 		if (!entity.is_on_map() || !world.are_enemies(player, entity.player)) continue;
 		const EntityType& type = types[entity.type];
 		const Fixed distance = sim::get_length(entity.position - town);
-		// soldiers can't do much against ships
-		const bool can_be_stopped = type.medium == sim::Medium::Air || (type.medium == sim::Medium::Land && is_at_home(entity.position));
+		// soldiers can't do much against ships, and planes are gone before they get there
+		const bool can_be_stopped = (type.medium == sim::Medium::Air && !type.is_plane && can_be_hit(entity)) || (type.medium == sim::Medium::Land && is_at_home(entity.position));
 		if (type.damage > 0 && type.speed > Fixed() && distance < intruder_distance && can_be_stopped)
 		{
 			intruder = id;
@@ -802,6 +824,7 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 	}
 	if (intruder)
 	{
+		if (types[entities[*intruder].type].medium == sim::Medium::Air) std::erase_if(available, [&](EntityId id) { return !world.can_attack(entities[id], entities[*intruder]); });
 		if (!available.empty()) commands.push_back(sim::MoveCommand{.player = player, .entities = available, .target = entities[*intruder].position, .attacks = true});
 		return;
 	}

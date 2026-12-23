@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <iterator>
+#include <variant>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -106,4 +108,69 @@ TEST_CASE("the computer plays the same way for the same seed")
 	const auto play_both = [](uint32_t seed) { return play({ai::ComputerPlayer(1, ai::Difficulty::Hard, seed), ai::ComputerPlayer(2, ai::Difficulty::Normal, seed + 1)}, 5).get_hash(); };
 	CHECK(play_both(3) == play_both(3));
 	CHECK(play_both(3) != play_both(4));
+}
+
+TEST_CASE("the computer bombs others, who defend themselves against it")
+{
+	sim::Setup setup = make_setup();
+	// soldiers can't hit planes
+	constexpr uint32_t ground_family = 0;
+	constexpr uint32_t air_family = 1;
+	constexpr uint32_t usual_class = 0;
+	constexpr uint32_t anti_air_class = 1;
+	setup.rules.family_percentages = {{100, 100}, {0, 100}};
+	const uint32_t airport = uint32_t(setup.rules.types.size());
+	const uint32_t bomber = airport + 1;
+	const uint32_t anti_air_gun = airport + 2;
+	sim::EntityType airport_type = setup.rules.types[Barracks];
+	airport_type.hangar_capacity = 6;
+	sim::EntityType bomber_type = setup.rules.types[Soldier];
+	bomber_type.medium = sim::Medium::Air;
+	bomber_type.is_plane = true;
+	bomber_type.speed = Fixed::from_ratio(1, 4);
+	bomber_type.turn_rate = Fixed::from_ratio(1, 10);
+	bomber_type.family = air_family;
+	bomber_type.attack_class = usual_class;
+	bomber_type.damage = 40;
+	bomber_type.ammunition = 4;
+	bomber_type.ticks_to_rearm = 20;
+	bomber_type.flight_ticks = 1200;
+	sim::EntityType gun_type = setup.rules.types[Barracks];
+	gun_type.family = ground_family;
+	gun_type.damage = 10;
+	gun_type.attack_class = anti_air_class;
+	gun_type.attack_range = Fixed::from_int(8);
+	gun_type.sight_range = Fixed::from_int(8);
+	gun_type.ticks_between_attacks = 20;
+	for (const sim::EntityType& type : {airport_type, bomber_type, gun_type}) setup.rules.types.push_back(type);
+	setup.rules.techs.push_back({.type = airport, .costs = {0, 100, 0, 0, 0}, .ticks = 200, .first_epoch = 0, .last_epoch = 9, .producers = {Worker}});
+	setup.rules.techs.push_back({.type = bomber, .costs = {0, 0, 0, 50, 0}, .ticks = 200, .first_epoch = 0, .last_epoch = 9, .producers = {airport}});
+	setup.rules.techs.push_back({.type = anti_air_gun, .costs = {0, 50, 0, 0, 0}, .ticks = 200, .first_epoch = 0, .last_epoch = 9, .producers = {Worker}});
+	for (sim::Setup::Player& player : setup.players) player.resources = {20000, 20000, 0, 20000, 0};
+
+	World world(setup);
+	ai::ComputerPlayer attacker(1, ai::Difficulty::Hard, 3);
+	ai::ComputerPlayer defender(2, ai::Difficulty::Normal, 4);
+	const auto count_type = [&](uint32_t player, uint32_t type) { return std::ranges::count_if(world.get_entities(), [&](const sim::Entity& entity) { return entity.is_alive && entity.player == player && entity.type == type; }); };
+	// the defender has none of their own
+	const auto is_airport = [&](const sim::Command& command) { return std::holds_alternative<sim::BuildCommand>(command) && std::get<sim::BuildCommand>(command).tech == 4; };
+	bool had_guns_too_early = false;
+	int raid_count = 0;
+	for (uint32_t i = 0; i < 20 * 60 * uint32_t(sim::ticks_per_second) && !world.get_winner(); i++)
+	{
+		std::vector<sim::Command> commands = attacker.play(world);
+		for (const sim::Command& command : commands)
+		{
+			const auto* const attack = std::get_if<sim::InteractCommand>(&command);
+			if (attack && world.get_entities()[attack->entities[0]].type == bomber) raid_count++;
+		}
+		std::ranges::copy_if(defender.play(world), std::back_inserter(commands), [&](const sim::Command& command) { return !is_airport(command); });
+		had_guns_too_early |= count_type(1, bomber) == 0 && raid_count == 0 && count_type(2, anti_air_gun) > 0;
+		world.tick(commands);
+		if (raid_count > 0 && count_type(2, anti_air_gun) > 0) break;
+	}
+	CHECK(!had_guns_too_early);
+	CHECK(raid_count > 0);
+	CHECK(count_type(2, anti_air_gun) > 0);
+	CHECK(count_type(1, anti_air_gun) == 0);
 }

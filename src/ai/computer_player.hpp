@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "sim/world.hpp"
@@ -16,6 +17,9 @@ enum class Difficulty
 	Hard
 };
 
+// what flies and attacks
+bool is_aircraft(const sim::EntityType& type);
+
 // Plays for a player with the same commands that a human has. It sees the whole map, but follows all other rules.
 class ComputerPlayer
 {
@@ -26,12 +30,27 @@ public:
 	std::vector<sim::Command> play(const sim::World& world);
 
 private:
+	// what a type is good for in the air or against those who are there
+	enum class Role : uint8_t
+	{
+		Other,
+		// planes that attack those on the ground
+		Bomber,
+		Fighter,
+		Helicopter,
+		// on the ground
+		AntiAir
+	};
+
 	struct Overview
 	{
 		std::vector<sim::EntityId> workers;
 		std::vector<sim::EntityId> idle_workers;
 		std::array<std::vector<sim::EntityId>, sim::resource_count> gatherers;
 		std::vector<sim::EntityId> soldiers;
+		// in hangars as well
+		std::vector<sim::EntityId> aircraft;
+		uint32_t enemy_aircraft_count = 0;
 		std::vector<sim::EntityId> docks;
 		std::vector<sim::EntityId> fishing_boats;
 		std::vector<sim::EntityId> warships;
@@ -59,6 +78,9 @@ private:
 	std::optional<sim::Vec2> invasion_target;
 	uint64_t invasion_tick = 0;
 	uint32_t known_epoch = 0;
+	uint64_t next_raid_tick = 0;
+	// by type
+	std::vector<Role> roles;
 	// what is left after the commands of this turn
 	sim::Resources budget{};
 
@@ -79,6 +101,12 @@ private:
 	// sends out transports that are full, or for which nobody is left
 	void send_transports(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void sail(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	void learn_roles(const sim::World& world);
+	uint32_t get_anti_air_goal(const Overview& overview) const;
+	uint32_t get_hangar_goal() const;
+	void train_aircraft(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	void fly(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	std::optional<sim::EntityId> find_raid_target(const sim::World& world, sim::Vec2 start, std::span<const sim::EntityId> attackers);
 	std::optional<sim::Vec2> find_dock_place(const sim::World& world, const sim::EntityType& type, sim::Vec2 around, uint32_t land_area);
 	bool is_saving(const sim::World& world) const;
 	void upgrade(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);

@@ -452,16 +452,18 @@ void print_players(const app::GameRules& rules, const sim::World& world)
 		int soldiers = 0;
 		int buildings = 0;
 		int ships = 0;
+		int aircraft = 0;
 		for (const sim::Entity& entity : world.get_entities())
 		{
 			if (!entity.is_alive || entity.player != i) continue;
 			const sim::EntityType& type = rules.rules.types[entity.type];
 			if (type.is_building) buildings++;
 			else if (type.medium == sim::Medium::Water) ships++;
+			else if (type.medium == sim::Medium::Air) aircraft++;
 			else if (type.is_worker) workers++;
 			else if (type.damage > 0) soldiers++;
 		}
-		std::printf("  player %zu: epoch %u, %d workers, %d soldiers, %d ships, %d buildings, food %u, wood %u, stone %u, gold %u, iron %u%s\n", i, player.epoch + 1, workers, soldiers, ships, buildings, player.resources[0], player.resources[1], player.resources[2], player.resources[3], player.resources[4], player.is_defeated ? ", defeated" : "");
+		std::printf("  player %zu: epoch %u, %d workers, %d soldiers, %d ships, %d aircraft, %d buildings, food %u, wood %u, stone %u, gold %u, iron %u%s\n", i, player.epoch + 1, workers, soldiers, ships, aircraft, buildings, player.resources[0], player.resources[1], player.resources[2], player.resources[3], player.resources[4], player.is_defeated ? ", defeated" : "");
 	}
 }
 

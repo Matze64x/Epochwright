@@ -9,12 +9,17 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <cstdlib>
 #endif
 
 namespace app
 {
 namespace
 {
+// on drive C
+constexpr std::array<const char*, 4> usual_places{"GOG Games/Empire Earth Gold", "Program Files (x86)/GOG Galaxy/Games/Empire Earth Gold", "Sierra/Empire Earth", "Program Files (x86)/Sierra/Empire Earth"};
+
 bool is_there(const std::filesystem::path& path)
 {
 	std::error_code error;
@@ -60,6 +65,35 @@ void add_registered_places(std::vector<std::filesystem::path>& places)
 		for (const REGSAM view : {KEY_WOW64_32KEY, KEY_WOW64_64KEY}) add_registered_directories(places, root, uninstall_path, view, L"DisplayName", L"InstallLocation");
 	}
 }
+#else
+void add_directories_in(std::vector<std::filesystem::path>& places, const std::filesystem::path& directory)
+{
+	std::error_code error;
+	for (std::filesystem::directory_iterator entry(directory, error); !error && entry != std::filesystem::directory_iterator(); entry.increment(error))
+	{
+		std::error_code type_error;
+		if (entry->is_directory(type_error)) places.push_back(entry->path());
+	}
+}
+
+// what Wine and the launchers that use it have installed: either the game itself, or a directory with Windows' drive C
+void add_wine_places(std::vector<std::filesystem::path>& places)
+{
+	std::vector<std::filesystem::path> directories;
+	if (const char* const prefix = std::getenv("WINEPREFIX")) directories.emplace_back(prefix);
+	if (const char* const home_path = std::getenv("HOME"))
+	{
+		const std::filesystem::path home = home_path;
+		directories.push_back(home / ".wine");
+		// of Lutris and Heroic
+		for (const char* const parent : {"Games", "Games/Heroic", "Games/Heroic/Prefixes", "Games/Heroic/Prefixes/default"}) add_directories_in(directories, home / parent);
+	}
+	for (const std::filesystem::path& directory : directories)
+	{
+		places.push_back(directory);
+		for (const char* const place : usual_places) places.push_back(directory / "drive_c" / place);
+	}
+}
 #endif
 } // namespace
 
@@ -102,8 +136,10 @@ std::vector<std::filesystem::path> find_installations()
 	std::vector<std::filesystem::path> places{".", "gamedata/Empire Earth"};
 #ifdef _WIN32
 	add_registered_places(places);
+	for (const char* const place : usual_places) places.push_back(std::filesystem::path("C:/") / place);
+#else
+	add_wine_places(places);
 #endif
-	for (const char* const place : {"C:/GOG Games/Empire Earth Gold", "C:/Program Files (x86)/GOG Galaxy/Games/Empire Earth Gold", "C:/Sierra/Empire Earth", "C:/Program Files (x86)/Sierra/Empire Earth"}) places.emplace_back(place);
 	std::vector<std::filesystem::path> installations;
 	for (const std::filesystem::path& place : places)
 	{

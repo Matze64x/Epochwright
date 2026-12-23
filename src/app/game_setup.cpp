@@ -288,7 +288,7 @@ GameRules::GameRules(const GameData& data)
 			if (type == types_by_object_id.end()) continue;
 			const sim::EntityType& created = rules.types[type->second];
 			// what can't do anything yet
-			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.auras.empty()) continue;
+			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.hangar_capacity == 0 && created.auras.empty()) continue;
 			add_tech(entry, type->second, entry.first_epoch, entry.last_epoch);
 		}
 		if (epoch == 0) continue;

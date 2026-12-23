@@ -308,7 +308,31 @@ GameRules::GameRules(const GameData& data)
 	add_upgrades(data);
 	replace_old_versions(data);
 	remove_useless_buildings();
+	add_training_improvements();
 	civilizations = make_civilizations(data, rules);
+}
+
+// Everything that trains or researches can learn to do it faster.
+void GameRules::add_training_improvements()
+{
+	constexpr uint32_t gain = 15;
+	constexpr uint32_t cost = 50;
+	// by the improvement that they had
+	std::map<std::optional<uint32_t>, uint32_t> new_improvements;
+	for (uint32_t i = 0; i < rules.types.size(); i++)
+	{
+		sim::EntityType& type = rules.types[i];
+		if (type.is_worker || std::ranges::none_of(rules.techs, [&](const sim::Tech& tech) { return !tech.advances_epoch() && std::ranges::contains(tech.producers, i); })) continue;
+		const auto [improvement, is_new] = new_improvements.try_emplace(type.improvement, uint32_t(rules.improvements.size()));
+		if (is_new)
+		{
+			sim::Improvement added = type.improvement ? rules.improvements[*type.improvement] : sim::Improvement();
+			added.gains[std::size_t(sim::Stat::Training)] = gain;
+			added.costs[std::size_t(sim::Stat::Training)] = cost;
+			rules.improvements.push_back(added);
+		}
+		type.improvement = improvement->second;
+	}
 }
 
 // An upgrade's event tells what it replaces with what, and that of research what it changes.

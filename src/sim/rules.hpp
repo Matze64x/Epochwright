@@ -43,9 +43,12 @@ enum class Stat : uint8_t
 	Speed,
 	Range,
 	// the first of those against each weapon
-	Armor
+	Armor,
+	// how fast a building trains, upgrades and researches
+	Training = Armor + 6
 };
-constexpr std::size_t stat_count = std::size_t(Stat::Armor) + weapon_count;
+constexpr std::size_t stat_count = std::size_t(Stat::Training) + 1;
+static_assert(std::size_t(Stat::Training) == std::size_t(Stat::Armor) + weapon_count);
 
 struct Improvement
 {
@@ -161,6 +164,8 @@ struct EntityType
 	uint32_t ticks_to_rearm = 0;
 	// how many planes it has room for
 	uint32_t hangar_capacity = 0;
+	// in percent of the usual speed
+	uint32_t training_rate = 100;
 
 	bool is_building = false;
 	// can gather and build

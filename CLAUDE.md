@@ -42,7 +42,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have
   has to be asked from `sim::World` (`get_costs`, `get_ticks`, `get_type`), not from the rules.
   What a player can do with a key is a `KeyAction` in `key_bindings`, never a key in the code, so that it can be remapped; texts get the
-  key's name from there. Scripts with `--input` have the usual keys, unless they have `--user-data`.
+  key's name from there. In `hud`, what can be trained, built or researched is in a strip above the panel, with each unit's upgrade
+  above it; in the panel are the behavior (first row) and what improves the selected thing itself (last row). Scripts with `--input` have the usual keys, unless they have `--user-data`.
   Saved games (`saved_games`) are replays that are run again, so they only work as long as the rules and the computer player don't change.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 

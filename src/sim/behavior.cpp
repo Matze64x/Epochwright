@@ -485,7 +485,7 @@ void World::update_production(EntityId id)
 	const Tech& tech = rules.techs[entities[id].queue.front()];
 	const PlayerId player_id = entities[id].player;
 	Player& player = players[player_id];
-	const uint32_t ticks = get_ticks(player_id, tech);
+	const uint32_t ticks = get_ticks(player_id, tech, entities[id].type);
 	if (player.works_fast) entities[id].queue_ticks = ticks;
 	else if (entities[id].queue_ticks < ticks) entities[id].queue_ticks++;
 	if (entities[id].queue_ticks < ticks) return;

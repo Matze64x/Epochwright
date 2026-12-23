@@ -38,7 +38,7 @@ uint64_t hash_setup(const Setup& setup)
 	{
 		hash.add(uint64_t(type.medium));
 		for (const Fixed value : {type.speed, type.turn_rate, type.radius, type.attack_range, type.splash_radius, type.sight_range}) hash.add(value);
-		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population, type.capacity, type.runway_length, type.max_workers, type.ammunition, type.ticks_to_rearm}) hash.add(value);
+		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population, type.capacity, type.runway_length, type.max_workers, type.ammunition, type.ticks_to_rearm, type.training_rate}) hash.add(value);
 		for (const bool value : {type.is_obstacle, type.is_building, type.is_worker, type.is_unique}) hash.add(value);
 		for (const uint32_t value : type.armor) hash.add(value);
 		for (const bool value : type.accepts) hash.add(value);
@@ -285,6 +285,7 @@ void World::update_type(PlayerId player, uint32_t index)
 	improved.speed = improve_distance(type.speed > Fixed() ? type.speed + change.speed : Fixed(), Stat::Speed);
 	improved.attack_range = improve_distance(type.attack_range + change.attack_range, Stat::Range);
 	improved.sight_range = type.sight_range + change.sight_range;
+	improved.training_rate = improve(type.training_rate, Stat::Training);
 	if (auras) improved.auras = *std::move(auras);
 	improved.converts_priests |= change.converts_priests;
 	improved.converts_buildings |= change.converts_buildings;
@@ -388,6 +389,13 @@ uint32_t World::get_ticks(PlayerId player, const Tech& tech) const
 {
 	const Bonus* const bonus = find_bonus(player, tech);
 	return bonus ? tech.ticks * (100 - bonus->time_reduction) / 100 : tech.ticks;
+}
+
+uint32_t World::get_ticks(PlayerId player, const Tech& tech, uint32_t producer) const
+{
+	const uint32_t ticks = get_ticks(player, tech);
+	// the epochs take as long for everybody
+	return tech.advances_epoch() ? ticks : ticks * 100 / std::max(get_type(player, producer).training_rate, 1u);
 }
 
 uint32_t World::get_max_population(PlayerId player) const

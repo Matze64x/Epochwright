@@ -111,6 +111,30 @@ TEST_CASE("there is a limit to improvements")
 	CHECK(world.get_players()[1].improvement_levels.at(soldier) == std::array<uint8_t, sim::stat_count>{5, 5});
 }
 
+TEST_CASE("buildings can learn to train faster")
+{
+	sim::Setup setup = make_town();
+	sim::Improvement improvement;
+	improvement.gains[std::size_t(Stat::Training)] = 25;
+	improvement.costs[std::size_t(Stat::Training)] = 100;
+	setup.rules.improvements.push_back(improvement);
+	setup.rules.types[building].improvement = 1;
+	setup.rules.techs.push_back({.type = building, .costs = {50, 0, 0, 0, 0}, .ticks = 100, .first_epoch = 0, .last_epoch = 0, .producers = {soldier}});
+	const EntityId first = add_building(setup, building, 10, 10, 1);
+	World world(setup);
+	const sim::Tech& tech = setup.rules.techs[0];
+	CHECK(world.get_ticks(1, tech, building) == 100);
+	run(world, {ImproveCommand{.player = 1, .type = building, .stat = uint32_t(Stat::Training)}}, 1);
+	CHECK(world.get_players()[1].resources[0] == 950);
+	CHECK(world.get_ticks(1, tech, building) == 80);
+	CHECK(world.get_ticks(2, tech, building) == 100);
+	const std::size_t count = world.get_entities().size();
+	run(world, {sim::TrainCommand{.player = 1, .building = first, .tech = 0}}, 79);
+	CHECK(world.get_entities().size() == count);
+	run(world, {}, 2);
+	CHECK(world.get_entities().size() == count + 1);
+}
+
 TEST_CASE("a healing aura heals friends within its range")
 {
 	sim::Setup setup = make_town();

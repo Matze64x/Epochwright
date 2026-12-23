@@ -213,6 +213,8 @@ public:
 	// for this player, as civilizations differ
 	Resources get_costs(PlayerId player, const Tech& tech) const;
 	uint32_t get_ticks(PlayerId player, const Tech& tech) const;
+	// where it is made
+	uint32_t get_ticks(PlayerId player, const Tech& tech, uint32_t producer) const;
 	uint32_t get_max_population(PlayerId player) const;
 	const Rules& get_rules() const { return rules; }
 	std::span<const Player> get_players() const { return players; }

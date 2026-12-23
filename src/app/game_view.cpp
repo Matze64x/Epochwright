@@ -1252,7 +1252,7 @@ void GameView::draw_destruction()
 	const ImVec2 text_size = ImGui::CalcTextSize(text.c_str());
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 size(text_size.x + 36.0f * scale, text_size.y + 16.0f * scale);
-	const ImVec2 position((screen.x - size.x) / 2.0f, screen.y - 340.0f * scale);
+	const ImVec2 position((screen.x - size.x) / 2.0f, hud.get_top() - 110.0f * scale);
 	ImDrawList* const list = ImGui::GetBackgroundDrawList();
 	list->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), IM_COL32(35, 20, 14, 235), 6.0f * scale);
 	list->AddRectFilled(position, ImVec2(position.x + size.x * part, position.y + size.y), IM_COL32(150, 35, 20, 255), 6.0f * scale);
@@ -1269,7 +1269,7 @@ void GameView::draw_message()
 	const ImVec2 size = ImGui::CalcTextSize(message.c_str());
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	// above the panel
-	const ImVec2 position((screen.x - size.x) / 2.0f, screen.y - 285.0f * scale);
+	const ImVec2 position((screen.x - size.x) / 2.0f, hud.get_top() - 55.0f * scale);
 	ImDrawList* const list = ImGui::GetBackgroundDrawList();
 	list->AddRectFilled(ImVec2(position.x - 18.0f * scale, position.y - 8.0f * scale), ImVec2(position.x + size.x + 18.0f * scale, position.y + size.y + 8.0f * scale), IM_COL32(70, 24, 14, alpha * 235 / 255), 6.0f * scale);
 	list->AddText(position, IM_COL32(255, 235, 215, alpha), message.c_str());

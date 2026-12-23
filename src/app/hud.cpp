@@ -40,7 +40,7 @@ struct PictureArea
 	float width;
 	float height;
 };
-constexpr std::array<PictureArea, sim::stat_count> stat_areas{{
+constexpr std::array<PictureArea, std::size_t(sim::Stat::Training)> stat_areas{{
 	{1, 2.0f, 1.0f, 78.0f, 62.0f}, {2, 3.0f, 87.0f, 50.0f, 48.0f}, {1, 82.0f, 3.0f, 76.0f, 56.0f}, {1, 166.0f, 2.0f, 70.0f, 58.0f},
 	{1, 14.0f, 80.0f, 52.0f, 60.0f}, {1, 90.0f, 80.0f, 62.0f, 62.0f}, {1, 162.0f, 79.0f, 78.0f, 62.0f}, {1, 16.0f, 159.0f, 54.0f, 64.0f}, {1, 97.0f, 160.0f, 48.0f, 64.0f}, {1, 160.0f, 166.0f, 80.0f, 52.0f}
 }};
@@ -139,7 +139,7 @@ Hud::Actions Hud::draw(const State& state)
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const float height = 230.0f * scale;
-	const float top = screen.y - height;
+	top = screen.y - height;
 	ImGui::PushFont(ui.get_text_font());
 	draw_resources(state, actions);
 	draw_wonders(state);
@@ -149,12 +149,13 @@ Hud::Actions Hud::draw(const State& state)
 	const float margin = 14.0f * scale;
 	const float inner_height = height - 2.0f * margin;
 	const float map_width = std::min(inner_height * map_extent.x / map_extent.y, inner_height * 1.6f);
-	const float command_width = 640.0f * scale;
+	const float command_width = 560.0f * scale;
 	draw_map(state, ImVec2(margin, top + margin), ImVec2(map_width, inner_height), actions);
 	const float selection_x = map_width + 3.0f * margin;
 	draw_selection(state, ImVec2(selection_x, top + margin + 6.0f * scale), ImVec2(screen.x - command_width - selection_x - margin, inner_height), actions);
-	draw_commands(state, ImVec2(screen.x - command_width, top + margin + 6.0f * scale), ImVec2(command_width - margin, inner_height), actions);
+	draw_commands(state, ImVec2(screen.x - command_width + margin / 2.0f, top + margin + 6.0f * scale), ImVec2(command_width - 2.0f * margin, inner_height), actions);
 	ImGui::End();
+	draw_production(state, actions);
 	ImGui::PopFont();
 	return actions;
 }
@@ -404,7 +405,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 		ImGui::SetCursorScreenPos(ImVec2(position.x + float(i) * (queue_icon + 5.0f * scale), queue_y));
 		if (draw_icon_button(std::format("queue{}", i).c_str(), find_icon(entity.queue[i], get_epoch(state, entity)), get_tech_name(entity.queue[i]) + "\nClick to cancel the last one", queue_icon, true) && entity.player == state.player) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0]});
 	}
-	draw_bar(list, ImVec2(position.x, queue_y + queue_icon + 6.0f * scale), ImVec2(size.x * 0.7f, 10.0f * scale), float(entity.queue_ticks) / float(std::max(state.world.get_ticks(entity.player, rules.rules.techs[entity.queue[0]]), 1u)), IM_COL32(230, 180, 60, 255));
+	draw_bar(list, ImVec2(position.x, queue_y + queue_icon + 6.0f * scale), ImVec2(size.x * 0.7f, 10.0f * scale), float(entity.queue_ticks) / float(std::max(state.world.get_ticks(entity.player, rules.rules.techs[entity.queue[0]], entity.type), 1u)), IM_COL32(230, 180, 60, 255));
 }
 
 void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions)
@@ -413,85 +414,143 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 	const float scale = Ui::get_scale();
 	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
 	if (first.player != state.player) return;
+	const float inset = 9.0f * scale;
+	ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(position.x - inset, position.y - inset), ImVec2(position.x + size.x + inset, position.y + size.y), IM_COL32(20, 15, 10, 215), 6.0f * scale);
 	if (first.ticks_to_build > 0)
 	{
 		if (draw_text_button("Cancel", position, "Stops the construction and pays back what isn't built yet")) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0]});
 		return;
 	}
 	// those of a hangar have their own buttons
-	const bool can_unload = !first.passengers.empty() && state.world.get_type(first).hangar_capacity == 0;
-	std::vector<uint32_t> techs;
-	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
-	{
-		if (state.world.is_available(state.player, rules.rules.techs[i], first.type)) techs.push_back(i);
-	}
-	// smaller if there are many, so that all of them fit
-	const auto get_columns = [&](float icon) { return std::max(int(size.x / (icon + 6.0f * scale)), 1); };
-	const bool has_stances = has_stance(state, state.selection[0]);
-	const bool is_gate = state.world.get_type(first).is_gate;
-	const auto get_height = [&](float icon)
-	{
-		const std::size_t columns = std::size_t(get_columns(icon));
-		return float((techs.size() + columns - 1) / columns) * (icon + 6.0f * scale) + get_improvements_height(first.type, size) + (has_stances || is_gate ? (stance_icon_size + 6.0f) * scale : 0.0f) + (can_unload ? 54.0f * scale : 0.0f);
-	};
-	float icon_size = 58.0f * scale;
-	while (icon_size > 30.0f * scale && get_height(icon_size) > size.y) icon_size -= 2.0f * scale;
-	const float step = icon_size + 6.0f * scale;
-	const int columns = get_columns(icon_size);
-	if (can_unload)
+	if (!first.passengers.empty() && state.world.get_type(first).hangar_capacity == 0)
 	{
 		const std::string unload_key = ui.get_keys().get_name(KeyAction::Unload);
 		if (draw_text_button("Unload", position, ("Here, or right-click on land for a ship" + (unload_key.empty() ? "" : ".\n" + unload_key + " unloads where the mouse is.")).c_str())) actions.commands.push_back(sim::UnloadCommand{.player = state.player, .entities = {state.selection[0]}, .target = first.position});
-		position.y += 54.0f * scale;
 	}
-	for (std::size_t i = 0; i < techs.size(); i++)
+	const float right = position.x + size.x;
+	const float behavior_size = stance_icon_size * scale;
+	if (has_stance(state, state.selection[0])) draw_stances(state, right, position.y, actions);
+	else if (state.world.get_type(first).is_gate)
 	{
-		const sim::Tech& tech = rules.rules.techs[techs[i]];
-		const sim::Resources costs = state.world.get_costs(state.player, tech);
-		const ImVec2 corner(position.x + float(i % std::size_t(columns)) * step, position.y + float(i / std::size_t(columns)) * step);
-		ImGui::SetCursorScreenPos(corner);
-		const bool is_pressed = draw_icon_button(std::format("tech{}", techs[i]).c_str(), find_icon(techs[i], get_epoch(state, first)), get_tech_name(techs[i]), icon_size, state.world.can_afford(state.player, costs));
-		if (is_upgrade(techs[i]) && find_upgrade_icon(tech.upgrades, get_epoch(state, first)).second)
-		{
-			// an arrow in the corner
-			const float arrow = icon_size * 0.17f;
-			const ImVec2 center(corner.x + icon_size - arrow * 1.6f, corner.y + arrow * 1.7f);
-			ImDrawList* const list = ImGui::GetWindowDrawList();
-			list->AddCircleFilled(center, arrow * 1.35f, IM_COL32(20, 15, 10, 220));
-			list->AddTriangleFilled(ImVec2(center.x - arrow * 0.85f, center.y + arrow * 0.05f), ImVec2(center.x, center.y - arrow), ImVec2(center.x + arrow * 0.85f, center.y + arrow * 0.05f), bonus_color);
-			list->AddRectFilled(ImVec2(center.x - arrow * 0.35f, center.y), ImVec2(center.x + arrow * 0.35f, center.y + arrow * 0.85f), bonus_color);
-		}
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", describe_tech(state, techs[i]).c_str());
-		if (!is_pressed)
-		{
-			if (ImGui::IsItemClicked() && !state.world.can_afford(state.player, costs)) actions.message = describe_missing(state.world.get_players()[state.player].resources, costs);
-			continue;
-		}
-		if (tech.type && rules.rules.types[*tech.type].is_building) actions.building_tech = techs[i];
-		else
-		{
-			// shared among the selected buildings of this kind, the shortest queue first
-			sim::EntityId best = state.selection[0];
-			for (const sim::EntityId id : state.selection)
-			{
-				const sim::Entity& entity = state.world.get_entities()[id];
-				if (entity.type == first.type && entity.ticks_to_build == 0 && entity.queue.size() < state.world.get_entities()[best].queue.size()) best = id;
-			}
-			const uint32_t population = tech.type ? rules.rules.types[*tech.type].population : 0;
-			if (population > 0 && state.world.get_players()[state.player].population + population > state.world.get_max_population(state.player)) actions.message = "The population limit is reached";
-			actions.commands.push_back(sim::TrainCommand{.player = state.player, .building = best, .tech = techs[i]});
-		}
+		ImGui::SetCursorScreenPos(ImVec2(right - behavior_size, position.y));
+		const char* const picture = first.is_locked ? "textures/act_locked" : "textures/act_unlocked";
+		const char* const description = first.is_locked ? "Locked, nobody gets through\nClick to open it for friends" : "Opens for friends\nClick to keep it closed for everybody";
+		if (draw_icon_button("lock", ui.find_image(picture), description, behavior_size, true)) actions.commands.push_back(sim::LockCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .is_locked = !first.is_locked});
 	}
-	const std::size_t row_count = (techs.size() + std::size_t(columns) - 1) / std::size_t(columns);
-	position.y += float(row_count) * step;
-	draw_improvements(state, first.type, position, size, actions);
-	position.y += get_improvements_height(first.type, size);
-	if (has_stances) draw_stances(state, position, actions);
-	if (!is_gate) return;
-	ImGui::SetCursorScreenPos(position);
-	const char* const picture = first.is_locked ? "textures/act_locked" : "textures/act_unlocked";
-	const char* const description = first.is_locked ? "Locked, nobody gets through\nClick to open it for friends" : "Opens for friends\nClick to keep it closed for everybody";
-	if (draw_icon_button("lock", ui.find_image(picture), description, stance_icon_size * scale, true)) actions.commands.push_back(sim::LockCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .is_locked = !first.is_locked});
+	const float first_row = behavior_size + 6.0f * scale;
+	draw_improvements(state, ImVec2(position.x, position.y + first_row), ImVec2(size.x, size.y - first_row - inset), actions);
+}
+
+bool Hud::is_own_upgrade(const State& state, uint32_t tech) const
+{
+	return is_upgrade(tech) && std::ranges::contains(rules.rules.techs[tech].upgrades, state.world.get_entities()[state.selection[0]].type, &sim::Upgrade::old_type);
+}
+
+void Hud::draw_production(const State& state, Actions& actions)
+{
+	if (state.selection.empty()) return;
+	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
+	if (first.player != state.player || first.ticks_to_build > 0) return;
+	struct Column
+	{
+		uint32_t tech;
+		std::optional<uint32_t> upgrade;
+	};
+	std::vector<Column> columns;
+	std::vector<uint32_t> others;
+	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
+	{
+		const sim::Tech& tech = rules.rules.techs[i];
+		if (!state.world.is_available(state.player, tech, first.type) || is_own_upgrade(state, i)) continue;
+		if (tech.type) columns.push_back({.tech = i, .upgrade = std::nullopt});
+		else others.push_back(i);
+	}
+	for (const uint32_t tech : others)
+	{
+		const auto column = std::ranges::find_if(columns, [&](const Column& c)
+		{
+			const std::optional<uint32_t>& type = rules.rules.techs[c.tech].type;
+			return type && !c.upgrade && std::ranges::contains(rules.rules.techs[tech].upgrades, *type, &sim::Upgrade::old_type);
+		});
+		if (column != columns.end()) column->upgrade = tech;
+		else columns.push_back({.tech = tech, .upgrade = std::nullopt});
+	}
+	if (columns.empty()) return;
+
+	const float scale = Ui::get_scale();
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const float margin = 14.0f * scale;
+	const float gap = 6.0f * scale;
+	// smaller if there are many, and in more than one line only if that isn't enough
+	const auto count_per_line = [&](float icon) { return std::size_t(std::max((screen.x - 2.0f * margin - gap) / (icon + gap), 1.0f)); };
+	float icon = 58.0f * scale;
+	while (icon > 46.0f * scale && columns.size() > count_per_line(icon)) icon -= scale;
+	if (columns.size() > count_per_line(icon)) icon = 54.0f * scale;
+	const std::size_t line_length = std::min(count_per_line(icon), columns.size());
+	const float upgrade_icon = std::round(icon * 0.8f);
+	const auto has_upgrades = [&](std::size_t line) { return std::ranges::any_of(std::span(columns).subspan(line * line_length, std::min(line_length, columns.size() - line * line_length)), [](const Column& c) { return c.upgrade.has_value(); }); };
+	const std::size_t line_count = (columns.size() + line_length - 1) / line_length;
+	float height = gap;
+	for (std::size_t line = 0; line < line_count; line++) height += icon + gap + (has_upgrades(line) ? upgrade_icon + gap : 0.0f);
+	const ImVec2 size(float(line_length) * (icon + gap) + gap, height);
+	const ImVec2 start(margin, top - height - 8.0f * scale);
+	top = start.y;
+	begin_window("production", start, size);
+	ImGui::GetWindowDrawList()->AddRectFilled(start, ImVec2(start.x + size.x, start.y + size.y), IM_COL32(20, 15, 10, 170), 6.0f * scale);
+	float y = start.y + gap;
+	for (std::size_t line = 0; line < line_count; line++)
+	{
+		const float icon_y = y + (has_upgrades(line) ? upgrade_icon + gap : 0.0f);
+		for (std::size_t i = line * line_length; i < std::min((line + 1) * line_length, columns.size()); i++)
+		{
+			const float x = start.x + gap + float(i % line_length) * (icon + gap);
+			if (columns[i].upgrade) draw_tech_button(state, *columns[i].upgrade, ImVec2(x + (icon - upgrade_icon) / 2.0f, y), upgrade_icon, actions);
+			draw_tech_button(state, columns[i].tech, ImVec2(x, icon_y), icon, actions);
+		}
+		y = icon_y + icon + gap;
+	}
+	ImGui::End();
+}
+
+void Hud::draw_tech_button(const State& state, uint32_t tech_index, ImVec2 corner, float size, Actions& actions)
+{
+	const sim::Tech& tech = rules.rules.techs[tech_index];
+	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
+	const uint32_t epoch = get_epoch(state, first);
+	const sim::Resources costs = state.world.get_costs(state.player, tech);
+	const bool is_affordable = state.world.can_afford(state.player, costs);
+	ImGui::SetCursorScreenPos(corner);
+	const bool is_pressed = draw_icon_button(std::format("tech{}", tech_index).c_str(), find_icon(tech_index, epoch), get_tech_name(tech_index), size, is_affordable);
+	const bool is_hovered = ImGui::IsItemHovered();
+	const bool is_clicked = ImGui::IsItemClicked();
+	if (is_upgrade(tech_index) && find_upgrade_icon(tech.upgrades, epoch).second)
+	{
+		// an arrow in the corner
+		const float arrow = size * 0.17f;
+		const ImVec2 center(corner.x + size - arrow * 1.6f, corner.y + arrow * 1.7f);
+		ImDrawList* const list = ImGui::GetWindowDrawList();
+		list->AddCircleFilled(center, arrow * 1.35f, IM_COL32(20, 15, 10, 220));
+		list->AddTriangleFilled(ImVec2(center.x - arrow * 0.85f, center.y + arrow * 0.05f), ImVec2(center.x, center.y - arrow), ImVec2(center.x + arrow * 0.85f, center.y + arrow * 0.05f), bonus_color);
+		list->AddRectFilled(ImVec2(center.x - arrow * 0.35f, center.y), ImVec2(center.x + arrow * 0.35f, center.y + arrow * 0.85f), bonus_color);
+	}
+	if (is_hovered) ImGui::SetTooltip("%s", describe_tech(state, tech_index).c_str());
+	if (is_clicked && !is_affordable) actions.message = describe_missing(state.world.get_players()[state.player].resources, costs);
+	if (!is_pressed) return;
+	if (tech.type && rules.rules.types[*tech.type].is_building)
+	{
+		actions.building_tech = tech_index;
+		return;
+	}
+	// shared among the selected buildings of this kind, the shortest queue first
+	sim::EntityId best = state.selection[0];
+	for (const sim::EntityId id : state.selection)
+	{
+		const sim::Entity& entity = state.world.get_entities()[id];
+		if (entity.type == first.type && entity.ticks_to_build == 0 && entity.queue.size() < state.world.get_entities()[best].queue.size()) best = id;
+	}
+	const uint32_t population = tech.type ? rules.rules.types[*tech.type].population : 0;
+	if (population > 0 && state.world.get_players()[state.player].population + population > state.world.get_max_population(state.player)) actions.message = "The population limit is reached";
+	actions.commands.push_back(sim::TrainCommand{.player = state.player, .building = best, .tech = tech_index});
 }
 
 bool Hud::has_stance(const State& state, sim::EntityId id)
@@ -501,7 +560,7 @@ bool Hud::has_stance(const State& state, sim::EntityId id)
 	return entity.player == state.player && type.speed > sim::Fixed() && !type.is_plane && !type.is_worker && type.damage > 0;
 }
 
-void Hud::draw_stances(const State& state, ImVec2 position, Actions& actions)
+void Hud::draw_stances(const State& state, float right, float y, Actions& actions)
 {
 	struct Choice
 	{
@@ -517,6 +576,7 @@ void Hud::draw_stances(const State& state, ImVec2 position, Actions& actions)
 	}};
 	const float scale = Ui::get_scale();
 	const float size = stance_icon_size * scale;
+	ImVec2 position(right - float(choices.size()) * (size + 6.0f * scale) + 6.0f * scale, y);
 	for (const Choice& choice : choices)
 	{
 		const bool is_active = std::ranges::any_of(state.selection, [&](sim::EntityId id) { return has_stance(state, id) && state.world.get_entities()[id].stance == choice.stance; });
@@ -527,17 +587,36 @@ void Hud::draw_stances(const State& state, ImVec2 position, Actions& actions)
 	}
 }
 
-void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions)
+void Hud::draw_improvements(const State& state, ImVec2 position, ImVec2 size, Actions& actions)
 {
+	const uint32_t type = state.world.get_entities()[state.selection[0]].type;
 	const std::optional<uint32_t>& improvement = rules.rules.types[type].improvement;
-	if (!improvement) return;
+	std::vector<uint32_t> upgrades;
+	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
+	{
+		if (is_own_upgrade(state, i) && state.world.is_available(state.player, rules.rules.techs[i], type)) upgrades.push_back(i);
+	}
+	const int count = int(upgrades.size()) + (improvement ? int(std::ranges::count_if(rules.rules.improvements[*improvement].gains, [](uint32_t gain) { return gain > 0; })) : 0);
+	if (count == 0) return;
 	const float scale = Ui::get_scale();
-	const float icon_size = improvement_icon_size * scale;
-	const float step = icon_size + 6.0f * scale;
-	const int columns = std::max(int(size.x / step), 1);
+	const float gap = 6.0f * scale;
+	// as large as they fit
+	float icon_size = improvement_icon_size * scale;
+	const auto get_columns = [&](float icon) { return std::max(int((size.x + gap) / (icon + gap)), 1); };
+	const auto get_row_count = [&](float icon) { return (count + get_columns(icon) - 1) / get_columns(icon); };
+	while (icon_size > 30.0f * scale && float(get_row_count(icon_size)) * (icon_size + gap) - gap > size.y) icon_size -= scale;
+	const float step = icon_size + gap;
+	const int columns = get_columns(icon_size);
+	position.y += size.y - float(get_row_count(icon_size)) * step + gap;
+	int index = 0;
+	for (const uint32_t upgrade : upgrades)
+	{
+		draw_tech_button(state, upgrade, ImVec2(position.x + float(index % columns) * step, position.y + float(index / columns) * step), icon_size, actions);
+		index++;
+	}
+	if (!improvement) return;
 	const std::map<uint32_t, std::array<uint8_t, sim::stat_count>>& all_levels = state.world.get_players()[state.player].improvement_levels;
 	const auto levels = all_levels.find(type);
-	int index = 0;
 	for (std::size_t stat = 0; stat < sim::stat_count; stat++)
 	{
 		const uint32_t gain = rules.rules.improvements[*improvement].gains[stat];
@@ -545,7 +624,7 @@ void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, 
 		const std::optional<sim::Resources> costs = state.world.get_improvement_costs(state.player, type, stat);
 		const sim::EntityType& current = state.world.get_type(state.player, type);
 		const uint32_t gained = gain * (levels == all_levels.end() ? 0u : levels->second[stat]);
-		std::string text = std::format("{}: {}{}", stat_names[stat], format_stat(current, stat), gained > 0 ? std::format(" (improved by {} %)", gained) : "");
+		std::string text = std::format("{}: {}{}{}", stat_names[stat], format_stat(current, stat), sim::Stat(stat) == sim::Stat::Training ? " %" : "", gained > 0 ? std::format(" (improved by {} %)", gained) : "");
 		if (costs)
 		{
 			text += std::format("\nImprove by {} % for {}", gain, describe_costs(*costs));
@@ -559,7 +638,7 @@ void Hud::draw_improvements(const State& state, uint32_t type, ImVec2 position, 
 		const bool is_pressed = draw_icon_button(std::format("stat{}", stat).c_str(), UiImage(), text, icon_size, is_enabled);
 		const bool is_clicked = ImGui::IsItemClicked();
 		ImDrawList* const list = ImGui::GetWindowDrawList();
-		draw_stat_icon(list, get_stat_picture(stat, current), ImVec2(corner.x + 5.0f * scale, corner.y + 3.0f * scale), icon_size - 10.0f * scale);
+		draw_stat_icon(list, stat, current, ImVec2(corner.x + 5.0f * scale, corner.y + 3.0f * scale), icon_size - 10.0f * scale);
 		if (!is_enabled) list->AddRectFilled(ImVec2(corner.x + 2.0f, corner.y + 2.0f), ImVec2(corner.x + icon_size - 2.0f, corner.y + icon_size - 2.0f), IM_COL32(20, 15, 10, 130), 4.0f);
 		if (gained > 0)
 		{
@@ -585,8 +664,25 @@ UiImage Hud::get_stat_picture(std::size_t stat, const sim::EntityType& type)
 }
 
 // as large as it fits, without stretching it
-void Hud::draw_stat_icon(ImDrawList* list, const UiImage& image, ImVec2 position, float size) const
+void Hud::draw_stat_icon(ImDrawList* list, std::size_t stat, const sim::EntityType& type, ImVec2 position, float size)
 {
+	if (sim::Stat(stat) == sim::Stat::Training)
+	{
+		// the game has no picture for it, so this is a clock
+		const ImVec2 center(position.x + size / 2.0f, position.y + size / 2.0f);
+		const float radius = size * 0.42f;
+		list->AddCircleFilled(center, radius, IM_COL32(236, 226, 200, 255));
+		list->AddCircle(center, radius, IM_COL32(176, 128, 52, 255), 0, size * 0.09f);
+		for (int i = 0; i < 12; i++)
+		{
+			const ImVec2 way(std::sin(float(i) * 0.5236f), -std::cos(float(i) * 0.5236f));
+			list->AddCircleFilled(ImVec2(center.x + way.x * radius * 0.76f, center.y + way.y * radius * 0.76f), size * (i % 3 == 0 ? 0.03f : 0.016f), IM_COL32(60, 40, 25, 255));
+		}
+		list->AddLine(center, ImVec2(center.x, center.y - radius * 0.66f), IM_COL32(60, 40, 25, 255), size * 0.06f);
+		list->AddLine(center, ImVec2(center.x + radius * 0.42f, center.y + radius * 0.24f), IM_COL32(60, 40, 25, 255), size * 0.07f);
+		return;
+	}
+	const UiImage image = get_stat_picture(stat, type);
 	if (image.texture == 0) return;
 	const float width = image.second.x - image.first.x;
 	const float height = image.second.y - image.first.y;
@@ -618,7 +714,7 @@ void Hud::draw_stats(const State& state, const sim::Entity& entity, ImVec2 posit
 		}
 		const float value_width = ImGui::CalcTextSize(value.c_str()).x;
 		const float end = position.x + icon + 5.0f * scale + value_width + ImGui::CalcTextSize(bonus.c_str()).x;
-		draw_stat_icon(list, get_stat_picture(stat, type), position, icon);
+		draw_stat_icon(list, stat, type, position, icon);
 		const float text_y = position.y + (icon - ImGui::GetTextLineHeight()) / 2.0f;
 		list->AddText(ImVec2(position.x + icon + 5.0f * scale, text_y), text_color, value.c_str());
 		list->AddText(ImVec2(position.x + icon + 5.0f * scale + value_width, text_y), bonus_color, bonus.c_str());
@@ -651,16 +747,6 @@ void Hud::draw_stats(const State& state, const sim::Entity& entity, ImVec2 posit
 	list->PushClipRect(position, ImVec2(start + width - 8.0f * scale, position.y + 60.0f * scale), true);
 	list->AddText(position, dim_text_color, describe_matchups(matchups).c_str());
 	list->PopClipRect();
-}
-
-float Hud::get_improvements_height(uint32_t type, ImVec2 size) const
-{
-	const std::optional<uint32_t>& improvement = rules.rules.types[type].improvement;
-	if (!improvement) return 0.0f;
-	const float step = (improvement_icon_size + 6.0f) * Ui::get_scale();
-	const auto count = std::ranges::count_if(rules.rules.improvements[*improvement].gains, [](uint32_t gain) { return gain > 0; });
-	const int columns = std::max(int(size.x / step), 1);
-	return float((int(count) + columns - 1) / columns) * step;
 }
 
 bool Hud::draw_text_button(const char* label, ImVec2 position, const char* description)
@@ -776,7 +862,7 @@ std::string Hud::describe_tech(const State& state, uint32_t tech_index) const
 	const uint32_t epoch = state.world.get_players()[state.player].epoch;
 	std::string text = get_tech_name(tech_index);
 	const std::string costs = describe_costs(state.world.get_costs(state.player, tech));
-	text += std::format("\n{}{}{} seconds", costs, costs.empty() ? "" : ", ", state.world.get_ticks(state.player, tech) / uint32_t(sim::ticks_per_second));
+	text += std::format("\n{}{}{} seconds", costs, costs.empty() ? "" : ", ", state.world.get_ticks(state.player, tech, state.world.get_entities()[state.selection[0]].type) / uint32_t(sim::ticks_per_second));
 	if (tech.research)
 	{
 		const std::string description = get_research_text(tech_index);

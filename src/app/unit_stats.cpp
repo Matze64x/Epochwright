@@ -9,7 +9,7 @@
 
 namespace app
 {
-const std::array<const char*, sim::stat_count> stat_names{"Attack", "Health", "Speed", "Range", "Shock armor", "Arrow armor", "Pierce armor", "Gun armor", "Laser armor", "Missile armor"};
+const std::array<const char*, sim::stat_count> stat_names{"Attack", "Health", "Speed", "Range", "Shock armor", "Arrow armor", "Pierce armor", "Gun armor", "Laser armor", "Missile armor", "Training speed"};
 
 namespace
 {
@@ -43,6 +43,7 @@ float get_value(const sim::EntityType& type, std::size_t stat)
 	case sim::Stat::HitPoints: return float(type.hit_points);
 	case sim::Stat::Speed: return to_float(type.speed) * float(sim::ticks_per_second);
 	case sim::Stat::Range: return type.damage > 0 || type.converts ? to_float(type.attack_range) : 0.0f;
+	case sim::Stat::Training: return float(type.training_rate);
 	default: return float(type.armor[stat - std::size_t(sim::Stat::Armor)]);
 	}
 }
@@ -95,7 +96,7 @@ std::string describe_stats(const sim::EntityType& type, const sim::EntityType* o
 	add("Attacks every", get_seconds(type), old_type ? get_seconds(*old_type) : 0.0f, " s");
 	for (const sim::Stat stat : {sim::Stat::Range, sim::Stat::Speed}) add(stat_names[std::size_t(stat)], get_value(type, std::size_t(stat)), get_old(std::size_t(stat)), "");
 	add("Sight", to_float(type.sight_range), old_type ? to_float(old_type->sight_range) : 0.0f, "");
-	for (std::size_t stat = std::size_t(sim::Stat::Armor); stat < sim::stat_count; stat++) add(stat_names[stat], get_value(type, stat), get_old(stat), "");
+	for (std::size_t stat = std::size_t(sim::Stat::Armor); stat < std::size_t(sim::Stat::Armor) + sim::weapon_count; stat++) add(stat_names[stat], get_value(type, stat), get_old(stat), "");
 	return text;
 }
 

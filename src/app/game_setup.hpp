@@ -29,6 +29,7 @@ private:
 	void add_gates(const GameData& data);
 	void add_upgrades(const GameData& data);
 	void remove_useless_buildings();
+	void add_training_improvements();
 };
 
 struct StartingResources

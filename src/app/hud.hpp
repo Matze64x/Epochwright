@@ -56,6 +56,8 @@ public:
 	Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, render::Renderer& renderer);
 
 	Actions draw(const State& state);
+	// where the interface at the bottom of the window begins
+	float get_top() const { return top; }
 
 private:
 	Ui& ui;
@@ -63,20 +65,27 @@ private:
 	glm::vec2 map_extent;
 	uint32_t map_size;
 	UiImage map_image;
+	float top = 0.0f;
 
 	void draw_resources(const State& state, Actions& actions);
 	void draw_wonders(const State& state);
 	void draw_civilizations(const State& state) const;
-	void draw_improvements(const State& state, uint32_t type, ImVec2 position, ImVec2 size, Actions& actions);
-	float get_improvements_height(uint32_t type, ImVec2 size) const;
+	// what the first selected unit or building can improve about itself, at the lower end of the area
+	void draw_improvements(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	// how the selected soldiers behave
-	void draw_stances(const State& state, ImVec2 position, Actions& actions);
+	void draw_stances(const State& state, float right, float y, Actions& actions);
 	static bool has_stance(const State& state, sim::EntityId id);
 	bool draw_text_button(const char* label, ImVec2 position, const char* description);
 	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	void draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
+	// behavior and orders in the first row, and improvements in the last one
 	void draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
+	// Above the panel: what can be trained, built or researched, with the upgrade of each unit above it.
+	void draw_production(const State& state, Actions& actions);
+	void draw_tech_button(const State& state, uint32_t tech, ImVec2 corner, float size, Actions& actions);
+	// improves what is selected itself
+	bool is_own_upgrade(const State& state, uint32_t tech) const;
 	// some change with the epoch of their player
 	std::optional<UiImage> find_icon(uint32_t tech, uint32_t epoch);
 	std::optional<UiImage> find_type_icon(uint32_t type, uint32_t epoch);
@@ -92,7 +101,7 @@ private:
 	void draw_stats(const State& state, const sim::Entity& entity, ImVec2 position, float width, bool is_short);
 	// some units drive instead of walking
 	UiImage get_stat_picture(std::size_t stat, const sim::EntityType& type);
-	void draw_stat_icon(ImDrawList* list, const UiImage& image, ImVec2 position, float size) const;
+	void draw_stat_icon(ImDrawList* list, std::size_t stat, const sim::EntityType& type, ImVec2 position, float size);
 	// costs, time and what it is good for
 	std::string describe_tech(const State& state, uint32_t tech) const;
 	bool draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled);

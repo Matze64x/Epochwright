@@ -198,6 +198,14 @@ void visit_fields(Archive& archive, LockCommand& command)
 }
 
 template<class Archive>
+void visit_fields(Archive& archive, ExchangeCommand& command)
+{
+	archive.visit(command.market);
+	archive.visit(command.resource);
+	archive.visit(command.is_sale);
+}
+
+template<class Archive>
 void visit_fields(Archive& archive, CheatCommand& command)
 {
 	uint32_t cheat = uint32_t(command.cheat);

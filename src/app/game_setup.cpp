@@ -151,7 +151,8 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		.is_gate = object.ai_script_name == "Gate",
 		.is_wall = object.name.starts_with("b  Wall - "),
 		.capacity = object.ai_script_name == "Sea Transport" || object.ai_script_name == "helicopter transport" ? object.capacity : 0,
-		.is_wonder = object.name.starts_with("w ")
+		.is_wonder = object.name.starts_with("w "),
+		.is_market = object.name == "b  Market (CP)"
 	};
 	if (object.accepts_all_resources) type.accepts.fill(true);
 	else if (object.resource_type)
@@ -532,7 +533,7 @@ void GameRules::remove_useless_buildings()
 	{
 		if (!tech.type) return true;
 		const sim::EntityType& type = rules.types[*tech.type];
-		if (!type.is_building || type.damage > 0 || type.resource || type.is_house || type.is_wonder || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
+		if (!type.is_building || type.damage > 0 || type.resource || type.is_house || type.is_wonder || type.is_market || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
 		return std::ranges::any_of(rules.techs, [&](const sim::Tech& other) { return std::ranges::contains(other.producers, *tech.type); });
 	};
 	std::vector<sim::Tech> useful_techs;

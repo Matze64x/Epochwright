@@ -69,6 +69,9 @@ struct Bonus
 	uint32_t ammunition = 0;
 	uint32_t cost_reduction = 0;
 	uint32_t time_reduction = 0;
+	uint32_t sight = 0;
+	// not in percent: how many more can work there
+	uint32_t workers = 0;
 };
 
 // what workers do to get resources
@@ -99,6 +102,12 @@ struct Civilization
 	uint32_t high_ground = 0;
 	// what it can do that others can't, see Tech::power
 	std::optional<uint32_t> power{};
+	// gets a worker for each one of the enemies on land that it kills
+	bool enslaves_workers = false;
+	// of what a unit cost, when an enemy kills it
+	uint32_t refund = 0;
+	// can pay with either of them for the other one
+	bool swaps_gold_and_iron = false;
 };
 
 // what something does to those around it
@@ -204,6 +213,8 @@ struct EntityType
 	uint32_t capacity = 0;
 	// whoever keeps one long enough wins
 	bool is_wonder = false;
+	// sells and buys resources for gold
+	bool is_market = false;
 };
 
 // all that a player has of one type becomes the other one
@@ -240,6 +251,11 @@ struct Research
 	// what has to be done before, in Rules::research
 	std::optional<uint32_t> requirement;
 };
+
+// at markets
+constexpr uint32_t exchanged_amount = 100;
+constexpr uint32_t gold_per_sale = 70;
+constexpr uint32_t gold_per_purchase = 130;
 
 // what a building trains or a worker builds, an upgrade, or the next epoch
 struct Tech

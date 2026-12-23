@@ -732,6 +732,7 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 	if (target.hit_points <= taken)
 	{
 		target.hit_points = 0;
+		if (are_enemies(attacker.player, target.player)) apply_kill(attacker, target);
 		remove_entity(target_id);
 		return;
 	}
@@ -750,6 +751,36 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 	if (!fits_stance(target, attacker)) return;
 	attack_on_its_own(target, attacker_id);
 	target.revenge_ticks = revenge_ticks;
+}
+
+void World::apply_kill(const Entity& attacker, const Entity& victim)
+{
+	const EntityType& type = get_type(victim);
+	if (type.is_worker && type.medium == Medium::Land && civilizations[attacker.player].enslaves_workers) new_slaves.emplace_back(victim.type, attacker.player);
+	const uint32_t refund = civilizations[victim.player].refund;
+	if (refund == 0 || type.is_building) return;
+	const auto origin = std::ranges::find(rules.techs, std::optional(victim.type), &Tech::type);
+	if (origin == rules.techs.end()) return;
+	const Resources costs = get_costs(victim.player, *origin);
+	for (std::size_t i = 0; i < resource_count; i++) players[victim.player].resources[i] += costs[i] * refund / 100;
+}
+
+void World::add_slaves()
+{
+	for (const auto& [type, player] : std::exchange(new_slaves, {}))
+	{
+		if (players[player].population + rules.types[type].population > get_max_population(player)) continue;
+		// the first center of a town
+		const auto center = std::ranges::find_if(buildings, [&, owner = player](EntityId id)
+		{
+			const Entity& building = entities[id];
+			return building.player == owner && building.is_alive && building.ticks_to_build == 0 && std::ranges::all_of(get_type(building).accepts, std::identity());
+		});
+		if (center == buildings.end()) continue;
+		const Entity& building = entities[*center];
+		const std::optional<CellIndex> cell = grid.find_closest_of_kind(building.position - Vec2{Fixed(), Fixed::from_int(get_type(building).size)}, Terrain::Land);
+		if (cell) add_entity(type, player, grid.get_center(*cell), get_building_facing(0));
+	}
 }
 
 bool World::stands_higher(const Entity& entity, const Entity& other) const

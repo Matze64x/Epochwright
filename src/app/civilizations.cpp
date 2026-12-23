@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <ranges>
 #include <set>
 #include <string_view>
@@ -92,6 +93,51 @@ bool add_bonus(sim::Bonus& bonus, BonusKind kind, uint32_t percentage, const sim
 	}
 }
 
+// in formats::BonusGroupEntry::bonuses after the original's; those that aren't here only bring units, or have no effect yet
+enum class Power : uint32_t
+{
+	Slavery = 1,
+	Exploration = 6,
+	Insurance = 7,
+	Metallurgy = 8,
+	AdvancedMining = 9,
+	Expansionism = 20,
+	Conquistadors = 21
+};
+
+// returns whether the power has an effect without any units
+bool add_power(sim::Civilization& civilization, Power power, const GameData& data, const sim::Rules& rules)
+{
+	constexpr uint32_t refund = 10;
+	constexpr uint32_t added_workers = 7;
+	// our own choice
+	constexpr uint32_t town_sight = 50;
+	constexpr uint32_t rider_sight = 100;
+	constexpr uint32_t conquistadors_set = 156;
+	const auto change_types = [&](const auto& is_affected, const auto& change)
+	{
+		for (uint32_t i = 0; i < rules.types.size(); i++)
+		{
+			if (is_affected(rules.types[i])) change(civilization.types[i]);
+		}
+	};
+	const auto is_center = [](const sim::EntityType& type) { return type.is_building && std::ranges::all_of(type.accepts, std::identity()); };
+	switch (power)
+	{
+	case Power::Slavery: civilization.enslaves_workers = true; return true;
+	case Power::Exploration: change_types(is_center, [](sim::Bonus& bonus) { bonus.sight += town_sight; }); return true;
+	case Power::Insurance: civilization.refund = refund; return true;
+	case Power::Metallurgy: civilization.swaps_gold_and_iron = true; return true;
+	// mines have room for everybody anyway
+	case Power::AdvancedMining: change_types([](const sim::EntityType& type) { return type.max_workers > 0; }, [](sim::Bonus& bonus) { bonus.workers += added_workers; }); return true;
+	case Power::Expansionism: change_types(is_center, [](sim::Bonus& bonus) { bonus.time_reduction = 100; }); return true;
+	case Power::Conquistadors:
+		for (const uint32_t type : find_types_in_set(data, conquistadors_set)) civilization.types[type].sight += rider_sight;
+		return true;
+	}
+	return false;
+}
+
 GameCivilization make_civilization(const GameData& data, const sim::Rules& rules, const formats::CivilizationFile& file)
 {
 	GameCivilization civilization{.name = file.name, .period = {}, .first_epoch = 0, .last_epoch = 0, .bonuses = {}, .descriptions = {}};
@@ -100,7 +146,7 @@ GameCivilization make_civilization(const GameData& data, const sim::Rules& rules
 		if (entry.bonus < formats::original_bonus_count) continue;
 		const uint32_t power = entry.bonus - uint32_t(formats::original_bonus_count);
 		// most only have effects that don't exist yet
-		if (std::ranges::none_of(rules.techs, [&](const sim::Tech& tech) { return tech.power == power; })) continue;
+		if (!add_power(civilization.bonuses, Power(power), data, rules) && std::ranges::none_of(rules.techs, [&](const sim::Tech& tech) { return tech.power == power; })) continue;
 		civilization.bonuses.power = power;
 		civilization.descriptions.push_back(std::format("{}: {}", data.get_text(first_power_string_id + power, "Power"), data.get_text(first_power_description_id + power, "")));
 	}

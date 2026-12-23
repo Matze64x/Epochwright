@@ -291,6 +291,41 @@ void World::execute(const CheatCommand& command)
 
 void World::pay(PlayerId player, const Resources& costs)
 {
-	for (std::size_t i = 0; i < resource_count; i++) players[player].resources[i] -= costs[i];
+	Resources& resources = players[player].resources;
+	// only what can be swapped may be missing
+	uint32_t missing = 0;
+	for (std::size_t i = 0; i < resource_count; i++)
+	{
+		const uint32_t paid = std::min(costs[i], resources[i]);
+		resources[i] -= paid;
+		missing += costs[i] - paid;
+	}
+	for (const Resource resource : {Resource::Gold, Resource::Iron})
+	{
+		const uint32_t paid = std::min(missing, resources[std::size_t(resource)]);
+		resources[std::size_t(resource)] -= paid;
+		missing -= paid;
+	}
+}
+
+void World::execute(const ExchangeCommand& command)
+{
+	const Entity* const market = find_building(command.player, command.market);
+	if (!market || !get_type(*market).is_market || command.resource >= resource_count || command.resource == uint32_t(Resource::Gold)) return;
+	Resources& resources = players[command.player].resources;
+	uint32_t& gold = resources[std::size_t(Resource::Gold)];
+	uint32_t& other = resources[command.resource];
+	if (command.is_sale)
+	{
+		if (other < exchanged_amount || gold > max_resources - gold_per_sale) return;
+		other -= exchanged_amount;
+		gold += gold_per_sale;
+	}
+	else
+	{
+		if (gold < gold_per_purchase || other > max_resources - exchanged_amount) return;
+		gold -= gold_per_purchase;
+		other += exchanged_amount;
+	}
 }
 } // namespace sim

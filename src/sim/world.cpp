@@ -51,6 +51,7 @@ uint64_t hash_setup(const Setup& setup)
 		}
 		if (type.shot_speed > Fixed()) hash.add(type.shot_speed);
 		if (type.is_wall) hash.add(true);
+		if (type.is_market) hash.add(true);
 		for (const Aura& aura : type.auras) add_aura(aura);
 	}
 	hash.add(setup.rules.techs.size());
@@ -115,10 +116,12 @@ uint64_t hash_setup(const Setup& setup)
 			hash.add(type);
 			for (const uint32_t gain : bonus.gains) hash.add(gain);
 			for (const uint32_t value : {bonus.attack_rate, bonus.splash_radius, bonus.ammunition, bonus.cost_reduction, bonus.time_reduction}) hash.add(value);
+			if (bonus.sight > 0 || bonus.workers > 0) hash.add(uint64_t(bonus.sight) << 32 | bonus.workers);
 		}
 		for (const uint32_t value : civilization.gathering) hash.add(value);
 		for (const uint32_t value : {civilization.population, civilization.conversion_resistance, civilization.high_ground}) hash.add(value);
 		if (civilization.power) hash.add(uint64_t(*civilization.power) + 1);
+		if (civilization.enslaves_workers || civilization.refund > 0 || civilization.swaps_gold_and_iron) hash.add(uint64_t(civilization.refund) << 2 | uint64_t(civilization.enslaves_workers) << 1 | uint64_t(civilization.swaps_gold_and_iron));
 	}
 	return hash.get();
 }
@@ -229,6 +232,7 @@ void World::tick(std::span<const Command> commands)
 		if (entity.is_on_map() && entity.is_moving && !get_type(entity).is_plane) move(entity);
 	}
 	remove_dead();
+	add_slaves();
 	separate_entities();
 	if (has_grid_changed) grid.update_areas();
 	has_grid_changed = false;
@@ -294,7 +298,7 @@ void World::update_type(PlayerId player, uint32_t index)
 	improved.speed = improve_distance(type.speed > Fixed() ? type.speed + change.speed : Fixed(), Stat::Speed);
 	improved.attack_range = improve_distance(type.attack_range + change.attack_range, Stat::Range);
 	// who shoots farther also has to see farther
-	improved.sight_range = type.sight_range + change.sight_range + std::max(improved.attack_range - type.attack_range, Fixed());
+	improved.sight_range = type.sight_range * get_ratio(bonus.sight) + change.sight_range + std::max(improved.attack_range - type.attack_range, Fixed());
 	improved.training_rate = improve(type.training_rate, Stat::Training);
 	if (auras) improved.auras = *std::move(auras);
 	improved.converts_priests |= change.converts_priests;
@@ -308,6 +312,7 @@ void World::update_type(PlayerId player, uint32_t index)
 		improved.armor[i] = type.armor[i] + add_bonus(base, bonus.gains[stat]) - base + base * gains[stat] / 100;
 	}
 	improved.ticks_between_attacks = type.ticks_between_attacks * 100 / (100 + bonus.attack_rate);
+	if (type.max_workers > 0) improved.max_workers += bonus.workers;
 	improved.splash_radius = type.splash_radius * get_ratio(bonus.splash_radius);
 	improved.ammunition = add_bonus(type.ammunition, bonus.ammunition);
 	improved.flight_ticks = add_bonus(type.flight_ticks, bonus.ammunition);
@@ -472,7 +477,15 @@ bool World::are_enemies(PlayerId a, PlayerId b) const
 
 bool World::can_afford(PlayerId player, const Resources& costs) const
 {
-	return std::ranges::equal(costs, players[player].resources, std::less_equal());
+	const Resources& resources = players[player].resources;
+	if (!civilizations[player].swaps_gold_and_iron) return std::ranges::equal(costs, resources, std::less_equal());
+	constexpr std::size_t gold = std::size_t(Resource::Gold);
+	constexpr std::size_t iron = std::size_t(Resource::Iron);
+	for (std::size_t i = 0; i < resource_count; i++)
+	{
+		if (i != gold && i != iron && costs[i] > resources[i]) return false;
+	}
+	return uint64_t(costs[gold]) + costs[iron] <= uint64_t(resources[gold]) + resources[iron];
 }
 
 bool World::is_for(PlayerId player, const Tech& tech) const

@@ -437,8 +437,32 @@ void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Action
 		const char* const description = first.is_locked ? "Locked, nobody gets through\nClick to open it for friends" : "Opens for friends\nClick to keep it closed for everybody";
 		if (draw_icon_button("lock", ui.find_image(picture), description, behavior_size, true)) actions.commands.push_back(sim::LockCommand{.player = state.player, .entities = {state.selection.begin(), state.selection.end()}, .is_locked = !first.is_locked});
 	}
+	else if (state.world.get_type(first).is_market) draw_market(state, right, position.y, actions);
 	const float first_row = behavior_size + 6.0f * scale;
 	draw_improvements(state, ImVec2(position.x, position.y + first_row), ImVec2(size.x, size.y - first_row - inset), actions);
+}
+
+void Hud::draw_market(const State& state, float right, float y, Actions& actions)
+{
+	constexpr std::array<sim::Resource, 4> resources{sim::Resource::Food, sim::Resource::Wood, sim::Resource::Stone, sim::Resource::Iron};
+	const float size = stance_icon_size * Ui::get_scale();
+	const float gap = 4.0f * Ui::get_scale();
+	const sim::Resources& available = state.world.get_players()[state.player].resources;
+	float x = right - 8.0f * size - 8.0f * gap;
+	for (const bool is_sale : {true, false})
+	{
+		for (const sim::Resource resource : resources)
+		{
+			const char* const name = resource_names[std::size_t(resource)];
+			const std::string description = is_sale ? std::format("Sell {} {} for {} gold", sim::exchanged_amount, name, sim::gold_per_sale) : std::format("Buy {} {} for {} gold", sim::exchanged_amount, name, sim::gold_per_purchase);
+			const bool is_affordable = is_sale ? available[std::size_t(resource)] >= sim::exchanged_amount : available[std::size_t(sim::Resource::Gold)] >= sim::gold_per_purchase;
+			ImGui::SetCursorScreenPos(ImVec2(x, y));
+			const std::string id = std::format("{}{}", is_sale ? "sell" : "buy", name);
+			if (draw_icon_button(id.c_str(), ui.find_image("textures/but_" + id), description, size, is_affordable)) actions.commands.push_back(sim::ExchangeCommand{.player = state.player, .market = state.selection[0], .resource = uint32_t(resource), .is_sale = is_sale});
+			x += size + gap;
+		}
+		x += gap;
+	}
 }
 
 bool Hud::is_own_upgrade(const State& state, uint32_t tech) const

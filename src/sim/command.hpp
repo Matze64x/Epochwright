@@ -150,6 +150,18 @@ struct DestroyCommand
 	bool operator==(const DestroyCommand&) const = default;
 };
 
+// at a market: sells an amount of the resource for gold, or buys it
+struct ExchangeCommand
+{
+	PlayerId player = 0;
+	EntityId market = 0;
+	// in Resources
+	uint32_t resource = 0;
+	bool is_sale = true;
+
+	bool operator==(const ExchangeCommand&) const = default;
+};
+
 enum class Cheat : uint32_t
 {
 	// adds the value to every resource
@@ -177,5 +189,5 @@ struct CheatCommand
 };
 
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand>;
 } // namespace sim

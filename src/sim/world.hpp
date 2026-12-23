@@ -291,6 +291,9 @@ private:
 	std::vector<EntityId> movable_entities;
 	std::vector<EntityId> buildings;
 	std::vector<Shot> shots;
+	// The workers who were enslaved in this tick: their type and new player. They come at its end, so that no reference to an entity
+	// gets lost meanwhile.
+	std::vector<std::pair<uint32_t, PlayerId>> new_slaves;
 	std::vector<EntityId> gates;
 	// by player and type; none for players whose types are those of the rules
 	std::vector<std::vector<EntityType>> player_types;
@@ -343,6 +346,7 @@ private:
 	void execute(const DestroyCommand& command);
 	void execute(const StanceCommand& command);
 	void execute(const LockCommand& command);
+	void execute(const ExchangeCommand& command);
 	// pays back what isn't built yet
 	void abandon(EntityId foundation);
 	void execute(const CheatCommand& command);
@@ -366,6 +370,9 @@ private:
 	bool is_seen_by_team(PlayerId player, const Entity& target) const;
 	void call_for_help(const Entity& victim, EntityId attacker);
 	void update_shots();
+	// after an enemy killed it, but before it is removed
+	void apply_kill(const Entity& attacker, const Entity& victim);
+	void add_slaves();
 	void land(const Shot& shot);
 	// or on another one of the same kind close to it if there is no room; returns whether it found a place
 	bool start_gathering(EntityId worker, EntityId target);

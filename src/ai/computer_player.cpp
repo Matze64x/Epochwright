@@ -124,6 +124,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	sail(world, overview, commands);
 	fly(world, overview, commands);
 	fight(world, overview, commands);
+	trade(world, overview, commands);
 	return commands;
 }
 
@@ -237,6 +238,21 @@ void ComputerPlayer::pay(const World& world, const Tech& tech)
 {
 	const sim::Resources costs = world.get_costs(player, tech);
 	for (std::size_t i = 0; i < sim::resource_count; i++) budget[i] -= costs[i];
+}
+
+// turns what it has too much of into gold, and gold into what it lacks
+void ComputerPlayer::trade(const World& world, const Overview& overview, std::vector<Command>& commands)
+{
+	constexpr uint32_t plenty = 1500;
+	constexpr uint32_t little = 300;
+	constexpr std::size_t gold = std::size_t(sim::Resource::Gold);
+	const auto market = std::ranges::find_if(overview.buildings, [&](EntityId id) { return world.get_rules().types[world.get_entities()[id].type].is_market; });
+	if (market == overview.buildings.end()) return;
+	const auto most = std::ranges::max_element(budget);
+	const auto least = std::ranges::min_element(budget);
+	const uint32_t resource = uint32_t(most - budget.begin());
+	if (budget[gold] < plenty && resource != gold && *most > plenty) commands.push_back(sim::ExchangeCommand{.player = player, .market = *market, .resource = resource, .is_sale = true});
+	else if (budget[gold] > little + sim::gold_per_purchase && *least < little) commands.push_back(sim::ExchangeCommand{.player = player, .market = *market, .resource = uint32_t(least - budget.begin()), .is_sale = false});
 }
 
 void ComputerPlayer::train_workers(const World& world, const Overview& overview, std::vector<Command>& commands)
@@ -414,6 +430,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 			if (military_count < military_goal) priority = count == 0 ? 60 : 30;
 		}
 		else if (type.resource && farm_count < 2 + epoch * 2) priority = 50;
+		else if (type.is_market && count == 0 && military_count > 0) priority = 35;
 		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
 		else if (type.damage > 0 && tower_count < epoch) priority = 20;
 		else if (count == 0 && std::ranges::any_of(type.auras, [](const sim::Aura& aura) { return aura.kind == sim::Aura::Kind::Healing; })) priority = 15;

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -155,6 +156,76 @@ TEST_CASE("a power gives a civilization something else than the others have")
 		CHECK_FALSE(world.get_players()[2].upgraded_types.contains(worker));
 		CHECK_FALSE(is_available(world, 2, upgrade_soldier));
 	}
+}
+
+TEST_CASE("a civilization can enslave workers, or get something back for its units")
+{
+	sim::Civilization civilization;
+	civilization.enslaves_workers = true;
+	civilization.refund = 10;
+	sim::Setup setup = make_game(civilization);
+	setup.rules.types[barracks].accepts.fill(true);
+	setup.rules.types[worker].population = 1;
+	setup.entities = {{.type = barracks, .player = 1, .position = at(6, 6)}, {.type = barracks, .player = 2, .position = at(24, 24)}};
+	const auto count = [](const World& world, uint32_t type, sim::PlayerId player) { return std::ranges::count_if(world.get_entities(), [&](const sim::Entity& entity) { return entity.is_alive && entity.type == type && entity.player == player; }); };
+	SECTION("a worker changes sides")
+	{
+		setup.entities.push_back({.type = soldier, .player = 1, .position = at(15, 15)});
+		setup.entities.push_back({.type = worker, .player = 2, .position = at(17, 15)});
+		SECTION("if there is room") {}
+		SECTION("but not beyond the limit") setup.rules.max_population = 1;
+		World world(setup);
+		run(world, {sim::InteractCommand{.player = 1, .entities = {2}, .target = 3}}, 200);
+		CHECK(count(world, worker, 2) == 0);
+		CHECK(count(world, worker, 1) == (setup.rules.max_population > 1 ? 1 : 0));
+		CHECK(world.get_players()[1].population == uint32_t(count(world, worker, 1)) + 1);
+	}
+	SECTION("a soldier is refunded")
+	{
+		setup.entities.push_back({.type = soldier, .player = 2, .position = at(15, 15)});
+		setup.entities.push_back({.type = soldier, .player = 1, .position = at(17, 15)});
+		setup.entities.push_back({.type = soldier, .player = 2, .position = at(16, 16)});
+		World world(setup);
+		run(world, {sim::InteractCommand{.player = 2, .entities = {2, 4}, .target = 3}}, 400);
+		REQUIRE(count(world, soldier, 1) == 0);
+		CHECK(world.get_players()[1].resources == sim::Resources{1005, 1000, 1000, 1002, 1000});
+		CHECK(world.get_players()[2].resources == sim::Resources{1000, 1000, 1000, 1000, 1000});
+	}
+}
+
+TEST_CASE("a civilization can pay with iron instead of gold")
+{
+	sim::Civilization civilization;
+	civilization.swaps_gold_and_iron = true;
+	sim::Setup setup = make_game(civilization);
+	setup.entities = {{.type = barracks, .player = 1, .position = at(6, 6)}, {.type = barracks, .player = 2, .position = at(20, 20)}};
+	for (std::size_t player : {1, 2}) setup.players[player].resources = {1000, 0, 0, 10, 20};
+	World world(setup);
+	const sim::Resources too_much{0, 0, 0, 31, 0};
+	CHECK_FALSE(world.can_afford(1, too_much));
+	run(world, {sim::TrainCommand{.player = 1, .building = 0, .tech = train_soldier}, sim::TrainCommand{.player = 2, .building = 1, .tech = train_soldier}}, 1);
+	CHECK(world.get_players()[1].resources == sim::Resources{950, 0, 0, 0, 5});
+	CHECK(world.get_players()[2].resources == sim::Resources{1000, 0, 0, 10, 20});
+}
+
+TEST_CASE("markets exchange resources for gold")
+{
+	sim::Setup setup = make_game({});
+	setup.rules.types[barracks].is_market = true;
+	setup.entities = {{.type = barracks, .player = 1, .position = at(6, 6)}, {.type = farm, .player = 1, .position = at(12, 12)}};
+	setup.players[1].resources = {150, 0, 0, 100, 0};
+	World world(setup);
+	const auto exchange = [&](sim::PlayerId player, EntityId market, sim::Resource resource, bool is_sale) { run(world, {sim::ExchangeCommand{.player = player, .market = market, .resource = uint32_t(resource), .is_sale = is_sale}}, 1); };
+	exchange(1, 1, sim::Resource::Food, true);
+	exchange(2, 0, sim::Resource::Food, true);
+	exchange(1, 0, sim::Resource::Gold, true);
+	exchange(1, 0, sim::Resource::Wood, true);
+	exchange(1, 0, sim::Resource::Wood, false);
+	CHECK(world.get_players()[1].resources == sim::Resources{150, 0, 0, 100, 0});
+	exchange(1, 0, sim::Resource::Food, true);
+	CHECK(world.get_players()[1].resources == sim::Resources{50, 0, 0, 100 + sim::gold_per_sale, 0});
+	exchange(1, 0, sim::Resource::Iron, false);
+	CHECK(world.get_players()[1].resources == sim::Resources{50, 0, 0, 100 + sim::gold_per_sale - sim::gold_per_purchase, 100});
 }
 
 TEST_CASE("an unfinished building pays back what it cost the civilization")

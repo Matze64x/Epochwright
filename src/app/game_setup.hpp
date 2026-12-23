@@ -40,11 +40,14 @@ private:
 	// by type, what it takes the place of
 	std::map<uint32_t, uint32_t> predecessors;
 	std::set<uint32_t> mission_techs;
+	// in Rules::research
+	std::set<uint32_t> script_research;
 	std::map<uint32_t, uint32_t> epochs_by_tech_number;
 
 	void replace_old_versions(const GameData& data);
-	void add_gates(const GameData& data);
-	void add_upgrades(const GameData& data);
+	void add_gates(const GameData& data, bool is_for_missions);
+	void add_upgrades(const GameData& data, bool is_for_missions);
+	bool is_useful(uint32_t tech) const;
 	void remove_useless_buildings();
 	void add_training_improvements();
 	void set_powers(const GameData& data);

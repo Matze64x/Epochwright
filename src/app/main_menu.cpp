@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <format>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -15,7 +16,7 @@ namespace app
 namespace
 {
 // in the game's Language.dll
-constexpr uint32_t single_player_text = 30200;
+constexpr uint32_t random_map_text = 30245;
 constexpr uint32_t multiplayer_text = 30201;
 constexpr uint32_t exit_text = 30203;
 constexpr uint32_t start_text = 30238;
@@ -49,7 +50,7 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, OptionsWindow& options, const GameRules& rules, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion) : ui(ui), options(options), rules(rules), updates(updates), has_expansion(has_expansion), saved_games(ui, std::move(save_directory))
+MainMenu::MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion) : ui(ui), options(options), rules(rules), updates(updates), has_expansion(has_expansion), saved_games(ui, std::move(save_directory)), sound_player(sound_player), campaigns(campaigns), progress(progress)
 {
 	const uint32_t seed = std::random_device()();
 	if (last_settings)
@@ -74,6 +75,7 @@ std::optional<SkirmishSettings> MainMenu::get_settings_for_other_version() const
 
 void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
 {
+	sound_player.update();
 	if (event_handler.was_key_pressed(vkte::Key::Escape))
 	{
 		if (screen == Screen::Options)
@@ -81,7 +83,12 @@ void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
 			options.go_back();
 			if (!options.is_open()) screen = Screen::Title;
 		}
-		else if (screen == Screen::Skirmish || screen == Screen::Load) screen = Screen::Title;
+		else if (screen == Screen::Briefing)
+		{
+			sound_player.stop_voice();
+			screen = Screen::Campaigns;
+		}
+		else if (screen == Screen::Skirmish || screen == Screen::Load || screen == Screen::Campaigns) screen = Screen::Title;
 		else if (screen == Screen::Title) is_quitting = true;
 	}
 }
@@ -93,7 +100,7 @@ render::View MainMenu::get_view(vk::Extent2D) const
 
 std::optional<SkirmishSettings> MainMenu::take_start()
 {
-	if (screen != Screen::Loading || !is_loading_shown || chosen_game) return std::nullopt;
+	if (screen != Screen::Loading || !is_loading_shown || chosen_game || chosen_mission) return std::nullopt;
 	screen = Screen::Title;
 	return settings;
 }
@@ -104,6 +111,76 @@ std::optional<std::filesystem::path> MainMenu::take_saved_game()
 	screen = Screen::Title;
 	is_loading_shown = false;
 	return std::exchange(chosen_game, std::nullopt);
+}
+
+std::optional<std::string> MainMenu::take_mission()
+{
+	if (screen != Screen::Loading || !is_loading_shown || !chosen_mission) return std::nullopt;
+	screen = Screen::Campaigns;
+	is_loading_shown = false;
+	return std::exchange(chosen_mission, std::nullopt);
+}
+
+bool MainMenu::open_campaign(std::size_t index)
+{
+	try
+	{
+		campaign_files.emplace(campaigns.at(index).path);
+		campaign_index = index;
+		message.clear();
+		return true;
+	}
+	catch (const std::exception& e)
+	{
+		message = e.what();
+		screen = Screen::Title;
+		return false;
+	}
+}
+
+void MainMenu::open_briefing(std::size_t index)
+{
+	mission_index = index;
+	try
+	{
+		formats::Scenario scenario = campaign_files->read_scenario(campaigns[campaign_index].missions[index].match_name);
+		if (!scenario.script) throw std::runtime_error("The mission has no script");
+		briefing = std::move(*scenario.script);
+	}
+	catch (const std::exception& e)
+	{
+		message = e.what();
+		screen = Screen::Title;
+		return;
+	}
+	screen = Screen::Briefing;
+	if (const std::optional<std::vector<std::byte>> voice = campaign_files->find_sound(briefing.briefing_sound)) sound_player.play_voice(*voice);
+}
+
+void MainMenu::show_missions_with(const std::string& match_name)
+{
+	for (std::size_t i = 0; i < campaigns.size(); i++)
+	{
+		if (!std::ranges::contains(campaigns[i].missions, match_name, &Campaign::Mission::match_name)) continue;
+		if (open_campaign(i)) screen = Screen::Campaigns;
+		return;
+	}
+}
+
+void MainMenu::show_mission(const std::string& match_name)
+{
+	show_missions_with(match_name);
+	if (screen != Screen::Campaigns) return;
+	const std::vector<Campaign::Mission>& missions = campaigns[campaign_index].missions;
+	open_briefing(std::size_t(std::ranges::find(missions, match_name, &Campaign::Mission::match_name) - missions.begin()));
+}
+
+void MainMenu::start_mission(const std::string& match_name)
+{
+	show_missions_with(match_name);
+	sound_player.stop_voice();
+	chosen_mission = match_name;
+	screen = Screen::Loading;
 }
 
 void MainMenu::draw_overlay()
@@ -119,6 +196,12 @@ void MainMenu::draw_overlay()
 		break;
 	case Screen::Load:
 		draw_load();
+		break;
+	case Screen::Campaigns:
+		draw_campaigns();
+		break;
+	case Screen::Briefing:
+		draw_briefing();
 		break;
 	case Screen::Options:
 		ui.draw_background("textures/singleplayer");
@@ -148,11 +231,12 @@ void MainMenu::draw_title()
 	ui.draw_background(ui.shows_expansion_title().value_or(false) ? "textures/bkg_title" : "textures/mainmenuback");
 	const GameData& data = ui.get_data();
 	const float scale = Ui::get_scale();
-	const ImVec2 button(440.0f * scale, 92.0f * scale);
+	const ImVec2 button(440.0f * scale, 80.0f * scale);
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
-	begin_window("title", ImVec2(screen_size.x / 2.0f, screen_size.y * 0.65f), ImVec2(button.x + 40.0f, 6.0f * (button.y + 16.0f) + 20.0f));
+	begin_window("title", ImVec2(screen_size.x / 2.0f, screen_size.y * 0.65f), ImVec2(button.x + 40.0f, 7.0f * (button.y + 16.0f) + 20.0f));
 	ImGui::PushFont(ui.get_title_font());
-	if (ui.draw_button(data.get_text(single_player_text, "Single Player").c_str(), button)) screen = Screen::Skirmish;
+	if (ui.draw_button("Campaigns", button, !campaigns.empty()) && open_campaign(campaign_index)) screen = Screen::Campaigns;
+	if (ui.draw_button(data.get_text(random_map_text, "Random Map").c_str(), button)) screen = Screen::Skirmish;
 	if (ui.draw_button("Load Game", button))
 	{
 		saved_games.open_for_loading();
@@ -261,6 +345,134 @@ void MainMenu::draw_load()
 	else if (!saved_games.is_open()) screen = Screen::Title;
 }
 
+// that of the campaign, or the usual one
+void MainMenu::draw_campaign_background()
+{
+	const Campaign& campaign = campaigns[campaign_index];
+	constexpr float ratio = 4.0f / 3.0f;
+	const std::optional<UiImage> background = ui.find_picture(campaign.path.string(), [&] { return campaign_files->find_background(); });
+	if (background) Ui::draw_full_picture(*background, ratio);
+	else ui.draw_background("textures/singleplayer");
+}
+
+// all campaigns at the left, and the missions of the chosen one at the right
+void MainMenu::draw_campaigns()
+{
+	draw_campaign_background();
+	const float scale = Ui::get_scale();
+	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
+	const float list_width = 430.0f * scale;
+	const ImVec2 size(std::min(1400.0f * scale, screen_size.x - 40.0f * scale), 900.0f * scale);
+	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	const ImVec2 origin(center.x - size.x / 2.0f, center.y - size.y / 2.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(25, 18, 10, 225), 18.0f);
+	begin_window("campaigns", center, size);
+	ImGui::PushFont(ui.get_title_font());
+	std::optional<std::size_t> new_campaign;
+	std::optional<formats::GameVersion> last_version;
+	float y = 26.0f * scale;
+	for (std::size_t i = 0; i < campaigns.size(); i++)
+	{
+		if (last_version != campaigns[i].version)
+		{
+			last_version = campaigns[i].version;
+			ImGui::PushFont(ui.get_text_font());
+			ImGui::SetCursorPos(ImVec2(44.0f * scale, y));
+			ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", campaigns[i].version == formats::GameVersion::Original ? "Empire Earth" : "The Art of Conquest");
+			ImGui::PopFont();
+			y += 36.0f * scale;
+		}
+		const ImVec2 button(list_width - 50.0f * scale, 74.0f * scale);
+		ImGui::SetCursorPos(ImVec2(30.0f * scale, y));
+		if (i == campaign_index) ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(origin.x + 22.0f * scale, origin.y + y - 3.0f * scale), ImVec2(origin.x + list_width - 12.0f * scale, origin.y + y + button.y + 3.0f * scale), IM_COL32(150, 105, 45, 160), 34.0f * scale);
+		if (ui.draw_button((campaigns[i].title + "##" + std::to_string(i)).c_str(), button)) new_campaign = i;
+		y += button.y + 8.0f * scale;
+	}
+	const ImVec2 back(list_width - 50.0f * scale, 74.0f * scale);
+	ImGui::SetCursorPos(ImVec2(30.0f * scale, size.y - back.y - 24.0f * scale));
+	if (ui.draw_button("Back", back)) screen = Screen::Title;
+	const Campaign& campaign = campaigns[campaign_index];
+	ImGui::SetCursorPos(ImVec2(list_width + 30.0f * scale, 30.0f * scale));
+	ImGui::TextUnformatted(campaign.title.c_str());
+	ImGui::PopFont();
+
+	ImGui::PushFont(ui.get_text_font());
+	std::optional<std::size_t> new_mission;
+	const float row = 78.0f * scale;
+	// the one that is played next stands out
+	const auto next = std::ranges::find_if_not(campaign.missions, [&](const Campaign::Mission& mission) { return progress.is_won(mission.match_name); });
+	for (std::size_t i = 0; i < campaign.missions.size(); i++)
+	{
+		const Campaign::Mission& mission = campaign.missions[i];
+		const ImVec2 position(list_width + 30.0f * scale, 110.0f * scale + float(i) * (row + 8.0f * scale));
+		const ImVec2 row_size(size.x - list_width - 60.0f * scale, row);
+		ImGui::SetCursorPos(position);
+		const ImVec2 corner = ImGui::GetCursorScreenPos();
+		if (ImGui::InvisibleButton(mission.match_name.c_str(), row_size)) new_mission = i;
+		const bool is_next = next != campaign.missions.end() && std::size_t(next - campaign.missions.begin()) == i;
+		ImDrawList* const list = ImGui::GetWindowDrawList();
+		const ImVec2 end(corner.x + row_size.x, corner.y + row_size.y);
+		list->AddRectFilled(corner, end, ImGui::IsItemHovered() ? IM_COL32(125, 90, 44, 245) : IM_COL32(62, 46, 27, 235), 8.0f * scale);
+		if (is_next) list->AddRect(corner, end, IM_COL32(235, 185, 100, 255), 8.0f * scale, 0, 2.0f * scale);
+		const float text_y = corner.y + (row - ImGui::GetTextLineHeight()) / 2.0f;
+		list->AddText(ImVec2(corner.x + 22.0f * scale, text_y), IM_COL32(248, 240, 222, 255), std::format("{}.  {}", i + 1, mission.title).c_str());
+		if (!progress.is_won(mission.match_name)) continue;
+		const char* const won = "Won";
+		list->AddText(ImVec2(end.x - ImGui::CalcTextSize(won).x - 22.0f * scale, text_y), IM_COL32(150, 235, 130, 255), won);
+	}
+	ImGui::PopFont();
+	ImGui::End();
+	if (new_campaign) open_campaign(*new_campaign);
+	else if (new_mission) open_briefing(*new_mission);
+}
+
+void MainMenu::draw_briefing()
+{
+	draw_campaign_background();
+	const Campaign::Mission mission = campaigns[campaign_index].missions[mission_index];
+	const float scale = Ui::get_scale();
+	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
+	const ImVec2 size(std::min(1700.0f * scale, screen_size.x - 40.0f * scale), 940.0f * scale);
+	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	const ImVec2 origin(center.x - size.x / 2.0f, center.y - size.y / 2.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(25, 18, 10, 235), 18.0f);
+	begin_window("briefing", center, size);
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(40.0f * scale, 26.0f * scale));
+	ImGui::TextUnformatted(mission.title.c_str());
+	ImGui::PopFont();
+	float text_x = 40.0f * scale;
+	const float top = 104.0f * scale;
+	const ImVec2 button(360.0f * scale, 84.0f * scale);
+	const float text_height = size.y - top - button.y - 60.0f * scale;
+	if (const std::optional<UiImage> picture = ui.find_picture(mission.match_name, [&] { return campaign_files->find_picture(briefing.briefing_picture); }))
+	{
+		const ImVec2 picture_size = ImGui::GetIO().DisplaySize.x < 1200.0f * scale ? ImVec2(320.0f * scale, 240.0f * scale) : ImVec2(720.0f * scale, 540.0f * scale);
+		const ImVec2 corner(origin.x + text_x, origin.y + top);
+		ImGui::GetWindowDrawList()->AddImage(picture->texture, corner, ImVec2(corner.x + picture_size.x, corner.y + picture_size.y));
+		text_x += picture_size.x + 36.0f * scale;
+	}
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPos(ImVec2(text_x, top));
+	ImGui::BeginChild("text", ImVec2(size.x - text_x - 30.0f * scale, text_height));
+	ImGui::PushTextWrapPos(0.0f);
+	ImGui::TextUnformatted(briefing.briefing.c_str());
+	ImGui::PopTextWrapPos();
+	ImGui::EndChild();
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(40.0f * scale, size.y - button.y - 26.0f * scale));
+	if (ui.draw_button("Back", button))
+	{
+		sound_player.stop_voice();
+		screen = Screen::Campaigns;
+	}
+	ImGui::SetCursorPos(ImVec2(size.x - button.x - 40.0f * scale, size.y - button.y - 26.0f * scale));
+	if (ui.draw_button("Start", button)) start_mission(mission.match_name);
+	ImGui::PopFont();
+	ImGui::End();
+}
+
 void MainMenu::draw_civilization(ImVec2 center, ImVec2 size)
 {
 	const float scale = Ui::get_scale();
@@ -306,7 +518,7 @@ void MainMenu::draw_skirmish()
 	begin_window("skirmish", center, size);
 	ImGui::PushFont(ui.get_title_font());
 	ImGui::SetCursorPos(ImVec2(40.0f * scale, 26.0f * scale));
-	ImGui::Text("%s", data.get_text(30245, "Random Map").c_str());
+	ImGui::Text("%s", data.get_text(random_map_text, "Random Map").c_str());
 	ImGui::PopFont();
 	ImGui::PushFont(ui.get_text_font());
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f * scale, 11.0f * scale));

@@ -15,6 +15,8 @@ namespace app
 namespace
 {
 constexpr float lying_seconds = 9.0f;
+// those that a script lights
+constexpr float fire_seconds = 40.0f;
 constexpr float ship_sink_seconds = 5.0f;
 constexpr float ship_sink_depth = 1.2f;
 constexpr float crash_seconds = 1.3f;
@@ -59,6 +61,12 @@ BattleEffects::BattleEffects(const GameData& data, ModelLibrary& models, render:
 		if (path.contains("laser")) laser_sounds.insert(sound.number);
 	}
 	skip_to(world);
+}
+
+void BattleEffects::add_explosion(glm::vec3 position, float radius, bool is_nuclear)
+{
+	if (is_nuclear) particles.add_nuclear_explosion(position, radius);
+	else particles.add_explosion(position, radius);
 }
 
 void BattleEffects::skip_to(const sim::World& world)
@@ -385,6 +393,18 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 			break;
 		}
 	}
+	for (Fire& fire : fires)
+	{
+		constexpr float seconds_per_flame = 0.12f;
+		fire.age += seconds;
+		for (fire.seconds += seconds; fire.seconds >= seconds_per_flame; fire.seconds -= seconds_per_flame)
+		{
+			const glm::vec3 position = fire.position + glm::vec3(particles.get_random() - 0.5f, particles.get_random() - 0.5f, 0.0f) * 0.8f;
+			if (!fire.only_smokes) particles.add_fire(position, 0.45f);
+			if (fire.only_smokes || particles.get_random() < 0.4f) particles.add_smoke(position + glm::vec3(0.0f, 0.0f, 0.3f), 0.7f);
+		}
+	}
+	std::erase_if(fires, [](const Fire& fire) { return fire.age > fire_seconds; });
 	particles.update(seconds);
 }
 } // namespace app

@@ -40,8 +40,12 @@ add_executable(engine
 	model_browser.hpp
 	model_viewer.cpp
 	model_viewer.hpp
+	campaigns.cpp
+	campaigns.hpp
 	mission.cpp
 	mission.hpp
+	mission_view.cpp
+	mission_view.hpp
 	mouse_pointer.cpp
 	mouse_pointer.hpp
 	music_box.cpp

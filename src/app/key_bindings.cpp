@@ -15,6 +15,8 @@ const std::array<KeyActionInfo, key_action_count> key_actions{{
 	{"slower", "Slower", nullptr, {SDLK_KP_MINUS}},
 	{"fullscreen", "Full screen or window", nullptr, {SDLK_F11}},
 	{"cheats", "Cheats", nullptr, {SDLK_F2}},
+	{"objectives", "Objectives of a mission", nullptr, {SDLK_F3}},
+	{"skip_cinematic", "Skip a cinematic", nullptr, {SDLK_RETURN}},
 	{"debug_window", "Technical details", nullptr, {SDLK_F1}},
 	{"move_up", "Move up", "Camera", {SDLK_UP, SDLK_W}},
 	{"move_down", "Move down", nullptr, {SDLK_DOWN, SDLK_S}},

@@ -36,6 +36,7 @@ install_license("Vulkan Headers (Apache 2.0)" "${VKTE_DIR}/dependencies/Vulkan_H
 install_license("Vulkan Headers (MIT)" "${VKTE_DIR}/dependencies/Vulkan_Headers/LICENSES/MIT.txt")
 install_license(GLM "${glm_SOURCE_DIR}/copying.txt")
 install_license(dr_libs "${dr_libs_SOURCE_DIR}/LICENSE")
+install_license(stb "${stb_SOURCE_DIR}/LICENSE")
 
 configure_file("${CMAKE_CURRENT_LIST_DIR}/readme.txt.in" "${PROJECT_BINARY_DIR}/package/readme.txt" @ONLY NEWLINE_STYLE WIN32)
 install(FILES "${PROJECT_BINARY_DIR}/package/readme.txt" DESTINATION . COMPONENT ${ENGINE_COMPONENT})

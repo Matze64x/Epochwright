@@ -40,6 +40,8 @@ constexpr float seconds_per_tick = 1.0f / float(sim::ticks_per_second);
 constexpr int max_speed = 8;
 // if the machine is too slow, the game slows down instead of falling behind more and more
 constexpr int max_ticks_per_frame = 16;
+// of a cinematic that nobody wants to see
+constexpr int skipped_ticks_per_frame = 40;
 // how far away from a unit a click still selects it, in window coordinates
 constexpr float click_radius = 24.0f;
 constexpr float min_box_size = 6.0f;
@@ -179,7 +181,12 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 {
 	if (const std::optional<render::ModelAsset> crops = make_crops(ui.get_data())) crops_model_index = renderer.add_model(*crops);
 	is_space = is_in_space(terrain);
-	if (start.saved_game) resume(*start.saved_game);
+	if (match.script)
+	{
+		std::vector<std::string> names;
+		for (const formats::ScenarioPlayer& player : match.scenario.players) names.push_back(player.name);
+		mission.emplace(ui, sound_player, *match.scenario.script, std::move(start.campaign_files), std::move(names), get_player());
+	}
 	renderer.set_terrain(load_terrain(ui.get_data(), terrain));
 	camera.show_all();
 	const std::span<const sim::Entity> entities = get_world().get_entities();
@@ -193,6 +200,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 			fog.explore(home->position, explored_radius);
 		}
 	}
+	if (start.saved_game) resume(*start.saved_game);
 	if (start.distance) camera.set_distance(*start.distance);
 	if (start.target) camera.look_at(*start.target);
 	fog.update(get_world());
@@ -227,16 +235,26 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		else if (cheats.get_creation()) cheats.stop_creating();
 		else if (saved_games.is_open()) saved_games.close();
 		else if (options.is_open()) options.go_back();
+		else if (mission && !is_menu_open && mission->close_window()) {}
 		else is_menu_open = !is_menu_open;
 		selection_start.reset();
 	}
-	if (!is_menu_open)
+	if (mission && keys.was_pressed(KeyAction::Objectives)) mission->toggle_objectives();
+	if (is_watching())
+	{
+		stop_placing();
+		selection_start.reset();
+		if (keys.was_pressed(KeyAction::Pause)) is_paused = !is_paused;
+		if (keys.was_pressed(KeyAction::SkipCinematic) && !is_menu_open) is_skipping = true;
+	}
+	else if (!is_menu_open)
 	{
 		move_camera(event_handler, seconds);
 		give_commands(event_handler);
 	}
 	run_ticks(seconds);
-	hovered_order = !is_menu_open && !building_tech && !is_choosing_ability_target && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, keys.is_down(KeyAction::Add)) : FoundOrder();
+	if (mission) mission->animate(get_world(), camera, seconds * float(speed), is_paused || is_menu_open);
+	hovered_order = !is_menu_open && !is_watching() && !building_tech && !is_choosing_ability_target && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, keys.is_down(KeyAction::Add)) : FoundOrder();
 	fog.animate(seconds);
 	sound_player.update();
 	music_box.set_mood(sounds.get_mood());
@@ -704,6 +722,7 @@ void GameView::resume(const sim::Replay& saved_game)
 		std::vector<sim::Command> commands;
 		if (next_tick < saved_game.ticks.size() && saved_game.ticks[next_tick].index == i) commands = saved_game.ticks[next_tick++].commands;
 		game.tick(std::move(commands));
+		update_mission(false);
 		if (i % ticks_between_fog_updates == 0) fog.update(get_world());
 	}
 	if (tick_count > 0 && get_world().get_hash() != saved_game.checkpoints.back().hash) throw std::runtime_error("The game was saved by a different version");
@@ -746,10 +765,19 @@ void GameView::select_idle_worker()
 void GameView::run_ticks(float seconds)
 {
 	if (is_paused || (is_menu_open && match.human)) return;
+	if (is_skipping && !is_watching()) is_skipping = false;
 	tick_seconds = std::min(tick_seconds + seconds * float(speed), seconds_per_tick * float(max_ticks_per_frame));
+	if (is_skipping) tick_seconds = seconds_per_tick * float(skipped_ticks_per_frame);
+	const bool was_skipping = is_skipping;
 	for (; tick_seconds >= seconds_per_tick; tick_seconds -= seconds_per_tick)
 	{
 		std::vector<sim::Command> commands = std::exchange(pending_commands, {});
+		// scripts may ask for it
+		if (mission && !start.replay && selection != told_selection)
+		{
+			told_selection = selection;
+			commands.push_back(sim::SelectCommand{.player = get_player(), .entities = selection});
+		}
 		if (start.replay)
 		{
 			if (next_replay_tick < start.replay->ticks.size() && start.replay->ticks[next_replay_tick].index == get_world().get_tick_count())
@@ -766,15 +794,56 @@ void GameView::run_ticks(float seconds)
 			}
 		}
 		game.tick(std::move(commands));
+		update_mission(!is_skipping);
+		if (was_skipping && !is_watching())
+		{
+			// the player goes on from here
+			tick_seconds = 0.0f;
+			fog.update(get_world());
+			break;
+		}
 		if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
 		effects.update(get_world(), fog, drawn_entities, [&](glm::vec2 position) { return std::max(get_height(position), 0.0f); });
 		sounds.update(get_world(), get_listener(), fog.get_visible_entities());
 	}
 }
 
+void GameView::update_mission(bool is_watched)
+{
+	if (!mission) return;
+	mission->update(get_world(), camera, is_watched);
+	if (fog.is_enabled()) fog.reveal(mission->shows_map());
+	if (mission->take_end())
+	{
+		// where the player has somebody, if nobody has been where it ended
+		fog.update(get_world());
+		const glm::vec2 target = camera.get_target();
+		const float limit = float(terrain.size) - 1.0f;
+		if (fog.is_explored(uint32_t(std::clamp(target.x, 0.0f, limit)), uint32_t(std::clamp(target.y, 0.0f, limit)))) return;
+		const sim::Entity* closest = nullptr;
+		for (const sim::Entity& entity : get_world().get_entities())
+		{
+			if (!entity.is_on_map() || entity.player != get_player() || get_world().get_type(entity).hit_points == 0) continue;
+			if (!closest || glm::distance(to_vec2(entity.position), target) < glm::distance(to_vec2(closest->position), target)) closest = &entity;
+		}
+		if (closest) camera.look_at(to_vec2(closest->position));
+	}
+	for (const MissionView::Effect& effect : mission->take_effects())
+	{
+		const glm::vec3 position(effect.position, std::max(get_height(effect.position), 0.0f));
+		switch (effect.kind)
+		{
+		case MissionView::Effect::Kind::Explosion: effects.add_explosion(position, 1.5f, false); break;
+		case MissionView::Effect::Kind::NuclearExplosion: effects.add_explosion(position, 5.0f, true); break;
+		case MissionView::Effect::Kind::Fire: effects.add_fire(position, false); break;
+		case MissionView::Effect::Kind::Smoke: effects.add_fire(position, true); break;
+		}
+	}
+}
+
 std::optional<uint32_t> GameView::get_epoch(sim::PlayerId player) const
 {
-	// the maps of the campaigns don't have players with an epoch yet
+	// some maps don't tell anything about their players
 	if (match.players.empty() || player == 0) return std::nullopt;
 	return get_world().get_players()[player].epoch;
 }
@@ -1056,7 +1125,7 @@ void GameView::update_instances(float seconds)
 			if (is_random_map) instance.transform[3].z = get_position(entity).z;
 			if (type.is_building) instance.transform[3].z += building_elevation;
 		}
-		if (entity.type < ui.get_data().objects.size()) instance.transform = glm::scale(instance.transform, glm::vec3(ui.get_data().objects[entity.type].scale));
+		if (entity.type < ui.get_data().objects.size()) instance.transform = glm::scale(instance.transform, glm::vec3(ui.get_data().objects[entity.type].scale * float(entity.size_percentage) / 100.0f));
 		// only marked with ropes until somebody starts
 		const bool is_site = entity.ticks_to_build > 0 && entity.ticks_to_build == entity.total_ticks_to_build;
 		if (is_site)
@@ -1083,6 +1152,14 @@ void GameView::update_instances(float seconds)
 		if (is_remembered) remembered_entities[i] = drawn_entities[i];
 	}
 	effects.draw(seconds, instances);
+	if (mission)
+	{
+		for (const MissionView::Flare& flare : mission->get_flares())
+		{
+			const float part = flare.seconds_left - std::floor(flare.seconds_left);
+			add_ring(glm::vec3(flare.position, std::max(get_height(flare.position), 0.0f) + 0.05f), 0.6f + 2.0f * part, glm::vec3(1.0f, 0.85f, 0.3f));
+		}
+	}
 	for (const BattleEffects::Impact& impact : effects.take_impacts()) sounds.play_at(impact.sound, impact.position, get_listener());
 	for (const sim::EntityId id : selection) add_ring(id, glm::vec3(1.0f));
 	add_target_rings();
@@ -1400,7 +1477,7 @@ void GameView::remove_dead_from_selection()
 	const sim::PlayerId player = get_player();
 	for (std::vector<sim::EntityId>& group : groups) std::erase_if(group, [&](sim::EntityId id) { return !entities[id].is_alive || (match.human && entities[id].player != player); });
 	// somebody else is selected now
-	if (building_tech && (selection.empty() || !get_world().is_available(player, rules.rules.techs[*building_tech], entities[selection[0]].type))) stop_placing();
+	if (building_tech && (selection.empty() || !get_world().is_available(player, *building_tech, entities[selection[0]].type))) stop_placing();
 }
 
 // everybody of the same kind who can be seen
@@ -1574,6 +1651,16 @@ void GameView::draw_debug_ui()
 
 void GameView::draw_overlay()
 {
+	const float hud_top = 40.0f * Ui::get_scale();
+	if (is_watching())
+	{
+		mission->draw_scene(get_world(), hud_top);
+		ui.show_pointer(Pointer::Normal);
+		if (saved_games.is_open()) draw_saved_games();
+		else if (options.is_open()) options.draw();
+		else if (is_menu_open) draw_menu();
+		return;
+	}
 	draw_ways();
 	draw_health_bars();
 	draw_confirmations();
@@ -1587,7 +1674,12 @@ void GameView::draw_overlay()
 		ImGui::GetBackgroundDrawList()->AddRect(ImVec2(lower.x, lower.y), ImVec2(upper.x, upper.y), IM_COL32(255, 255, 255, 220));
 	}
 	const glm::vec2 size = get_window_size();
-	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations};
+	std::vector<glm::vec2> marks;
+	if (mission)
+	{
+		for (const MissionView::Flare& flare : mission->get_flares()) marks.push_back(flare.position);
+	}
+	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations, .names = mission ? &mission->get_names() : nullptr, .marks = marks, .seconds = elapsed_seconds};
 	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
 	for (std::size_t i = 0; i < corners.size(); i++) state.visible_ground[i] = find_ground(corners[i]).value_or(glm::vec2(0.0f));
 	Hud::Actions actions = hud.draw(state);
@@ -1599,6 +1691,11 @@ void GameView::draw_overlay()
 	if (!actions.selected_entities.empty()) selection = actions.selected_entities;
 	if (actions.message) show_message(*actions.message);
 	if (actions.wants_idle_worker) select_idle_worker();
+	if (mission)
+	{
+		mission->draw_scene(get_world(), hud_top);
+		mission->draw_windows(get_world(), hud_top, pending_commands);
+	}
 	CheatWindow::Actions cheat_actions = cheats.draw(get_world(), get_player(), fog.is_enabled());
 	for (sim::Command& command : cheat_actions.commands) pending_commands.push_back(std::move(command));
 	if (cheat_actions.reveals_map) fog.disable();
@@ -1664,6 +1761,17 @@ void GameView::draw_menu()
 void GameView::draw_result()
 {
 	const sim::World& world = get_world();
+	if (mission)
+	{
+		const sim::ScriptState::Player& result = world.get_script_state().players[get_player()];
+		if (result.has_won && !is_end_known)
+		{
+			is_end_known = true;
+			has_new_victory = !start.replay;
+		}
+		if ((result.has_won || result.has_lost) && !is_result_hidden) draw_mission_result(result.has_won);
+		return;
+	}
 	const std::optional<uint32_t> winner = world.get_winner();
 	const bool is_lost = match.human && world.get_players()[*match.human].is_defeated;
 	// there is nothing left to hide from
@@ -1693,6 +1801,36 @@ void GameView::draw_result()
 	if (ui.draw_button("Keep watching", button)) is_result_hidden = true;
 	ImGui::SetCursorPos(ImVec2(size.x - button.x - 30.0f * scale, 145.0f * scale));
 	if (ui.draw_button("To the menu", button)) is_closing = true;
+	ImGui::PopFont();
+	ImGui::End();
+	ImGui::PopStyleColor();
+}
+
+void GameView::draw_mission_result(bool is_won)
+{
+	const float scale = Ui::get_scale();
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const ImVec2 button(330.0f * scale, 80.0f * scale);
+	const ImVec2 size(3.0f * button.x + 80.0f * scale, 260.0f * scale);
+	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.4f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(size);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 235));
+	ImGui::Begin("mission result", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PushFont(ui.get_title_font());
+	const char* const text = is_won ? "Victory!" : "You have been defeated";
+	ImGui::SetCursorPos(ImVec2((size.x - ImGui::CalcTextSize(text).x) / 2.0f, 50.0f * scale));
+	ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", text);
+	const float y = 145.0f * scale;
+	ImGui::SetCursorPos(ImVec2(20.0f * scale, y));
+	if (ui.draw_button("To the menu", button)) is_closing = true;
+	ImGui::SetCursorPos(ImVec2(40.0f * scale + button.x, y));
+	if (ui.draw_button("Keep playing", button)) is_result_hidden = true;
+	ImGui::SetCursorPos(ImVec2(60.0f * scale + 2.0f * button.x, y));
+	if (ui.draw_button(is_won ? "Go on" : "Try again", button))
+	{
+		continuation = is_won ? Continuation::NextMission : Continuation::SameMission;
+		is_closing = true;
+	}
 	ImGui::PopFont();
 	ImGui::End();
 	ImGui::PopStyleColor();

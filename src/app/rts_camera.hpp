@@ -24,6 +24,11 @@ public:
 	// the cell in the middle of the screen
 	glm::vec2 get_target() const;
 	float get_distance() const { return distance; }
+	// how far it is turned to the left, in radians
+	void set_angle(float new_angle) { angle = new_angle; }
+	float get_angle() const { return angle; }
+	// the one with which it looks in this direction
+	static float get_angle(glm::vec2 direction);
 	glm::mat4 get_view_projection(float aspect_ratio) const;
 
 private:
@@ -32,6 +37,7 @@ private:
 	// on the map, in the units of its extent
 	glm::vec2 target;
 	float distance = 20.0f;
+	float angle = 0.0f;
 	float max_distance;
 };
 } // namespace app

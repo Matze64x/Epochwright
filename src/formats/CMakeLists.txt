@@ -1,3 +1,14 @@
+include(FetchContent)
+# a single header that decodes JPEG files; it has no build of its own
+FetchContent_Declare(stb
+	GIT_REPOSITORY https://github.com/nothings/stb.git
+	GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7
+	SOURCE_SUBDIR does_not_exist
+	SYSTEM
+)
+FetchContent_MakeAvailable(stb)
+set(stb_SOURCE_DIR "${stb_SOURCE_DIR}" PARENT_SCOPE)
+
 add_library(formats STATIC
 	byte_reader.cpp
 	byte_reader.hpp
@@ -25,6 +36,8 @@ add_library(formats STATIC
 	game_version.hpp
 	graphics_table.cpp
 	graphics_table.hpp
+	jpeg.cpp
+	jpeg.hpp
 	music.cpp
 	music.hpp
 	object_table.cpp
@@ -55,4 +68,5 @@ add_library(formats STATIC
 	terrain_table.hpp
 )
 target_include_directories(formats PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_include_directories(formats SYSTEM PRIVATE "${stb_SOURCE_DIR}")
 target_link_libraries(formats PRIVATE engine_options)

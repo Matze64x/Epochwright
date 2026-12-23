@@ -25,11 +25,19 @@ std::string format_duration(uint64_t tick_count)
 	return seconds < 3600 ? std::format("{}:{:02}", seconds / 60, seconds % 60) : std::format("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
 }
 
+// with a capital letter
+std::string describe_mission(std::string_view match_name)
+{
+	std::string name = parse_mission(match_name).scenario;
+	if (!name.empty()) name[0] = char(std::toupper(uint8_t(name[0])));
+	return name;
+}
+
 std::string describe(const sim::Replay& replay, const GameData& data)
 {
 	const std::string duration = format_duration(replay.checkpoints.empty() ? 0 : replay.checkpoints.back().tick_count);
 	const std::optional<SkirmishSettings> skirmish = parse_skirmish(replay.map_name);
-	if (!skirmish) return std::format("{}   {}", duration, replay.map_name);
+	if (!skirmish) return std::format("{}   {}", duration, describe_mission(replay.map_name));
 	const uint32_t opponents = skirmish->map.player_count - 1;
 	return std::format("{}   {}{}, {}, from the {}", duration, skirmish->version == formats::GameVersion::Expansion ? "The Art of Conquest, " : "", map_kind_names[std::size_t(skirmish->map.kind)], skirmish->is_demo ? std::string("demo") : std::format("{} opponent{}", opponents, opponents == 1 ? "" : "s"), data.get_epoch_name(skirmish->epoch));
 }
@@ -54,7 +62,7 @@ std::string make_file_name(std::string_view name)
 std::string suggest_name(const std::filesystem::path& directory, std::string_view match_name, uint64_t tick_count)
 {
 	const std::optional<SkirmishSettings> skirmish = parse_skirmish(match_name);
-	const std::string kind = skirmish ? std::string(map_kind_names[std::size_t(skirmish->map.kind)]) : std::string(match_name);
+	const std::string kind = skirmish ? std::string(map_kind_names[std::size_t(skirmish->map.kind)]) : describe_mission(match_name);
 	const std::string name = std::format("{}, {} min", kind, tick_count / uint64_t(sim::ticks_per_second) / 60);
 	std::string result = name;
 	std::error_code error;

@@ -129,6 +129,12 @@ uint64_t hash_setup(const Setup& setup)
 	{
 		for (const uint32_t percentage : row) hash.add(percentage);
 	}
+	if (setup.rules.capitol)
+	{
+		hash.add(setup.rules.capitol->type);
+		hash.add(setup.rules.capitol->replaced_type);
+		for (const uint32_t cost : setup.rules.capitol->costs) hash.add(cost);
+	}
 	for (const Improvement& improvement : setup.rules.improvements)
 	{
 		for (const uint32_t gain : improvement.gains) hash.add(gain);
@@ -486,9 +492,15 @@ const Bonus* World::find_bonus(PlayerId player, const Tech& tech) const
 	return bonus == civilizations[player].types.end() ? nullptr : &bonus->second;
 }
 
+bool World::builds_capitol(PlayerId player, const Tech& tech) const
+{
+	if (!rules.capitol || tech.type != rules.capitol->replaced_type) return false;
+	return std::ranges::none_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == player && entity.type == rules.capitol->type; });
+}
+
 Resources World::get_costs(PlayerId player, const Tech& tech) const
 {
-	Resources costs = tech.costs;
+	Resources costs = builds_capitol(player, tech) ? rules.capitol->costs : tech.costs;
 	if (const Bonus* const bonus = find_bonus(player, tech))
 	{
 		for (uint32_t& cost : costs) cost = (cost * (100 - bonus->cost_reduction) + 50) / 100;
@@ -592,11 +604,11 @@ bool World::is_for(PlayerId player, const Tech& tech) const
 	return (!tech.power || tech.power == power) && (!tech.replacing_power || tech.replacing_power != power);
 }
 
-bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const
+bool World::is_available(PlayerId player, uint32_t tech_index, uint32_t producer_type) const
 {
+	const Tech& tech = rules.techs[tech_index];
 	if (!is_for(player, tech)) return false;
 	const uint32_t epoch = players[player].epoch;
-	const uint32_t tech_index = uint32_t(&tech - rules.techs.data());
 	if (players[player].forbidden_techs.contains(tech_index)) return false;
 	const bool is_allowed = players[player].allowed_techs.contains(tech_index);
 	const bool is_outdated = !is_allowed && epoch > tech.last_epoch && !(epoch <= tech.kept_until && players[player].first_epoch <= tech.last_epoch);

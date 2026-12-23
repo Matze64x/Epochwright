@@ -20,6 +20,7 @@
 #include <spdlog/spdlog.h>
 
 #include "app/console.hpp"
+#include "app/campaigns.hpp"
 #include "app/display.hpp"
 #include "app/game_data.hpp"
 #include "app/game_setup.hpp"
@@ -259,6 +260,8 @@ struct Continuation
 	std::optional<app::SkirmishSettings> skirmish_settings;
 	bool shows_skirmish = false;
 	std::optional<std::filesystem::path> saved_game;
+	// the name of its match
+	std::optional<std::string> mission;
 	// what went wrong
 	std::string message;
 };
@@ -269,6 +272,17 @@ struct PlayResult
 	bool wants_other_game = false;
 	std::optional<Continuation> continuation;
 };
+
+// none after the last one
+std::optional<std::string> find_next_mission(const std::vector<app::Campaign>& campaigns, const std::string& match_name)
+{
+	for (const app::Campaign& campaign : campaigns)
+	{
+		const auto mission = std::ranges::find(campaign.missions, match_name, &app::Campaign::Mission::match_name);
+		if (mission != campaign.missions.end() && mission + 1 != campaign.missions.end()) return (mission + 1)->match_name;
+	}
+	return std::nullopt;
+}
 
 // the menu and the games that are started from it, or what the options tell
 PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, const app::UiFonts& fonts, Shell& shell, app::Updates* updates, const Continuation& continuation)
@@ -281,6 +295,25 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	app::OptionsWindow options_window(ui, display, sound_player, music_box, keys);
 
 	const std::filesystem::path save_directory = get_save_directory(options);
+	const std::vector<app::Campaign> campaigns = app::find_campaigns(data.game_directory, app::find_expansion(data.game_directory));
+	app::CampaignProgress progress(get_user_directory(options) / "campaigns.txt");
+	// made when they are first needed; the viewer uses them
+	std::optional<app::GameRules> mission_rules;
+	const auto get_rules = [&](const std::string& match_name) -> const app::GameRules&
+	{
+		if (!app::is_mission(match_name)) return rules;
+		if (!mission_rules) mission_rules.emplace(data, true);
+		return *mission_rules;
+	};
+	// of the campaign that a mission is from
+	const auto find_files = [&](const std::string& match_name) -> std::optional<app::CampaignFiles>
+	{
+		for (const app::Campaign& campaign : campaigns)
+		{
+			if (std::ranges::contains(campaign.missions, match_name, &app::Campaign::Mission::match_name)) return app::CampaignFiles(campaign.path);
+		}
+		return std::nullopt;
+	};
 	std::unique_ptr<app::Viewer> viewer;
 	// what the viewer is as well while it is shown
 	app::MainMenu* menu = nullptr;
@@ -294,7 +327,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	if (expansion && data.version == formats::GameVersion::Original) ui.add_images(*expansion / "Data" / "data.ssa");
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, rules, save_directory, skirmish_settings, updates, has_expansion);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, sound_player, rules, campaigns, progress, save_directory, skirmish_settings, updates, has_expansion);
 		menu = new_menu.get();
 		game_view = nullptr;
 		viewer = std::move(new_menu);
@@ -302,10 +335,12 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	const bool starts_with_menu = options.map_name.empty() && options.model_name.empty();
 	if (!options.map_name.empty())
 	{
-		app::Match match = app::make_match(data, rules, options.map_name);
+		const app::GameRules& match_rules = get_rules(options.map_name);
+		app::Match match = app::make_match(data, match_rules, options.map_name);
 		app::GameView::Start start = make_start(options);
+		start.campaign_files = find_files(match.name);
 		start.has_fog = start.has_fog && match.has_fog;
-		std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, rules, std::move(match), std::move(start));
+		std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, match_rules, std::move(match), std::move(start));
 		game_view = game.get();
 		viewer = std::move(game);
 	}
@@ -315,6 +350,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		show_menu();
 		if (continuation.shows_skirmish) menu->show_skirmish();
 		if (continuation.saved_game) menu->load(*continuation.saved_game);
+		if (continuation.mission) menu->start_mission(*continuation.mission);
 		menu->show_message(continuation.message);
 	}
 	shell.restart_time();
@@ -324,11 +360,20 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	{
 		music_box.set_in_game(!menu);
 		music_box.update();
+		if (game_view && game_view->take_victory()) progress.add(game_view->get_match_name());
 		if (viewer->is_done())
 		{
+			const std::string last_match = game_view ? game_view->get_match_name() : std::string();
+			const std::optional<app::GameView::Continuation> next = game_view ? game_view->take_continuation() : std::nullopt;
 			result.wants_other_game = menu && menu->wants_other_game();
 			if (menu || !starts_with_menu) break;
 			show_menu();
+			if (last_match.starts_with(app::mission_prefix))
+			{
+				if (next == app::GameView::Continuation::SameMission) menu->start_mission(last_match);
+				else if (const std::optional<std::string> mission = next ? find_next_mission(campaigns, last_match) : std::nullopt) menu->show_mission(*mission);
+				else menu->show_missions_with(last_match);
+			}
 			continue;
 		}
 		if (game_view)
@@ -347,11 +392,17 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		}
 		const std::optional<app::SkirmishSettings> skirmish = menu->take_start();
 		const std::optional<std::filesystem::path> saved_game = menu->take_saved_game();
-		if (!skirmish && !saved_game) continue;
+		const std::optional<std::string> mission = menu->take_mission();
+		if (!skirmish && !saved_game && !mission) continue;
 		try
 		{
 			if (skirmish) skirmish_settings = skirmish;
 			app::GameView::Start start{.save_directory = save_directory};
+			if (mission && app::get_version(*mission) != data.version)
+			{
+				result.continuation = Continuation{.version = app::get_version(*mission), .skirmish_settings = skirmish_settings, .mission = mission};
+				break;
+			}
 			if (saved_game)
 			{
 				start.saved_game = app::load_replay(*saved_game);
@@ -361,16 +412,19 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 					break;
 				}
 			}
-			app::Match match = saved_game ? app::make_match(data, rules, start.saved_game->map_name) : app::make_skirmish(*skirmish, rules);
+			const std::string match_name = saved_game ? start.saved_game->map_name : mission.value_or(std::string(app::skirmish_prefix));
+			const app::GameRules& match_rules = get_rules(match_name);
+			app::Match match = skirmish ? app::make_skirmish(*skirmish, match_rules) : app::make_match(data, match_rules, match_name);
+			start.campaign_files = find_files(match.name);
 			start.has_fog = match.has_fog;
-			std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, rules, std::move(match), std::move(start));
+			std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, match_rules, std::move(match), std::move(start));
 			menu = nullptr;
 			game_view = game.get();
 			viewer = std::move(game);
 		}
 		catch (const std::exception& e)
 		{
-			if (!saved_game) throw;
+			if (!saved_game && !mission) throw;
 			menu->show_message(e.what());
 		}
 		shell.restart_time();
@@ -529,10 +583,32 @@ void print_players(const sim::World& world)
 }
 
 // what the script of a mission has done
-void print_script(const app::Match& match, const sim::World& world)
+void print_script(const app::Match& match, const app::GameRules& rules, const sim::World& world)
 {
+	for (std::size_t i = 0; i < rules.techs.size() && match.human; i++)
+	{
+		const sim::Tech& tech = world.get_rules().techs[i];
+		if (std::ranges::any_of(tech.producers, [&](uint32_t producer) { return world.is_available(*match.human, uint32_t(i), producer); })) std::printf("Can have: %u %s\n", rules.techs[i]->id, rules.techs[i]->name.c_str());
+	}
 	const formats::ScenarioScript& script = *match.scenario.script;
 	const std::vector<sim::ScriptState::Trigger>& triggers = world.get_script_state().triggers;
+	const sim::Script& used = *world.get_script();
+	for (std::size_t i = 0; i < used.conditions.size(); i++)
+	{
+		if (used.conditions[i].kind == sim::Script::Condition::Kind::Unknown) std::printf("Unknown condition: %s\n", script.conditions[i].name.c_str());
+	}
+	for (std::size_t i = 0; i < used.effects.size(); i++)
+	{
+		const formats::ScriptEffect::Type type = script.effects[i].type;
+		const bool is_shown = type == formats::ScriptEffect::Type::Media || type == formats::ScriptEffect::Type::Game;
+		if (used.effects[i].kind == sim::Script::Effect::Kind::Show && !is_shown) std::printf("Only shown: %u.%u %s\n", uint32_t(type), script.effects[i].action, script.effects[i].name.c_str());
+	}
+	for (std::size_t i = 0; i < used.selectors.size(); i++)
+	{
+		const sim::Script::Selector& selector = used.selectors[i];
+		const bool is_empty = (selector.entities && selector.entities->empty()) || (!selector.entities && selector.types && selector.types->empty()) || (!selector.entities && selector.players == 0);
+		if (is_empty) std::printf("Selects nothing: %s (kind %u)\n", script.selectors[i].name.c_str(), script.selectors[i].object_id);
+	}
 	std::printf("%zu of %zu triggers have fired\n", std::size_t(std::ranges::count_if(triggers, &sim::ScriptState::Trigger::has_fired)), triggers.size());
 	for (std::size_t i = 0; i < triggers.size(); i++)
 	{
@@ -578,7 +654,7 @@ void simulate(const app::Options& options)
 		print_players(game.get_world());
 		std::printf("Team %u has won\n", *winner);
 	}
-	if (match.script) print_script(match, game.get_world());
+	if (match.script) print_script(match, rules, game.get_world());
 	const auto to_ms = [](std::chrono::steady_clock::duration duration) { return std::chrono::duration<double, std::milli>(duration).count(); };
 	std::printf("%.2f ms per tick, %.2f ms at most\n", to_ms(std::chrono::steady_clock::now() - start) / double(std::max<uint64_t>(game.get_world().get_tick_count(), 1)), to_ms(longest));
 	if (options.record_path) app::save_replay(game.get_replay(), *options.record_path);

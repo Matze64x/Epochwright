@@ -35,6 +35,8 @@ constexpr double seconds_per_nuclear_bomb = 30.0;
 constexpr uint32_t airport_runway_length = 6;
 // about as much as from two citizens, our own choice
 constexpr double seconds_per_robotic_food = 0.5;
+constexpr std::string_view town_center = "b  Town Center";
+constexpr uint32_t town_food = 250;
 constexpr std::string_view robotic_farm = "b  Robotic Farm";
 constexpr std::string_view space_dock = "b  Space Dock";
 
@@ -53,16 +55,18 @@ sim::Medium get_medium(const formats::ObjectEntry& object)
 
 bool is_walkable(const formats::ObjectEntry& object)
 {
-	return object.name.starts_with("Amb ") || object.name == "x Camera Object" || object.ai_script_name == "farm" || object.name == robotic_farm || object.ai_script_name == "Gate";
+	return object.name.starts_with("Amb ") || object.name.starts_with("x Flag") || object.name.starts_with("x Flare") || object.name == "x Camera Object" || object.ai_script_name == "farm" || object.name == robotic_farm || object.ai_script_name == "Gate";
 }
 
 // Some are only markers, and some are the parts of something that doesn't exist in the game yet.
 bool is_usable(const formats::TechEntry& tech, bool is_for_missions)
 {
 	constexpr std::array<std::string_view, 6> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding", "cp ICBM"};
-	if ((tech.is_for_scenarios && !is_for_missions) || tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
+	// even the odd ones may be used there
+	if (is_for_missions) return !tech.name.empty() && !tech.name.starts_with("b Foundation") && !tech.name.starts_with("Scaffolding");
+	if (tech.is_for_scenarios || tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
 	// The capitol is only there at the start. Women do the same as men.
-	return !tech.name.contains("xSP") && (is_for_missions || !tech.name.contains("Capitol")) && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
+	return !tech.name.contains("xSP") && !tech.name.contains("Capitol") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
 }
 
 uint32_t to_ticks(double seconds)
@@ -306,7 +310,7 @@ GameRules::GameRules(const GameData& data, bool is_for_missions)
 		}
 		if (tech.producers.empty()) return;
 		// The original turns a settlement into one when five citizens move in, so this is what they cost.
-		if (entry.name == "b  Town Center") tech.costs[std::size_t(sim::Resource::Food)] += 250;
+		if (entry.name == town_center) tech.costs[std::size_t(sim::Resource::Food)] += town_food;
 		rules.techs.push_back(std::move(tech));
 		techs.push_back(&entry);
 	};
@@ -321,7 +325,7 @@ GameRules::GameRules(const GameData& data, bool is_for_missions)
 			// add_gates() makes those
 			if (created.is_gate) continue;
 			// what can't do anything yet
-			if (!created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.hangar_capacity == 0 && created.auras.empty() && created.skills.ability == sim::Ability::None) continue;
+			if (!is_for_missions && !created.is_building && !created.is_worker && created.damage == 0 && !created.converts && created.capacity == 0 && created.hangar_capacity == 0 && created.auras.empty() && created.skills.ability == sim::Ability::None) continue;
 			add_tech(entry, type->second, entry.first_epoch, entry.last_epoch);
 		}
 		if (epoch == 0) continue;
@@ -334,17 +338,29 @@ GameRules::GameRules(const GameData& data, bool is_for_missions)
 			if (rules.types[i].is_building && std::ranges::all_of(rules.types[i].accepts, std::identity()) && !std::ranges::contains(producers, i)) producers.push_back(i);
 		}
 	}
-	add_gates(data);
-	add_upgrades(data);
+	add_gates(data, is_for_missions);
+	add_upgrades(data, is_for_missions);
 	set_powers(data);
 	replace_old_versions(data);
-	remove_useless_buildings();
+	// missions may ask for them
+	if (!is_for_missions) remove_useless_buildings();
 	add_training_improvements();
 	civilizations = make_civilizations(data, rules);
 	if (!is_for_missions) return;
+	const auto find_type = [&](std::string_view name) { return uint32_t(std::ranges::find(data.objects, name, &formats::ObjectEntry::name) - data.objects.begin()); };
+	const uint32_t capitol = find_type("b  Capitol");
+	const auto center = std::ranges::find(rules.techs, std::optional(find_type(town_center)), &sim::Tech::type);
+	if (capitol < data.objects.size() && center != rules.techs.end())
+	{
+		sim::Resources costs = center->costs;
+		costs[std::size_t(sim::Resource::Food)] -= town_food;
+		rules.capitol = {.type = capitol, .replaced_type = *center->type, .costs = costs};
+	}
 	for (uint32_t i = 0; i < techs.size(); i++)
 	{
-		if (!is_usable(*techs[i], false) && techs[i]->object_id) mission_techs.insert(i);
+		const bool is_gate = rules.techs[i].type && rules.types[*rules.techs[i].type].is_gate;
+		const bool is_for_script = rules.techs[i].research && script_research.contains(*rules.techs[i].research);
+		if (is_for_script || !is_useful(i) || (!is_gate && !is_usable(*techs[i], false) && techs[i]->object_id)) mission_techs.insert(i);
 	}
 }
 
@@ -464,7 +480,7 @@ void GameRules::add_training_improvements()
 }
 
 // An upgrade's event tells what it replaces with what, and that of research what it changes.
-void GameRules::add_upgrades(const GameData& data)
+void GameRules::add_upgrades(const GameData& data, bool is_for_missions)
 {
 	const auto find_type = [&](uint32_t object_id) -> std::optional<uint32_t>
 	{
@@ -480,9 +496,12 @@ void GameRules::add_upgrades(const GameData& data)
 	{
 		for (const formats::TechEntry& entry : epoch.techs)
 		{
-			if (entry.object_id || !entry.event_index || entry.name.empty() || entry.is_for_scenarios) continue;
-			const auto event = std::ranges::find(data.events, *entry.event_index, &formats::EventEntry::index);
-			if (event == data.events.end()) continue;
+			if (entry.object_id || entry.name.empty()) continue;
+			const auto event = std::ranges::find(data.events, entry.event_index, [](const formats::EventEntry& other) { return std::optional(other.index); });
+			const bool has_event = entry.event_index && event != data.events.end();
+			// some do nothing themselves, but scripts wait for them
+			const bool is_for_script = is_for_missions && (!has_event || entry.is_for_scenarios);
+			if (!is_for_script && (!has_event || entry.is_for_scenarios)) continue;
 			sim::Tech tech{
 				.type = std::nullopt,
 				.costs = {entry.costs.food, entry.costs.wood, entry.costs.stone, entry.costs.gold, entry.costs.iron},
@@ -493,7 +512,7 @@ void GameRules::add_upgrades(const GameData& data)
 			};
 			// the only one is unused
 			if (std::ranges::all_of(tech.costs, [](uint32_t cost) { return cost == 0; })) continue;
-			for (const uint32_t number : event->effects)
+			for (const uint32_t number : is_for_script ? std::vector<uint32_t>() : event->effects)
 			{
 				const auto effect = std::ranges::find(data.effects, number, &formats::EffectEntry::number);
 				if (effect == data.effects.end() || effect->kind != formats::EffectKind::Replacement) continue;
@@ -506,7 +525,13 @@ void GameRules::add_upgrades(const GameData& data)
 				if (const auto type = types_by_object_id.find(producer); type != types_by_object_id.end()) tech.producers.push_back(type->second);
 			}
 			if (tech.producers.empty()) continue;
-			if (tech.upgrades.empty())
+			if (is_for_script)
+			{
+				tech.research = uint32_t(rules.research.size());
+				script_research.insert(*tech.research);
+				rules.research.emplace_back();
+			}
+			else if (tech.upgrades.empty())
 			{
 				if (!is_usable(entry, false)) continue;
 				const auto make_type_auras = [&](uint32_t area_effect, uint32_t type) { return make_auras(data.objects[type], area_effect, rules.types[type].medium, data); };
@@ -615,7 +640,7 @@ std::size_t GameRules::get_place(uint32_t tech) const
 }
 
 // The original makes them out of walls, so they aren't in the tech tree. Here, they are built like the walls of their epoch.
-void GameRules::add_gates(const GameData& data)
+void GameRules::add_gates(const GameData& data, bool is_for_missions)
 {
 	constexpr std::string_view wall_prefix = "b  Wall - ";
 	constexpr uint32_t gate_cost_factor = 5;
@@ -629,26 +654,35 @@ void GameRules::add_gates(const GameData& data)
 		tech.type = uint32_t(gate - data.objects.begin());
 		for (uint32_t& cost : tech.costs) cost *= gate_cost_factor;
 		rules.techs.insert(rules.techs.begin() + std::ptrdiff_t(i) + 1, std::move(tech));
-		techs.insert(techs.begin() + std::ptrdiff_t(i) + 1, techs[i]);
+		const formats::TechEntry* gate_entry = techs[i];
+		// in missions, they can be there without the walls
+		for (const formats::TechEpoch& epoch : data.epochs)
+		{
+			const auto entry = std::ranges::find(epoch.techs, std::optional(gate->id), &formats::TechEntry::object_id);
+			if (is_for_missions && entry != epoch.techs.end()) gate_entry = &*entry;
+		}
+		techs.insert(techs.begin() + std::ptrdiff_t(i) + 1, gate_entry);
 		i++;
 	}
 }
 
 // Many buildings only have effects that don't exist yet.
+bool GameRules::is_useful(uint32_t index) const
+{
+	const sim::Tech& tech = rules.techs[index];
+	if (!tech.type || techs[index]->name.contains("Wall")) return true;
+	const sim::EntityType& type = rules.types[*tech.type];
+	if (!type.is_building || type.is_gate || type.damage > 0 || type.resource || type.is_house || type.is_wonder || type.is_market || type.ticks_per_food > 0 || type.converts || type.skills.ability != sim::Ability::None || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
+	return std::ranges::any_of(rules.techs, [&](const sim::Tech& other) { return std::ranges::contains(other.producers, *tech.type); });
+}
+
 void GameRules::remove_useless_buildings()
 {
-	const auto is_useful = [&](const sim::Tech& tech)
-	{
-		if (!tech.type) return true;
-		const sim::EntityType& type = rules.types[*tech.type];
-		if (!type.is_building || type.damage > 0 || type.resource || type.is_house || type.is_wonder || type.is_market || type.ticks_per_food > 0 || type.converts || type.skills.ability != sim::Ability::None || !type.auras.empty() || std::ranges::contains(type.accepts, true)) return true;
-		return std::ranges::any_of(rules.techs, [&](const sim::Tech& other) { return std::ranges::contains(other.producers, *tech.type); });
-	};
 	std::vector<sim::Tech> useful_techs;
 	std::vector<const formats::TechEntry*> useful_entries;
 	for (std::size_t i = 0; i < rules.techs.size(); i++)
 	{
-		if (!is_useful(rules.techs[i]) && !techs[i]->name.contains("Wall")) continue;
+		if (!is_useful(uint32_t(i))) continue;
 		useful_techs.push_back(rules.techs[i]);
 		useful_entries.push_back(techs[i]);
 	}

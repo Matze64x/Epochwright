@@ -1,8 +1,12 @@
 #include "app/sound_player.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <exception>
 #include <utility>
+
+#include "music/recording.hpp"
 
 namespace app
 {
@@ -23,6 +27,7 @@ SoundPlayer::~SoundPlayer()
 {
 	voices.clear();
 	background_stream.reset();
+	voice_stream.reset();
 	if (device != 0) SDL_CloseAudioDevice(device);
 	SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
@@ -54,6 +59,45 @@ void SoundPlayer::play(uint32_t number, float gain)
 		SDL_FlushAudioStream(voice.get());
 		voices.push_back(std::move(voice));
 	}
+}
+
+void SoundPlayer::play_file(std::span<const std::byte> file, float gain)
+{
+	if (device == 0 || voices.size() >= max_voice_count) return;
+	const std::optional<Sound> sound = decode(file);
+	if (!sound) return;
+	if (Stream stream = start(*sound, gain))
+	{
+		SDL_FlushAudioStream(stream.get());
+		voices.push_back(std::move(stream));
+	}
+}
+
+float SoundPlayer::play_voice(std::span<const std::byte> file)
+{
+	stop_voice();
+	const std::optional<Sound> sound = decode(file);
+	if (!sound) return 0.0f;
+	if (device != 0)
+	{
+		voice_stream = start(*sound, 1.0f);
+		if (voice_stream) SDL_FlushAudioStream(voice_stream.get());
+	}
+	return float(sound->samples.size()) / float(SDL_AUDIO_FRAMESIZE(sound->format) * sound->format.freq);
+}
+
+void SoundPlayer::stop_voice()
+{
+	voice_stream.reset();
+	is_voice_paused = false;
+}
+
+void SoundPlayer::pause_voice(bool is_paused)
+{
+	if (!voice_stream || is_paused == is_voice_paused) return;
+	is_voice_paused = is_paused;
+	if (is_paused) SDL_UnbindAudioStream(voice_stream.get());
+	else SDL_BindAudioStream(device, voice_stream.get());
 }
 
 void SoundPlayer::set_background(std::optional<uint32_t> number)
@@ -93,16 +137,37 @@ std::optional<SoundPlayer::Sound> SoundPlayer::load(uint32_t number) const
 	if (entry == data.sounds.end()) return std::nullopt;
 	const formats::SsaArchive::Entry* const file = data.archive.find(entry->path);
 	if (!file) return std::nullopt;
-	const std::vector<std::byte> bytes = data.archive.read(*file);
+	std::optional<Sound> sound = decode(data.archive.read(*file));
+	// the loudest ones have about 50
+	if (sound) sound->gain = std::min(float(entry->volume) / 50.0f, 1.2f);
+	return sound;
+}
+
+std::optional<SoundPlayer::Sound> SoundPlayer::decode(std::span<const std::byte> bytes)
+{
+	constexpr std::array wav_start{std::byte('R'), std::byte('I'), std::byte('F'), std::byte('F')};
 	Sound sound;
+	if (bytes.size() < wav_start.size() || !std::ranges::equal(bytes.first(wav_start.size()), wav_start))
+	{
+		try
+		{
+			const music::Samples samples = music::decode_mp3(bytes);
+			sound.format = {.format = SDL_AUDIO_F32, .channels = samples.channel_count, .freq = samples.sample_rate};
+			const std::span<const std::byte> values = std::as_bytes(std::span(samples.values));
+			sound.samples.assign(values.begin(), values.end());
+		}
+		catch (const std::exception&)
+		{
+			return std::nullopt;
+		}
+		return sound.samples.empty() ? std::nullopt : std::optional(std::move(sound));
+	}
 	uint8_t* samples = nullptr;
 	uint32_t byte_size = 0;
 	if (!SDL_LoadWAV_IO(SDL_IOFromConstMem(bytes.data(), bytes.size()), true, &sound.format, &samples, &byte_size)) return std::nullopt;
 	const std::byte* const first = reinterpret_cast<const std::byte*>(samples);
 	sound.samples.assign(first, first + byte_size);
 	SDL_free(samples);
-	// the loudest ones have about 50
-	sound.gain = std::min(float(entry->volume) / 50.0f, 1.2f);
 	if (sound.samples.empty()) return std::nullopt;
 	return sound;
 }

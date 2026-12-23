@@ -149,6 +149,8 @@ struct Entity
 	// how long it hasn't done anything, for those that hide then
 	uint32_t quiet_ticks = 0;
 	// from enemies, who can't attack it
+	// what was gathered from it, only for what never runs out
+	uint32_t gathered_amount = 0;
 	bool is_hidden = false;
 	// by a script: does nothing and can't get any orders
 	bool is_frozen = false;
@@ -273,6 +275,8 @@ public:
 	std::optional<uint32_t> get_winner() const;
 	// that the first one attacks the second one
 	bool are_enemies(PlayerId a, PlayerId b) const;
+	// whether the first one sees what the second one does
+	bool shares_sight(PlayerId a, PlayerId b) const { return players[a].team == players[b].team; }
 	// none if there is no script
 	const Script* get_script() const { return script ? &*script : nullptr; }
 	const ScriptState& get_script_state() const { return script_state; }
@@ -282,7 +286,9 @@ public:
 	std::vector<EntityId> find_selected(uint32_t selector) const;
 	bool can_afford(PlayerId player, const Resources& costs) const;
 	// that the player's epoch allows it and that this type offers it
-	bool is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const;
+	// None for research. What a player builds may be something else than usual.
+	std::optional<uint32_t> get_created_type(PlayerId player, const Tech& tech) const { return builds_capitol(player, tech) ? rules.capitol->type : tech.type; }
+	bool is_available(PlayerId player, uint32_t tech_index, uint32_t producer_type) const;
 	// whether the player's civilization can ever use it
 	bool is_for(PlayerId player, const Tech& tech) const;
 	// what the player has of this type now, after all upgrades
@@ -428,6 +434,8 @@ private:
 	void change_owner(EntityId id, PlayerId player);
 	void update_patrols();
 	std::optional<Vec2> find_place(std::optional<uint32_t> area, std::optional<uint32_t> selector) const;
+
+	bool builds_capitol(PlayerId player, const Tech& tech) const;
 
 	// commands.cpp
 	void execute(const TributeCommand& command);

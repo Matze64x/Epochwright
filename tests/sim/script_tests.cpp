@@ -237,11 +237,11 @@ TEST_CASE("a script can allow and forbid technologies")
 	sim::Setup setup = make_mission(types);
 	setup.players[1].forbidden_techs = {0};
 	Script& script = *setup.script;
-	const uint32_t allowed = add_effect(script, {.kind = Effect::Kind::AllowTech, .players = first, .tech = 0});
-	const uint32_t forbidden = add_effect(script, {.kind = Effect::Kind::ForbidTech, .players = other, .tech = 0});
+	const uint32_t allowed = add_effect(script, {.kind = Effect::Kind::AllowTech, .players = first, .techs = {0}});
+	const uint32_t forbidden = add_effect(script, {.kind = Effect::Kind::ForbidTech, .players = other, .techs = {0}});
 	add_trigger(script, {}, {{.delay_ticks = 2 * second, .effect = allowed}, {.delay_ticks = 2 * second, .effect = forbidden}});
 	World world(setup);
-	const sim::Tech& tech = world.get_rules().techs[0];
+	const uint32_t tech = 0;
 	CHECK_FALSE(world.is_available(1, tech, types.building));
 	CHECK(world.is_available(2, tech, types.building));
 	run(world, 4);

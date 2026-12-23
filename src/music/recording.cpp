@@ -58,4 +58,15 @@ void Recording::render(std::span<float> samples)
 	if (is_stereo) return;
 	for (std::size_t i = 0; i < frame_count; i++) samples[2 * i] = samples[2 * i + 1] = target[i];
 }
+
+Samples decode_mp3(std::span<const std::byte> file)
+{
+	drmp3_config config{};
+	drmp3_uint64 frame_count = 0;
+	float* const values = drmp3_open_memory_and_read_pcm_frames_f32(file.data(), file.size(), &config, &frame_count, nullptr);
+	if (!values) throw std::runtime_error("The recording is not a valid MP3 file");
+	Samples samples{.sample_rate = int(config.sampleRate), .channel_count = int(config.channels), .values = std::vector<float>(values, values + frame_count * config.channels)};
+	drmp3_free(values, nullptr);
+	return samples;
+}
 } // namespace music

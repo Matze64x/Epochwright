@@ -158,6 +158,25 @@ std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index
 	return image;
 }
 
+std::optional<UiImage> Ui::find_picture(const std::string& name, const std::function<std::optional<formats::PixelImage>()>& load)
+{
+	const std::pair<std::string, std::size_t> key("picture:" + name, 0);
+	const auto found = images.find(key);
+	if (found != images.end()) return found->second;
+	const std::optional<formats::PixelImage> pixels = load();
+	const std::optional<UiImage> image = pixels ? std::optional(UiImage{.texture = renderer.add_ui_texture(*pixels)}) : std::nullopt;
+	images.emplace(key, image);
+	return image;
+}
+
+void Ui::draw_full_picture(const UiImage& image, float ratio)
+{
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const float height = std::max(screen.y, screen.x / ratio);
+	const ImVec2 origin((screen.x - height * ratio) / 2.0f, (screen.y - height) / 2.0f);
+	ImGui::GetBackgroundDrawList()->AddImage(image.texture, origin, ImVec2(origin.x + height * ratio, origin.y + height));
+}
+
 void Ui::draw_background(const std::string& path)
 {
 	constexpr int row_count = 3;

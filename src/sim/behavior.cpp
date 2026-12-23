@@ -333,7 +333,8 @@ void World::update_gathering(Entity& entity)
 	// animals don't walk away from it
 	Entity& source = entities[entity.target];
 	if (source.is_moving) set_order(source, Order::Idle);
-	if (get_type(source).resource_amount > 0 && --source.resource_left == 0) remove_entity(entity.target);
+	if (get_type(source).resource_amount == 0) source.gathered_amount++;
+	else if (--source.resource_left == 0) remove_entity(entity.target);
 }
 
 uint32_t World::get_gathering_rate(const Entity& worker, const Entity& resource) const

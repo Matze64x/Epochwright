@@ -137,7 +137,7 @@ TEST_CASE("a power gives a civilization something else than the others have")
 	elite_tech.power = power;
 	setup.rules.techs[train_soldier].replacing_power = power;
 	setup.rules.techs.push_back(elite_tech);
-	const auto is_available = [](const World& world, sim::PlayerId player, uint32_t tech) { return world.is_available(player, world.get_rules().techs[tech], barracks); };
+	const auto is_available = [](const World& world, sim::PlayerId player, uint32_t tech) { return world.is_available(player, tech, barracks); };
 	SECTION("from the start")
 	{
 		const World world(setup);

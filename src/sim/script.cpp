@@ -20,6 +20,8 @@ constexpr Fixed near_distance = Fixed::from_int(5);
 constexpr Fixed patrol_reach = Fixed::from_int(3);
 constexpr uint32_t hours_per_day = 24;
 constexpr uint32_t max_amount = 100'000'000;
+// when a script takes a farm as done
+constexpr uint32_t farm_amount = 250;
 
 bool passes(Script::Test test, bool result)
 {
@@ -97,7 +99,9 @@ void World::start_script()
 		case Script::Effect::Kind::SetFired:
 		case Script::Effect::Kind::SetNotFired: check_index(effect.trigger, script->triggers.size()); break;
 		case Script::Effect::Kind::AllowTech:
-		case Script::Effect::Kind::ForbidTech: check_index(effect.tech, rules.techs.size()); break;
+		case Script::Effect::Kind::ForbidTech:
+			for (const uint32_t tech : effect.techs) check_index(tech, rules.techs.size());
+			break;
 		default: break;
 		}
 	}
@@ -141,9 +145,14 @@ uint32_t World::get_unit_value(EntityId id, Script::UnitValue value) const
 	switch (value)
 	{
 	case Script::UnitValue::HitPoints: return entity.hit_points == 0 ? 0 : std::max(get_percentage(entity.hit_points, type.hit_points), 1u);
-	case Script::UnitValue::Resources: return entity.resource_left;
+	case Script::UnitValue::Resources: return type.is_building ? farm_amount - std::min(entity.gathered_amount, farm_amount) : entity.resource_left;
+	case Script::UnitValue::Carried: return entity.carried_amount;
 	case Script::UnitValue::FlightTime: return uint32_t(entity.flight_ticks_left / ticks_per_second);
-	case Script::UnitValue::Passengers: return uint32_t(entity.passengers.size());
+	case Script::UnitValue::Passengers:
+	{
+		const auto residents = script->residents.find(entity.type);
+		return uint32_t(entity.passengers.size()) + (residents == script->residents.end() || entity.ticks_to_build > 0 ? 0 : residents->second);
+	}
 	case Script::UnitValue::Size: return entity.size_percentage;
 	case Script::UnitValue::Power: return entity.ability_ticks == 0 ? 100 : 0;
 	case Script::UnitValue::IsComplete: return entity.ticks_to_build == 0 ? 1 : 0;
@@ -153,6 +162,12 @@ uint32_t World::get_unit_value(EntityId id, Script::UnitValue value) const
 	// how fast it is in the original doesn't matter, only whether it can move
 	case Script::UnitValue::Speed: return type.speed > Fixed() ? 10 : 0;
 	default: break;
+	}
+	if (value >= Script::UnitValue::Improvement)
+	{
+		const std::size_t stat = std::size_t(value) - std::size_t(Script::UnitValue::Improvement);
+		const auto levels = players[entity.player].improvement_levels.find(entity.type);
+		return stat < stat_count && levels != players[entity.player].improvement_levels.end() ? levels->second[stat] : 0;
 	}
 	const std::size_t variable = std::size_t(value) - std::size_t(Script::UnitValue::Variable);
 	const auto found = script_state.variables.find(id);
@@ -296,7 +311,7 @@ bool World::is_met(const Script::Condition& condition) const
 		const Tech& tech = rules.techs[condition.tech];
 		if (tech.research) return player.research.contains(*tech.research);
 		if (!tech.upgrades.empty()) return std::ranges::all_of(tech.upgrades, [&](const Upgrade& upgrade) { return player.upgraded_types.contains(upgrade.old_type); });
-		return !tech.producers.empty() && is_available(condition.player, tech, tech.producers[0]);
+		return !tech.producers.empty() && is_available(condition.player, condition.tech, tech.producers[0]);
 	}
 	case Script::Condition::Kind::HasFired: return script_state.triggers[condition.trigger].has_fired;
 	case Script::Condition::Kind::IsOn: return script_state.triggers[condition.trigger].is_on;
@@ -699,15 +714,21 @@ void World::apply(uint32_t index)
 	case Kind::AllowTech:
 		for_players([&](PlayerId player)
 		{
-			players[player].forbidden_techs.erase(effect.tech);
-			players[player].allowed_techs.insert(effect.tech);
+			for (const uint32_t tech : effect.techs)
+			{
+				players[player].forbidden_techs.erase(tech);
+				players[player].allowed_techs.insert(tech);
+			}
 		});
 		break;
 	case Kind::ForbidTech:
 		for_players([&](PlayerId player)
 		{
-			players[player].forbidden_techs.insert(effect.tech);
-			players[player].allowed_techs.erase(effect.tech);
+			for (const uint32_t tech : effect.techs)
+			{
+				players[player].forbidden_techs.insert(tech);
+				players[player].allowed_techs.erase(tech);
+			}
 		});
 		break;
 	case Kind::TurnOn: script_state.triggers[effect.trigger].is_on = true; break;

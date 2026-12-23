@@ -7,6 +7,16 @@
 
 namespace music
 {
+struct Samples
+{
+	int sample_rate = 0;
+	int channel_count = 0;
+	// of one channel after the other for every moment, from -1 to 1
+	std::vector<float> values;
+};
+// all of an MP3 file; throws a std::runtime_error if it isn't one
+Samples decode_mp3(std::span<const std::byte> file);
+
 // An MP3 file that is decoded while it plays, over and over.
 class Recording
 {

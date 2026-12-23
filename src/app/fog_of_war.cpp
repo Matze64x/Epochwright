@@ -37,10 +37,9 @@ void FogOfWar::update(const sim::World& world)
 	for (std::size_t i = 0; i < entities.size() && !enabled; i++) visible_entities[i] = !is_hidden(entities[i]);
 	if (!enabled) return;
 	std::ranges::replace(cells, Cell::Visible, Cell::Explored);
-	const uint32_t team = world.get_players()[player].team;
 	for (const sim::Entity& entity : entities)
 	{
-		if (!entity.is_on_map() || entity.player == 0 || world.get_players()[entity.player].team != team) continue;
+		if (!entity.is_on_map() || entity.player == 0 || !world.shares_sight(player, entity.player)) continue;
 		const int64_t sight = std::max(int64_t(world.get_type(entity).sight_range.floor()), min_sight);
 		uncover(entity.position, sight, Cell::Visible);
 	}
@@ -51,7 +50,7 @@ void FogOfWar::update(const sim::World& world)
 		const uint32_t x = uint32_t(std::clamp<int64_t>(entity.position.x.floor(), 0, map_size - 1));
 		const uint32_t y = uint32_t(std::clamp<int64_t>(entity.position.y.floor(), 0, map_size - 1));
 		const bool is_seen_now = is_cell_visible(x, y);
-		if (is_seen_now) seen_entities[i] = true;
+		if (is_seen_now && !is_revealed) seen_entities[i] = true;
 		const bool is_fixed = world.get_type(entity).speed == sim::Fixed();
 		// nature that doesn't move is part of the landscape
 		visible_entities[i] = is_seen_now || (is_fixed && (seen_entities[i] || (entity.player == 0 && is_explored(x, y))));
@@ -90,7 +89,7 @@ void FogOfWar::animate(float seconds)
 	const float step = seconds * brightness_per_second;
 	for (std::size_t i = 0; i < brightness.size(); i++)
 	{
-		const float target = get_brightness(cells[i]);
+		const float target = is_revealed ? 1.0f : get_brightness(cells[i]);
 		brightness[i] = target > brightness[i] ? std::min(brightness[i] + step, target) : std::max(brightness[i] - step, target);
 	}
 }

@@ -17,6 +17,8 @@ using sim::Script;
 using Kind = sim::Script::Effect::Kind;
 
 // What the game calls a player is one more than the first of them for player 1, and so on.
+constexpr uint32_t settlement_tech = 1028;
+constexpr uint32_t town_center_tech = 1025;
 constexpr uint32_t first_player = uint32_t(ScriptPlayer::First);
 
 sim::Fixed to_fixed(float value)
@@ -93,6 +95,14 @@ bool is_in_family(const sim::EntityType& type, const formats::ObjectEntry& objec
 	}
 }
 
+Script::UnitValue get_improvement(sim::Stat stat)
+{
+	return Script::UnitValue(std::size_t(Script::UnitValue::Improvement) + std::size_t(stat));
+}
+
+// For a certain kind of unit, some of them tell how often it was improved.
+Script::UnitValue to_selector_value(const formats::ScriptSelector& selector);
+
 Script::UnitValue to_unit_value(formats::ScriptUnitAttribute attribute)
 {
 	using Attribute = formats::ScriptUnitAttribute;
@@ -117,8 +127,29 @@ Script::UnitValue to_unit_value(formats::ScriptUnitAttribute attribute)
 	default: break;
 	}
 	const uint32_t number = uint32_t(attribute);
+	// what a citizen carries, and how long what isn't finished yet stays
+	if (number == 1) return Script::UnitValue::Carried;
+	if (number == 15) return Script::UnitValue::IsComplete;
 	if (number < uint32_t(Attribute::FirstVariable) || number > uint32_t(Attribute::LastVariable)) return Script::UnitValue::Unknown;
 	return Script::UnitValue(uint32_t(Script::UnitValue::Variable) + number - uint32_t(Attribute::FirstVariable));
+}
+
+Script::UnitValue to_selector_value(const formats::ScriptSelector& selector)
+{
+	const uint32_t number = uint32_t(selector.attribute);
+	constexpr uint32_t max_level = 10;
+	const bool is_level = selector.object_id != 0 && selector.max_value < max_level;
+	const std::array<sim::Stat, 4> weapons{sim::Stat::Armor, sim::Stat(uint32_t(sim::Stat::Armor) + 1), sim::Stat(uint32_t(sim::Stat::Armor) + 2), sim::Stat(uint32_t(sim::Stat::Armor) + 3)};
+	switch (number)
+	{
+	case 20:
+	case 21: return get_improvement(weapons[number - 20]);
+	case 27: return is_level ? get_improvement(sim::Stat::Damage) : Script::UnitValue::Damage;
+	case 33: return is_level ? get_improvement(sim::Stat::HitPoints) : Script::UnitValue::HitPoints;
+	case 37: return is_level ? get_improvement(sim::Stat::Range) : Script::UnitValue::Sight;
+	case 38: return is_level ? get_improvement(sim::Stat::Speed) : Script::UnitValue::Speed;
+	default: return to_unit_value(selector.attribute);
+	}
 }
 
 Script::Activity to_activity(uint32_t state)
@@ -202,6 +233,11 @@ public:
 		for (const formats::ScriptCondition& condition : source.conditions) script.conditions.push_back(make_condition(condition));
 		for (const ScriptEffect& effect : source.effects) script.effects.push_back(make_effect(effect));
 		for (const formats::ScriptTrigger& trigger : source.triggers) script.triggers.push_back(make_trigger(trigger));
+		for (std::size_t i = 0; i < data.objects.size() && i < rules.rules.types.size(); i++)
+		{
+			if (data.objects[i].name == "b  Town Center") script.residents.emplace(uint32_t(i), 5);
+			else if (data.objects[i].name.contains("Capitol") && rules.rules.types[i].is_building) script.residents.emplace(uint32_t(i), 15);
+		}
 		const std::vector<bool> are_active = find_active_computers(scenario, rules, player_count);
 		for (std::size_t i = 0; i < are_active.size(); i++) script.active_players |= uint32_t(are_active[i]) << i;
 		return script;
@@ -236,7 +272,7 @@ private:
 			.closeness = selector.closeness > formats::ScriptSelector::Closeness::Near ? Script::Closeness::Near : Script::Closeness(uint8_t(selector.closeness)),
 			.close_to = selector.close_to,
 			.value_test = to_test(selector.attribute_test),
-			.value = to_unit_value(selector.attribute),
+			.value = to_selector_value(selector),
 			.min_value = selector.min_value,
 			.max_value = selector.max_value,
 			.visibility_test = to_test(selector.visibility_test),
@@ -260,6 +296,17 @@ private:
 			const auto found = rules.types_by_object_id.find(selector.object_id);
 			result.types.emplace();
 			if (found != rules.types_by_object_id.end()) result.types->push_back(found->second);
+		}
+		// the size of buildings and who is a hero, which nothing else has
+		else if (selector.family == 0 && selector.attribute_test != formats::ScriptTest::None && (uint32_t(selector.attribute) == 66 || uint32_t(selector.attribute) == 61))
+		{
+			const bool wants_buildings = uint32_t(selector.attribute) == 66;
+			result.types.emplace();
+			for (std::size_t i = 0; i < data.objects.size() && i < rules.rules.types.size(); i++)
+			{
+				const sim::EntityType& type = rules.rules.types[i];
+				if (wants_buildings ? type.is_building && type.size >= selector.min_value : !type.is_unique) result.types->push_back(uint32_t(i));
+			}
 		}
 		else if (selector.family != 0)
 		{
@@ -485,10 +532,13 @@ private:
 		}
 		case Action::SetTech:
 		{
-			const auto found = techs_by_number.find(uint32_t(effect.tech));
-			if (found == techs_by_number.end()) break;
-			result.kind = effect.is_given ? Kind::AllowTech : Kind::ForbidTech;
-			result.tech = found->second;
+			for (std::size_t i = 0; i < rules.techs.size(); i++)
+			{
+				// who can have a settlement can make a town of it
+				const bool is_town = effect.is_given && uint32_t(effect.tech) == settlement_tech && rules.techs[i]->id == town_center_tech;
+				if (rules.techs[i]->id == uint32_t(effect.tech) || is_town) result.techs.push_back(uint32_t(i));
+			}
+			if (!result.techs.empty()) result.kind = effect.is_given ? Kind::AllowTech : Kind::ForbidTech;
 			break;
 		}
 		default: break;
@@ -565,10 +615,17 @@ std::vector<sim::Setup::Player> make_mission_players(const formats::Scenario& sc
 			for (std::size_t j = 0; j < rules.techs.size(); j++)
 			{
 				if (rules.techs[j]->id != uint32_t(tech.number)) continue;
-				if (tech.is_forbidden) player.forbidden_techs.insert(uint32_t(j));
-				else if (tech.is_done) player.done_techs.push_back(uint32_t(j));
+				if (tech.is_forbidden)
+				{
+					player.forbidden_techs.insert(uint32_t(j));
+					continue;
+				}
+				player.forbidden_techs.erase(uint32_t(j));
+				if (tech.is_done) player.done_techs.push_back(uint32_t(j));
 			}
 		}
+		const auto find = [&](uint32_t number) { return uint32_t(std::ranges::find(rules.techs, number, [](const formats::TechEntry* entry) { return entry->id; }) - rules.techs.begin()); };
+		if (find(settlement_tech) < rules.techs.size() && !player.forbidden_techs.contains(find(settlement_tech))) player.forbidden_techs.erase(find(town_center_tech));
 	}
 	return players;
 }

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -37,6 +38,11 @@ public:
 		bool is_paused;
 		// by player, in GameRules::civilizations
 		std::span<const std::optional<uint32_t>> civilizations;
+		// of those that have one of their own
+		const std::map<sim::EntityId, std::string>* names = nullptr;
+		// places that are to be noticed on the small map, in cells
+		std::span<const glm::vec2> marks{};
+		float seconds = 0.0f;
 	};
 	// what the player did with it
 	struct Actions

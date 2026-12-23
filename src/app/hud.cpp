@@ -287,6 +287,11 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 		list->AddRectFilled(ImVec2(center.x - radius, center.y - radius), ImVec2(center.x + radius, center.y + radius), to_color(get_player_color(ui.get_data(), entity.player)));
 	}
 	list->PushClipRect(position, end, true);
+	for (const glm::vec2 mark : state.marks)
+	{
+		const float part = state.seconds - std::floor(state.seconds);
+		list->AddCircle(to_screen(mark), (4.0f + 14.0f * part) * Ui::get_scale(), IM_COL32(255, 230, 90, int(255.0f * (1.0f - part))), 0, 2.5f * Ui::get_scale());
+	}
 	std::array<ImVec2, 4> corners;
 	for (std::size_t i = 0; i < corners.size(); i++) corners[i] = to_screen(state.visible_ground[i]);
 	list->AddPolyline(corners.data(), int(corners.size()), IM_COL32(255, 255, 255, 230), ImDrawFlags_Closed, 1.5f);
@@ -366,7 +371,12 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 		list->AddText(ImVec2(x, y), color, text.c_str());
 		y += ImGui::GetTextLineHeight() + 5.0f * scale;
 	};
-	add_line(get_type_name(entity.type) + (entity.is_carcass ? " (killed)" : ""), text_color);
+	std::string name = get_type_name(entity.type);
+	if (state.names)
+	{
+		if (const auto own_name = state.names->find(state.selection[0]); own_name != state.names->end()) name = own_name->second;
+	}
+	add_line(name + (entity.is_carcass ? " (killed)" : ""), text_color);
 	// how it is doing isn't known
 	if (!state.fog.is_seen_now(entity)) return;
 	if (type.hit_points > 0 && !entity.is_carcass)
@@ -570,7 +580,7 @@ void Hud::draw_production(const State& state, Actions& actions)
 	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
 	{
 		const sim::Tech& tech = rules.rules.techs[i];
-		if (!state.world.is_available(state.player, tech, first.type) || is_own_upgrade(state, i)) continue;
+		if (!state.world.is_available(state.player, i, first.type) || is_own_upgrade(state, i)) continue;
 		if (!tech.type)
 		{
 			others.push_back(i);
@@ -759,7 +769,7 @@ void Hud::draw_improvements(const State& state, ImVec2 position, ImVec2 size, Ac
 	std::vector<uint32_t> upgrades;
 	for (uint32_t i = 0; i < rules.rules.techs.size(); i++)
 	{
-		if (is_own_upgrade(state, i) && state.world.is_available(state.player, rules.rules.techs[i], type)) upgrades.push_back(i);
+		if (is_own_upgrade(state, i) && state.world.is_available(state.player, i, type)) upgrades.push_back(i);
 	}
 	const int count = int(upgrades.size()) + (improvement ? int(std::ranges::count_if(rules.rules.improvements[*improvement].gains, [](uint32_t gain) { return gain > 0; })) : 0);
 	if (count == 0) return;
@@ -1016,7 +1026,8 @@ std::string Hud::describe_tech(const State& state, uint32_t tech_index) const
 {
 	const sim::Tech& tech = rules.rules.techs[tech_index];
 	const uint32_t epoch = state.world.get_players()[state.player].epoch;
-	std::string text = get_tech_name(tech_index);
+	const std::optional<uint32_t> created_type = state.world.get_created_type(state.player, tech);
+	std::string text = created_type != tech.type ? get_type_name(*created_type) : get_tech_name(tech_index);
 	const std::string costs = describe_costs(state.world.get_costs(state.player, tech));
 	text += std::format("\n{}{}{} seconds", costs, costs.empty() ? "" : ", ", state.world.get_ticks(state.player, tech, state.world.get_entities()[state.selection[0]].type) / uint32_t(sim::ticks_per_second));
 	if (tech.research)

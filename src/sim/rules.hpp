@@ -361,5 +361,13 @@ struct Rules
 	uint32_t ticks_per_resource = 16;
 	// how long a wonder has to stand for a victory; 0 for never
 	uint32_t ticks_to_wonder_victory = 0;
+	// If there is one, whoever has none builds it instead of the usual center of a town, for these costs.
+	struct Capitol
+	{
+		uint32_t type = 0;
+		uint32_t replaced_type = 0;
+		Resources costs{};
+	};
+	std::optional<Capitol> capitol{};
 };
 } // namespace sim

@@ -42,7 +42,9 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
   skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
-  mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
+  mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation,
+  `mission_view` shows what it says (camera, dialogues, objectives), and `campaigns` finds the campaigns and keeps which missions are won. Missions need
+  `GameRules` of their own, which have what only scenarios use. `--simulate` with a mission lists what of its script isn't supported, and its effects in order, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have
   has to be asked from `sim::World` (`get_costs`, `get_ticks`, `get_type`), not from the rules.

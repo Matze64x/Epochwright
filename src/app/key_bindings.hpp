@@ -20,6 +20,8 @@ enum class KeyAction : uint8_t
 	Slower,
 	Fullscreen,
 	Cheats,
+	Objectives,
+	SkipCinematic,
 	DebugWindow,
 	MoveUp,
 	MoveDown,

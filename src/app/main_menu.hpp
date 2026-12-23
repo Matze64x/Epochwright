@@ -4,10 +4,13 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "app/campaigns.hpp"
 #include "app/match.hpp"
 #include "app/options_window.hpp"
 #include "app/saved_games.hpp"
+#include "app/sound_player.hpp"
 #include "app/ui.hpp"
 #include "app/updates.hpp"
 #include "app/viewer.hpp"
@@ -19,7 +22,7 @@ class MainMenu : public Viewer
 {
 public:
 	// where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
-	MainMenu(Ui& ui, OptionsWindow& options, const GameRules& rules, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion);
+	MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -29,6 +32,13 @@ public:
 	// what the player wants, once
 	std::optional<SkirmishSettings> take_start();
 	std::optional<std::filesystem::path> take_saved_game();
+	// the name of its match
+	std::optional<std::string> take_mission();
+	// shows what it is about, or starts it at once
+	void show_mission(const std::string& match_name);
+	void start_mission(const std::string& match_name);
+	// the missions of the campaign that has this one
+	void show_missions_with(const std::string& match_name);
 	// as if the player had chosen it here
 	void load(std::filesystem::path game);
 	// opens the settings for a skirmish
@@ -46,6 +56,8 @@ private:
 	{
 		Title,
 		Skirmish,
+		Campaigns,
+		Briefing,
 		Load,
 		Options,
 		// one frame that tells that the map is being made
@@ -64,6 +76,16 @@ private:
 	bool is_changing_game = false;
 	SavedGames saved_games;
 	std::optional<std::filesystem::path> chosen_game;
+	SoundPlayer& sound_player;
+	const std::vector<Campaign>& campaigns;
+	const CampaignProgress& progress;
+	std::size_t campaign_index = 0;
+	std::size_t mission_index = 0;
+	// of the campaign that is shown
+	std::optional<CampaignFiles> campaign_files;
+	// what is read out before the mission
+	formats::ScenarioScript briefing;
+	std::optional<std::string> chosen_mission;
 	std::string message;
 
 	void draw_title();
@@ -72,5 +94,10 @@ private:
 	void draw_skirmish();
 	void draw_civilization(ImVec2 center, ImVec2 size);
 	void draw_load();
+	void draw_campaigns();
+	void draw_briefing();
+	bool open_campaign(std::size_t index);
+	void open_briefing(std::size_t index);
+	void draw_campaign_background();
 };
 } // namespace app

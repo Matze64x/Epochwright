@@ -20,6 +20,7 @@
 #include "app/hud.hpp"
 #include "app/map_assets.hpp"
 #include "app/match.hpp"
+#include "app/mission_view.hpp"
 #include "app/music_box.hpp"
 #include "app/options_window.hpp"
 #include "app/rts_camera.hpp"
@@ -52,6 +53,8 @@ public:
 		int speed = 1;
 		// whether the human only sees what is close to their own
 		bool has_fog = true;
+		// of a mission
+		std::optional<CampaignFiles> campaign_files;
 	};
 
 	GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start);
@@ -62,6 +65,16 @@ public:
 	void draw_debug_ui() override;
 	void draw_overlay() override;
 	bool is_done() const override { return is_closing; }
+	// What comes after a mission: whether it is the next one, or the same again. Once.
+	enum class Continuation : uint8_t
+	{
+		SameMission,
+		NextMission
+	};
+	std::optional<Continuation> take_continuation() { return std::exchange(continuation, std::nullopt); }
+	// whether the player has won what the match is about, once
+	bool take_victory() { return std::exchange(has_new_victory, false); }
+	const std::string& get_match_name() const { return match.name; }
 	// the player wants to continue this one instead, once
 	std::optional<std::filesystem::path> take_saved_game() { return std::exchange(chosen_game, std::nullopt); }
 
@@ -92,6 +105,11 @@ private:
 	SoundPlayer& sound_player;
 	MusicBox& music_box;
 	GameSounds sounds;
+	std::optional<MissionView> mission;
+	bool is_skipping = false;
+	std::vector<sim::EntityId> told_selection;
+	std::optional<Continuation> continuation;
+	bool has_new_victory = false;
 	std::size_t next_replay_tick = 0;
 	// given in the next tick
 	std::vector<sim::Command> pending_commands;
@@ -263,5 +281,8 @@ private:
 	void draw_health_bars();
 	void draw_menu();
 	void draw_result();
+	void draw_mission_result(bool is_won);
+	bool is_watching() const { return mission && mission->is_cinematic(); }
+	void update_mission(bool is_watched);
 };
 } // namespace app

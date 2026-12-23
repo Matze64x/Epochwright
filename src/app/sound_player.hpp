@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -24,6 +25,12 @@ public:
 
 	// by formats::SoundEntry::number; the gain is relative to its usual volume
 	void play(uint32_t number, float gain = 1.0f);
+	// a WAV or MP3 file, once
+	void play_file(std::span<const std::byte> file, float gain = 1.0f);
+	// The same for what somebody says, one at a time. Returns how many seconds it takes, or 0 if it can't be played.
+	float play_voice(std::span<const std::byte> file);
+	void stop_voice();
+	void pause_voice(bool is_paused);
 	// keeps going until another one replaces it; none is silence
 	void set_background(std::optional<uint32_t> number);
 	// has to be called every frame
@@ -56,10 +63,13 @@ private:
 	std::vector<Stream> voices;
 	std::optional<uint32_t> background;
 	Stream background_stream;
+	Stream voice_stream;
+	bool is_voice_paused = false;
 
 	bool open_device();
 	Sound* find(uint32_t number);
 	std::optional<Sound> load(uint32_t number) const;
+	static std::optional<Sound> decode(std::span<const std::byte> file);
 	Stream start(const Sound& sound, float gain) const;
 };
 } // namespace app

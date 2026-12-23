@@ -55,10 +55,13 @@ struct Script
 		Unknown,
 		// in percent
 		HitPoints,
-		// what can be gathered from it
+		// what can be gathered from it; a farm has some until it was worked on for a while
 		Resources,
+		// what a worker has with it
+		Carried,
 		// in seconds
 		FlightTime,
+		// with Script::residents
 		Passengers,
 		// in percent
 		Size,
@@ -74,7 +77,9 @@ struct Script
 		// in cells
 		Sight,
 		// 0 or more
-		Speed
+		Speed,
+		// how often its player has improved this about it, followed by the others
+		Improvement
 	};
 	enum class Closeness : uint8_t
 	{
@@ -247,7 +252,7 @@ struct Script
 		bool is_sight = false;
 		Fixed distance{};
 		// in Rules::techs
-		uint32_t tech = 0;
+		std::vector<uint32_t> techs{};
 		uint32_t trigger = 0;
 	};
 
@@ -284,6 +289,8 @@ struct Script
 	std::vector<Effect> effects;
 	std::vector<Selector> selectors;
 	std::vector<Area> areas;
+	// By type: buildings that count as if somebody lived there. In the original, citizens make a town of a settlement.
+	std::map<uint32_t, uint32_t> residents;
 	// by player, a bit each: who plays like a computer player does in other games
 	uint32_t active_players = 0;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include <imgui.h>
 
 #include "formats/ssa.hpp"
+#include "formats/sst.hpp"
 #include "app/game_data.hpp"
 #include "app/key_bindings.hpp"
 #include "app/mouse_pointer.hpp"
@@ -57,6 +59,8 @@ public:
 	// loads it when it is first used; none if the game doesn't have it
 	// and one of its images, as animations have several
 	std::optional<UiImage> find_image(const std::string& path, std::size_t index = 0);
+	// the same for one from elsewhere, which is only made if it isn't known yet
+	std::optional<UiImage> find_picture(const std::string& name, const std::function<std::optional<formats::PixelImage>()>& load);
 	// where it looks for what the game doesn't have
 	void add_images(const std::filesystem::path& archive) { more_images.emplace(archive); }
 	// which main menu the player wants; none if there is only one
@@ -64,6 +68,8 @@ public:
 	void show_expansion_title(bool is_shown) { expansion_title = is_shown; }
 	// has to be called while something is drawn, in every frame
 	void show_pointer(Pointer new_pointer) { pointer.show(new_pointer, get_scale()); }
+	// fills the screen and cuts off what is too much
+	static void draw_full_picture(const UiImage& image, float ratio);
 	// one of the pictures that fill the screen, which are cut into 3 x 4 parts
 	void draw_background(const std::string& path);
 	// in the frame of the original's buttons

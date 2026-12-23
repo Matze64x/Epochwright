@@ -20,6 +20,7 @@ add_executable(formats_tests
 	formats/effect_table_tests.cpp
 	formats/effect_tables_tests.cpp
 	formats/graphics_table_tests.cpp
+	formats/jpeg_tests.cpp
 	formats/implode.cpp
 	formats/implode.hpp
 	formats/music_files.cpp

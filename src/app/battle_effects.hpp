@@ -43,6 +43,9 @@ public:
 	void skip_to(const sim::World& world);
 	// adds to what is drawn
 	void draw(float seconds, std::vector<render::ModelInstance>& instances);
+	void add_explosion(glm::vec3 position, float radius, bool is_nuclear);
+	// for a while
+	void add_fire(glm::vec3 position, bool only_smokes) { fires.push_back({.position = position, .only_smokes = only_smokes}); }
 	std::span<const render::Particle> get_particles() const { return particles.get_particles(); }
 	struct Impact
 	{
@@ -95,6 +98,13 @@ private:
 		float age = 0.0f;
 		float trail_seconds = 0.0f;
 	};
+	struct Fire
+	{
+		glm::vec3 position;
+		bool only_smokes;
+		float age = 0.0f;
+		float seconds = 0.0f;
+	};
 	struct Remains
 	{
 		render::ModelInstance instance;
@@ -124,6 +134,7 @@ private:
 	std::set<uint32_t> laser_sounds;
 	ParticleEffects particles;
 	std::vector<Known> known;
+	std::vector<Fire> fires;
 	std::vector<Projectile> projectiles;
 	std::vector<Impact> impacts;
 	std::vector<Remains> remains;

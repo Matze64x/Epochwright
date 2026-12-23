@@ -132,7 +132,7 @@ void ComputerPlayer::train_aircraft(const World& world, const Overview& overview
 			std::vector<uint32_t> role_choices;
 			for (uint32_t i = 0; i < techs.size(); i++)
 			{
-				if (!techs[i].type || roles[*techs[i].type] != aircraft_roles[role] || !world.is_available(player, techs[i], entities[id].type) || !can_pay(world, techs[i])) continue;
+				if (!techs[i].type || roles[*techs[i].type] != aircraft_roles[role] || !world.is_available(player, uint32_t(i), entities[id].type) || !can_pay(world, techs[i])) continue;
 				const EntityType& type = types[*techs[i].type];
 				if ((type.is_plane && plane_count >= plane_limit) || (has_one_bomb(type) && difficulty != Difficulty::Hard)) continue;
 				role_choices.push_back(i);

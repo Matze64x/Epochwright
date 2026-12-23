@@ -78,19 +78,19 @@ bool is_outdated(const World& world, sim::PlayerId player, const Tech& tech)
 bool trains_soldiers(const World& world, uint32_t type, sim::PlayerId player)
 {
 	const std::vector<Tech>& techs = world.get_rules().techs;
-	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.type && !is_outdated(world, player, tech) && is_soldier(world.get_rules().types[*tech.type]) && world.get_rules().types[*tech.type].medium == sim::Medium::Land && world.is_available(player, tech, type); });
+	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.type && !is_outdated(world, player, tech) && is_soldier(world.get_rules().types[*tech.type]) && world.get_rules().types[*tech.type].medium == sim::Medium::Land && world.is_available(player, uint32_t(&tech - techs.data()), type); });
 }
 
 bool offers_research(const World& world, uint32_t type, sim::PlayerId player)
 {
 	const std::vector<Tech>& techs = world.get_rules().techs;
-	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.research && world.is_available(player, tech, type); });
+	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.research && world.is_available(player, uint32_t(&tech - techs.data()), type); });
 }
 
 bool trains_workers(const World& world, uint32_t type, sim::PlayerId player)
 {
 	const std::vector<Tech>& techs = world.get_rules().techs;
-	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.type && world.get_rules().types[*tech.type].is_worker && world.get_rules().types[*tech.type].medium == sim::Medium::Land && world.is_available(player, tech, type); });
+	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.type && world.get_rules().types[*tech.type].is_worker && world.get_rules().types[*tech.type].medium == sim::Medium::Land && world.is_available(player, uint32_t(&tech - techs.data()), type); });
 }
 } // namespace
 
@@ -342,7 +342,7 @@ void ComputerPlayer::train_workers(const World& world, const Overview& overview,
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
 			if (!techs[i].type || !world.get_rules().types[*techs[i].type].is_worker || world.get_rules().types[*techs[i].type].medium != sim::Medium::Land) continue;
-			if (!world.is_available(player, techs[i], building.type) || !can_pay(world, techs[i])) continue;
+			if (!world.is_available(player, uint32_t(i), building.type) || !can_pay(world, techs[i])) continue;
 			commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
 			pay(world, techs[i]);
 			worker_count++;
@@ -368,7 +368,7 @@ void ComputerPlayer::advance(const World& world, const Overview& overview, std::
 		for (const EntityId id : overview.buildings)
 		{
 			const Entity& building = world.get_entities()[id];
-			if (!world.is_available(player, techs[i], building.type)) continue;
+			if (!world.is_available(player, uint32_t(i), building.type)) continue;
 			if (std::ranges::contains(building.queue, i)) return;
 			if (can_pay(world, techs[i]))
 			{
@@ -411,7 +411,7 @@ void ComputerPlayer::upgrade(const World& world, const Overview& overview, std::
 		if (!entities[id].queue.empty()) continue;
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
-			if (!is_upgrade(i) || is_outdated(world, player, techs[i]) || !world.is_available(player, techs[i], entities[id].type) || !can_pay(world, techs[i])) continue;
+			if (!is_upgrade(i) || is_outdated(world, player, techs[i]) || !world.is_available(player, uint32_t(i), entities[id].type) || !can_pay(world, techs[i])) continue;
 			if (techs[i].research ? !is_useful_research(*techs[i].research) : std::ranges::none_of(techs[i].upgrades, is_useful)) continue;
 			commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
 			pay(world, techs[i]);
@@ -488,7 +488,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 	uint32_t best_priority = 0;
 	for (uint32_t i = 0; i < techs.size(); i++)
 	{
-		if (!techs[i].type || !types[*techs[i].type].is_building || !world.is_available(player, techs[i], worker_type)) continue;
+		if (!techs[i].type || !types[*techs[i].type].is_building || !world.is_available(player, uint32_t(i), worker_type)) continue;
 		const EntityType& type = types[*techs[i].type];
 		const uint32_t count = overview.building_counts[*techs[i].type];
 		uint32_t priority = 0;
@@ -547,7 +547,7 @@ bool ComputerPlayer::build_storage(const World& world, Overview& overview, std::
 			for (uint32_t tech = 0; tech < techs.size(); tech++)
 			{
 				if (!techs[tech].type || !types[*techs[tech].type].is_building || !types[*techs[tech].type].accepts[i] || types[*techs[tech].type].medium != sim::Medium::Land) continue;
-				if (world.is_available(player, techs[tech], entities[worker].type) && (!cheapest || get_cost(tech) < get_cost(*cheapest))) cheapest = tech;
+				if (world.is_available(player, uint32_t(tech), entities[worker].type) && (!cheapest || get_cost(tech) < get_cost(*cheapest))) cheapest = tech;
 			}
 			if (!cheapest || !can_pay(world, techs[*cheapest])) return false;
 			const std::optional<Vec2> place = find_place(world, types[*techs[*cheapest].type], resource.position, 2, get_land_area(world, entities[worker].position));
@@ -677,7 +677,7 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 		std::vector<uint32_t> choices;
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
-			if (techs[i].type && !is_outdated(world, player, techs[i]) && is_soldier(types[*techs[i].type]) && types[*techs[i].type].medium == sim::Medium::Land && world.is_available(player, techs[i], building.type) && can_pay(world, techs[i])) choices.push_back(i);
+			if (techs[i].type && !is_outdated(world, player, techs[i]) && is_soldier(types[*techs[i].type]) && types[*techs[i].type].medium == sim::Medium::Land && world.is_available(player, uint32_t(i), building.type) && can_pay(world, techs[i])) choices.push_back(i);
 		}
 		// those against aircraft only if there are some
 		std::vector<uint32_t> anti_air;
@@ -785,7 +785,7 @@ void ComputerPlayer::sail(const World& world, const Overview& overview, std::vec
 		bool is_saving_for_transport = false;
 		for (uint32_t i = 0; i < techs.size(); i++)
 		{
-			if (!techs[i].type || !world.is_available(player, techs[i], entities[dock].type)) continue;
+			if (!techs[i].type || !world.is_available(player, uint32_t(i), entities[dock].type)) continue;
 			const EntityType& type = types[*techs[i].type];
 			if (wants_transports && type.capacity > 0)
 			{

@@ -57,7 +57,7 @@ std::vector<uint32_t> find_available(const World& world, sim::PlayerId player)
 	std::vector<uint32_t> available;
 	for (uint32_t i = 0; i < world.get_rules().techs.size(); i++)
 	{
-		if (world.is_available(player, world.get_rules().techs[i], barracks)) available.push_back(i);
+		if (world.is_available(player, i, barracks)) available.push_back(i);
 	}
 	return available;
 }

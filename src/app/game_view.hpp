@@ -217,6 +217,7 @@ private:
 	void select_idle_worker();
 	void draw_saved_games();
 	void update_instances(float seconds);
+	std::optional<uint32_t> find_foundation(const sim::EntityType& type);
 	float turn_turret(const sim::Entity& entity, std::size_t id, float seconds);
 	void lean(const sim::Entity& plane, std::size_t id, float seconds, glm::mat4& transform);
 	void add_ghost();

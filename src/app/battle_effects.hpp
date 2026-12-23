@@ -93,6 +93,8 @@ private:
 		enum class Kind : uint8_t
 		{
 			Building,
+			// what is left of one
+			Rubble,
 			// has an animation for it
 			Unit,
 			Vehicle,
@@ -103,6 +105,8 @@ private:
 		const formats::GraphicsEntry* graphics;
 		float height;
 		float age = 0.0f;
+		// in cells, only for rubble
+		uint32_t size = 0;
 	};
 
 	const GameData& data;
@@ -113,6 +117,9 @@ private:
 	std::vector<Impact> impacts;
 	std::vector<Remains> remains;
 
+	void add_rubble(const sim::EntityType& type, const render::ModelInstance& building);
+	// where something new stands
+	void remove_rubble(const sim::World& world);
 	Hit find_hit(const sim::EntityType& attacker_type, const sim::EntityType& target_type) const;
 	void show_hit(const Hit& hit, glm::vec3 position);
 	void show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position);

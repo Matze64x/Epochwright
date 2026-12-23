@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <set>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -21,6 +22,9 @@ constexpr float burn_seconds = 0.6f;
 constexpr float sink_seconds = 2.5f;
 constexpr float sink_depth = 0.3f;
 constexpr float collapse_seconds = 1.6f;
+constexpr float rubble_seconds = 60.0f;
+constexpr float rubble_sink_seconds = 8.0f;
+constexpr float rubble_sink_depth = 0.35f;
 constexpr float unit_height = 0.35f;
 constexpr float building_height_per_cell = 0.7f;
 constexpr std::size_t max_effect_count = 400;
@@ -82,7 +86,7 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 		if (known[i].is_alive && !entity.is_alive && remains.size() < max_effect_count && fog.is_cell_visible(uint32_t(entity.position.x.floor()), uint32_t(entity.position.y.floor())))
 		{
 			// what is used up just vanishes
-			if (type.hit_points == 0) continue;
+			if (type.hit_points == 0 || (entity.ticks_to_build > 0 && entity.ticks_to_build == entity.total_ticks_to_build)) continue;
 			const DrawnEntity& drawn = *drawn_entities[i];
 			Remains::Kind kind = Remains::Kind::Vehicle;
 			if (type.speed == sim::Fixed()) kind = Remains::Kind::Building;
@@ -93,7 +97,11 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 			if (kind == Remains::Kind::Unit) remain.instance.model_index = drawn.usual_model;
 			if (remain.instance.layer != render::ModelLayer::Submerged) remain.instance.layer = render::ModelLayer::Normal;
 			const glm::vec3 position(drawn.instance.transform[3]);
-			if (kind == Remains::Kind::Building) particles.add_collapse(position, float(std::max(type.size, 1u)));
+			if (kind == Remains::Kind::Building)
+			{
+				particles.add_collapse(position, float(std::max(type.size, 1u)));
+				if (entity.ticks_to_build == 0 && type.medium != sim::Medium::Water) add_rubble(type, drawn.instance);
+			}
 			// wooden ships and siege engines don't explode
 			else if (kind != Remains::Kind::Unit)
 			{
@@ -109,7 +117,39 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 		show_shot(entity, world, *drawn_entities[i], target_position);
 		if (!shooters.contains(sim::EntityId(i))) show_hit(find_hit(type, world.get_type(target)), target_position);
 	}
+	if (known.size() < entities.size()) remove_rubble(world);
 	skip_to(world);
+}
+
+void BattleEffects::add_rubble(const sim::EntityType& type, const render::ModelInstance& building)
+{
+	const uint32_t size = std::max(type.size, 1u);
+	const auto object = std::ranges::find(data.objects, std::format("Amb - Debris {}x", std::min(size, 4u)), &formats::ObjectEntry::name);
+	if (object == data.objects.end()) return;
+	const std::optional<uint32_t> model = models.find(uint32_t(object - data.objects.begin()), UINT32_MAX);
+	if (!model) return;
+	render::ModelInstance instance{.model_index = *model, .player_color = building.player_color, .brightness = building.brightness};
+	// not all of them look the same
+	const float angle = glm::half_pi<float>() * std::floor(particles.get_random() * 4.0f);
+	instance.transform = glm::translate(glm::mat4(1.0f), glm::vec3(building.transform[3]));
+	instance.transform = glm::scale(glm::rotate(instance.transform, angle, glm::vec3(0.0f, 0.0f, 1.0f)), glm::vec3(float(size)));
+	remains.push_back(Remains{.instance = instance, .kind = Remains::Kind::Rubble, .graphics = nullptr, .height = 0.0f, .size = size});
+}
+
+void BattleEffects::remove_rubble(const sim::World& world)
+{
+	for (const sim::Entity& entity : world.get_entities().subspan(known.size()))
+	{
+		const sim::EntityType& type = world.get_type(entity);
+		if (type.speed > sim::Fixed()) continue;
+		std::erase_if(remains, [&](const Remains& remain)
+		{
+			if (remain.kind != Remains::Kind::Rubble) return false;
+			const glm::vec2 offset = glm::abs(glm::vec2(remain.instance.transform[3]) - glm::vec2(to_float(entity.position.x), to_float(entity.position.y)));
+			const float reach = float(remain.size + type.size) / 2.0f - 0.1f;
+			return offset.x < reach && offset.y < reach;
+		});
+	}
 }
 
 BattleEffects::Hit BattleEffects::find_hit(const sim::EntityType& attacker_type, const sim::EntityType& target_type) const
@@ -232,6 +272,7 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 		switch (remain.kind)
 		{
 		case Remains::Kind::Building: return collapse_seconds;
+		case Remains::Kind::Rubble: return rubble_seconds + rubble_sink_seconds;
 		case Remains::Kind::Ship: return ship_sink_seconds;
 		case Remains::Kind::Aircraft: return crash_seconds;
 		default: return lying_seconds + sink_seconds;
@@ -247,6 +288,9 @@ void BattleEffects::draw(float seconds, std::vector<render::ModelInstance>& inst
 		{
 		case Remains::Kind::Building:
 			instance.transform = glm::scale(instance.transform, glm::vec3(1.0f + 0.15f * part, 1.0f + 0.15f * part, std::max((1.0f - part) * (1.0f - part), 0.01f)));
+			break;
+		case Remains::Kind::Rubble:
+			instance.transform[3].z -= std::max((remain.age - rubble_seconds) / rubble_sink_seconds, 0.0f) * rubble_sink_depth;
 			break;
 		case Remains::Kind::Ship:
 			instance.transform[3].z -= part * part * ship_sink_depth;

@@ -870,6 +870,16 @@ void GameView::lean(const sim::Entity& plane, std::size_t id, float seconds, glm
 	transform = glm::rotate(transform, angles.y, glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
+// ropes around the place where something is to be built
+std::optional<uint32_t> GameView::find_foundation(const sim::EntityType& type)
+{
+	const std::vector<formats::ObjectEntry>& objects = ui.get_data().objects;
+	const uint32_t size = std::clamp(type.size, 1u, 3u);
+	const std::string name = type.runway_length > 0 ? "Foundation - Airport" : std::format("Foundation {}x{}", size, size);
+	const auto object = std::ranges::find(objects, name, &formats::ObjectEntry::name);
+	return object == objects.end() ? std::nullopt : models.find(uint32_t(object - objects.begin()), UINT32_MAX);
+}
+
 // towards its target, or back to the front
 float GameView::turn_turret(const sim::Entity& entity, std::size_t id, float seconds)
 {
@@ -976,7 +986,20 @@ void GameView::update_instances(float seconds)
 			if (type.is_building) instance.transform[3].z += building_elevation;
 		}
 		if (entity.type < ui.get_data().objects.size()) instance.transform = glm::scale(instance.transform, glm::vec3(ui.get_data().objects[entity.type].scale));
-		if (entity.ticks_to_build > 0)
+		// only marked with ropes until somebody starts
+		const bool is_site = entity.ticks_to_build > 0 && entity.ticks_to_build == entity.total_ticks_to_build;
+		if (is_site)
+		{
+			if (const std::optional<uint32_t> foundation = find_foundation(type))
+			{
+				instance.model_index = *foundation;
+				instance.layer = render::ModelLayer::Normal;
+				instance.door_depth = 0.0f;
+				// it covers two cells, but that of the airport one
+				instance.transform = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(instance.transform[3])), glm::vec3(float(type.size) * (type.runway_length > 0 ? 1.0f : 0.5f)));
+			}
+		}
+		else if (entity.ticks_to_build > 0)
 		{
 			const float built = 1.0f - float(entity.ticks_to_build) / float(entity.total_ticks_to_build);
 			instance.transform = glm::scale(instance.transform, glm::vec3(1.0f, 1.0f, glm::mix(min_built_height, 1.0f, built)));

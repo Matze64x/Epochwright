@@ -92,6 +92,7 @@ void World::set_order(Entity& entity, Order order, EntityId target)
 void World::update_unit(EntityId id)
 {
 	Entity& entity = entities[id];
+	if (entity.is_frozen) return;
 	const EntityType& type = get_type(entity);
 	if (type.is_plane)
 	{
@@ -481,7 +482,7 @@ void World::update_building(EntityId id)
 	{
 		Entity& building = entities[id];
 		const EntityType& type = get_type(building);
-		if (building.ticks_to_build > 0) return;
+		if (building.ticks_to_build > 0 || building.is_frozen) return;
 		if (building.burning_ticks > 0 && !burn(id)) return;
 		if (building.ability_ticks > 0) building.ability_ticks--;
 		if (building.effect_ticks > 0) building.effect_ticks--;

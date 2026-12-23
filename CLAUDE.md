@@ -26,7 +26,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
   What a file format looks like is documented in `docs/formats/`.
 - `src/sim`: the state of a game and its rules, without any dependencies. Fixed tick of 20 per second, fixed-point numbers, and
   every order is a command, so that a replay gives the same state on every machine. `flight.cpp` is how planes move, which live in
-  hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. The expected hashes in
+  hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. `script.cpp` runs the triggers of missions; what
+  only concerns the view goes out as a `ScriptEvent`, whose effect has the same number in the scenario's script. The expected hashes in
   `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
   What only some units and civilizations can do is in `Skills` (`rules.hpp`); what a player triggers of it is an `AbilityCommand`.
   Units that pass forests have a grid of their own, so ask `World::get_grid(type)` for where a unit can go.
@@ -40,7 +41,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/render`: owns the window and draws the frames. The sun's direction is in both `light_common.slang` and `shadow_map.cpp`. Only this and `src/app` may use vkte.
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
-  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion), `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
+  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
+  mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have
   has to be asked from `sim::World` (`get_costs`, `get_ticks`, `get_type`), not from the rules.

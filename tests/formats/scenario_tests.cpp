@@ -78,6 +78,8 @@ struct TestObject
 	std::optional<std::array<float, 12>> transform;
 	uint32_t waypoint_count = 0;
 	uint32_t look_index = 0;
+	uint32_t number = 0x1234;
+	std::vector<uint32_t> passengers{};
 };
 
 constexpr std::array<float, 12> test_transform{0.0f, 1.0f, 0.0f, 1.5f, -1.0f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f, 1.0f, 3.0f};
@@ -89,7 +91,7 @@ void append_object(std::vector<std::byte>& data, const TestObject& object)
 	append_u8(data, 0);
 	append_u32(data, object.x);
 	append_u32(data, object.y);
-	append_u32(data, object.owner << 24 | 0x1234);
+	append_u32(data, object.owner << 24 | object.number);
 	for (const uint32_t value : {0, 0, 1}) append_u8(data, value);
 	append_u32(data, 3);
 	append_f32(data, {1.0f});
@@ -98,8 +100,10 @@ void append_object(std::vector<std::byte>& data, const TestObject& object)
 	if (!object.transform) return;
 	append_u32(data, 0);
 	append_u32(data, 0);
+	append_u32(data, uint32_t(object.passengers.size()));
+	for (const uint32_t passenger : object.passengers) append_u32(data, passenger);
 	append_u32(data, object.waypoint_count);
-	for (uint32_t i = 0; i < object.waypoint_count * 20 + 16; i++) append_u8(data, 0);
+	for (uint32_t i = 0; i < object.waypoint_count * 20 + 12; i++) append_u8(data, 0);
 	for (const float value : *object.transform) append_f32(data, {value});
 	append_f32(data, {0.0f, 0.0f, 0.0f, 1.0f});
 	for (uint32_t i = 0; i < 93; i++) append_u8(data, 0xff);
@@ -285,6 +289,22 @@ TEST_CASE("an object that isn't on the map is left out, but counts")
 	REQUIRE(objects.size() == 2);
 	CHECK(objects[0].owner == 0);
 	CHECK(objects[1].object_id == 467);
+}
+
+TEST_CASE("those inside a transport are where it is")
+{
+	constexpr uint32_t nowhere = uint32_t(-10000);
+	const std::vector<formats::MapObject> objects = read_objects(0, {
+		{.object_id = 31, .x = nowhere, .y = nowhere, .owner = 3, .transform = test_transform, .number = 5},
+		{.object_id = 31, .x = nowhere, .y = nowhere, .owner = 3, .transform = test_transform, .number = 6},
+		{.object_id = 739, .x = 2, .y = 1, .owner = 3, .transform = test_transform, .waypoint_count = 1, .number = 7, .passengers = {3 << 24 | 5, 3 << 24 | 9}}
+	});
+	REQUIRE(objects.size() == 2);
+	CHECK(objects[0].instance_id == (3 << 24 | 5));
+	CHECK(objects[0].carrier_id == (3 << 24 | 7));
+	CHECK(objects[0].cell_x == 2);
+	CHECK(objects[0].cell_y == 1);
+	CHECK(!objects[1].carrier_id);
 }
 
 TEST_CASE("a scenario with too few natural objects is rejected")

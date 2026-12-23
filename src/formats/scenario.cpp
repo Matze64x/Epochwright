@@ -5,8 +5,11 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <map>
 #include <optional>
 #include <string_view>
+#include <tuple>
+#include <utility>
 
 #include "formats/byte_reader.hpp"
 #include "formats/error.hpp"
@@ -123,9 +126,12 @@ TerrainMap read_terrain(std::span<const std::byte> data)
 
 // The start of an object, which all kinds of them share. What follows depends on the kind and isn't known well enough to skip it.
 constexpr std::size_t object_header_byte_size = 37;
-constexpr std::size_t waypoint_count_offset = 45;
+constexpr std::size_t passenger_count_offset = 45;
+// after the passengers
+constexpr std::size_t passenger_byte_size = 4;
+constexpr uint32_t max_passenger_count = 200;
 constexpr std::size_t waypoint_byte_size = 20;
-// if there are no waypoints before it
+// if there are no passengers and waypoints before it
 constexpr std::size_t transform_offset = 65;
 // from the start of the transform
 constexpr std::size_t look_index_offset = 157;
@@ -137,6 +143,7 @@ struct FoundObject
 	// at least this many bytes belong to it
 	std::size_t byte_size;
 	bool is_on_map;
+	std::vector<uint32_t> passengers;
 };
 
 bool has_unit_rows(const std::array<float, 12>& transform)
@@ -155,22 +162,29 @@ struct Placement
 {
 	std::array<float, 12> transform;
 	uint32_t look_index;
+	// MapObject::instance_id of those inside
+	std::vector<uint32_t> passengers;
 	// where it ends in the object
 	std::size_t end;
 };
 
 std::optional<Placement> find_placement(std::span<const std::byte> data)
 {
-	if (data.size() < waypoint_count_offset + sizeof(uint32_t)) return std::nullopt;
-	const uint32_t waypoint_count = ByteReader(data.subspan(waypoint_count_offset)).read_u32();
+	if (data.size() < transform_offset) return std::nullopt;
+	ByteReader reader(data.subspan(passenger_count_offset));
+	const uint32_t passenger_count = reader.read_u32();
+	if (passenger_count > max_passenger_count || reader.get_remaining() < (passenger_count + 1) * passenger_byte_size) return std::nullopt;
+	std::vector<uint32_t> passengers;
+	for (uint32_t i = 0; i < passenger_count; i++) passengers.push_back(reader.read_u32());
+	const uint32_t waypoint_count = reader.read_u32();
 	if (waypoint_count > data.size() / waypoint_byte_size) return std::nullopt;
-	const std::size_t offset = transform_offset + waypoint_count * waypoint_byte_size;
+	const std::size_t offset = transform_offset + passenger_count * passenger_byte_size + waypoint_count * waypoint_byte_size;
 	if (data.size() < offset + placement_byte_size) return std::nullopt;
 	std::array<float, 16> matrix;
 	std::memcpy(matrix.data(), data.data() + offset, sizeof(matrix));
 	if (!std::ranges::all_of(matrix, [](float value) { return std::isfinite(value); })) return std::nullopt;
 	if (matrix[12] != 0.0f || matrix[13] != 0.0f || matrix[14] != 0.0f || matrix[15] != 1.0f) return std::nullopt;
-	Placement placement{.transform = {}, .look_index = ByteReader(data.subspan(offset + look_index_offset)).read_u32(), .end = offset + placement_byte_size};
+	Placement placement{.transform = {}, .look_index = ByteReader(data.subspan(offset + look_index_offset)).read_u32(), .passengers = std::move(passengers), .end = offset + placement_byte_size};
 	std::copy_n(matrix.begin(), placement.transform.size(), placement.transform.begin());
 	if (!has_unit_rows(placement.transform)) return std::nullopt;
 	return placement;
@@ -197,12 +211,13 @@ std::optional<FoundObject> find_object(std::span<const std::byte> data, const Te
 	const uint32_t instance_id = reader.read_u32();
 	if (reader.read_u16() != 0 || reader.read_u8() > 1 || reader.read_u32() > max_kind || reader.read_u32() != one_as_float) return std::nullopt;
 
-	FoundObject found{.object = {.object_id = object_id, .owner = instance_id >> 24, .cell_x = cell_x, .cell_y = cell_y, .transform = std::nullopt, .look_index = 0, .instance_id = instance_id}, .byte_size = object_header_byte_size, .is_on_map = is_on_map};
-	if (const std::optional<Placement> placement = find_placement(data))
+	FoundObject found{.object = {.object_id = object_id, .owner = instance_id >> 24, .cell_x = cell_x, .cell_y = cell_y, .transform = std::nullopt, .look_index = 0, .instance_id = instance_id}, .byte_size = object_header_byte_size, .is_on_map = is_on_map, .passengers = {}};
+	if (std::optional<Placement> placement = find_placement(data))
 	{
 		found.object.transform = placement->transform;
 		found.object.look_index = placement->look_index;
 		found.byte_size = placement->end;
+		found.passengers = std::move(placement->passengers);
 	}
 	return found;
 }
@@ -222,6 +237,9 @@ std::vector<MapObject> read_objects(std::span<const std::byte> data, const Terra
 	offset += reader.get_position();
 
 	std::vector<MapObject> objects;
+	std::vector<bool> are_on_map;
+	// by passenger
+	std::map<uint32_t, uint32_t> carriers;
 	uint32_t found_nature_count = 0;
 	while (offset < data.size())
 	{
@@ -230,14 +248,38 @@ std::vector<MapObject> read_objects(std::span<const std::byte> data, const Terra
 		if (found && (is_nature ? found->object.owner == 0 : found->object.transform.has_value()))
 		{
 			if (is_nature) found_nature_count++;
-			if (found->is_on_map) objects.push_back(found->object);
+			for (const uint32_t passenger : found->passengers) carriers.emplace(passenger, found->object.instance_id);
+			objects.push_back(found->object);
+			are_on_map.push_back(found->is_on_map);
 			offset += found->byte_size;
 		}
 		else offset++;
 	}
 	if (found_nature_count < nature_count) throw FormatError(std::format("The scenario has {} of its {} natural objects", found_nature_count, nature_count));
-	return objects;
+
+	// where those are that carry something
+	std::map<uint32_t, std::pair<uint32_t, uint32_t>> cells;
+	for (std::size_t i = 0; i < objects.size(); i++)
+	{
+		if (are_on_map[i]) cells.emplace(objects[i].instance_id, std::pair(objects[i].cell_x, objects[i].cell_y));
+	}
+	std::vector<MapObject> used_objects;
+	for (std::size_t i = 0; i < objects.size(); i++)
+	{
+		MapObject& object = objects[i];
+		const auto carrier = carriers.find(object.instance_id);
+		const auto cell = carrier == carriers.end() || object.owner == 0 ? cells.end() : cells.find(carrier->second);
+		if (cell != cells.end() && carrier->second != object.instance_id)
+		{
+			object.carrier_id = carrier->second;
+			std::tie(object.cell_x, object.cell_y) = cell->second;
+		}
+		else if (!are_on_map[i]) continue;
+		used_objects.push_back(std::move(object));
+	}
+	return used_objects;
 }
+
 // nature and 16 others
 constexpr std::size_t player_count = 17;
 

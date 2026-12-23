@@ -206,7 +206,7 @@ std::vector<EntityId> World::select_entities(PlayerId player, std::span<const En
 	std::vector<EntityId> selected;
 	for (const EntityId id : ids)
 	{
-		if (id < entities.size() && (entities[id].is_on_map() || is_in_hangar(entities[id])) && entities[id].player == player && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
+		if (id < entities.size() && (entities[id].is_on_map() || is_in_hangar(entities[id])) && entities[id].player == player && !entities[id].is_frozen && get_type(entities[id]).speed > Fixed()) selected.push_back(id);
 	}
 	std::ranges::sort(selected);
 	const auto duplicates = std::ranges::unique(selected);
@@ -229,6 +229,22 @@ void World::execute(const ImproveCommand& command)
 	pay(command.player, *costs);
 	players[command.player].improvement_levels[command.type][command.stat]++;
 	improve_type(command.player, command.type);
+}
+
+void World::execute(const TributeCommand& command)
+{
+	if (command.player == 0 || command.receiver == 0 || command.player == command.receiver || command.player >= players.size() || command.receiver >= players.size() || command.resource >= resource_count) return;
+	uint32_t& own = players[command.player].resources[command.resource];
+	uint32_t& other = players[command.receiver].resources[command.resource];
+	const uint32_t amount = std::min({command.amount, own, max_resources - std::min(other, max_resources)});
+	own -= amount;
+	other += amount;
+	if (script) script_state.players[command.receiver].tribute[command.resource] += amount;
+}
+
+void World::execute(const SelectCommand& command)
+{
+	if (script && command.player < script_state.players.size()) script_state.players[command.player].selection = command.entities;
 }
 
 void World::execute(const CheatCommand& command)

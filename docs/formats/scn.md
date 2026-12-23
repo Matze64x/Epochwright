@@ -72,10 +72,12 @@ Plants and resources end here, sometimes after 4 more bytes. All others have
 
 | Offset | Size | Contents |
 |---|---|---|
-| 45 | 4 | number P of points on the way that it is moving on |
-| 49 | 20 P | the points, each with x and y as floats and three more numbers |
-| 65 + 20 P | 64 | transform of the model, a matrix of 4 x 4 floats, row by row. Its last column is the position in cells and the height; the last row is 0, 0, 0, 1 |
-| 222 + 20 P | 4 | which alternative look of [dbgraphics](dat.md) it has. If that has no model, the usual one is used |
+| 45 | 4 | number C of objects inside it, as with transports and airports |
+| 49 | 4 C | their numbers, as at offset 14 |
+| 49 + 4 C | 4 | number P of points on the way that it is moving on |
+| 53 + 4 C | 20 P | the points, each with x and y as floats and three more numbers |
+| 65 + 4 C + 20 P | 64 | transform of the model, a matrix of 4 x 4 floats, row by row. Its last column is the position in cells and the height; the last row is 0, 0, 0, 1 |
+| 222 + 4 C + 20 P | 4 | which alternative look of [dbgraphics](dat.md) it has. If that has no model, the usual one is used |
 
 and further contents of varying size, at least 561 bytes in all. As they are not known, objects can only be found by searching for
 what looks like the start of one.
@@ -83,7 +85,7 @@ what looks like the start of one.
 Walls use the looks 9 (straight), 10 (diagonal), 6 (corner) and 11 (a tower where segments meet). A gate takes up several cells, of
 which those in the middle have look 11, an invisible model. Units have 7 or 8, for which they have no model.
 
-An object with -10000 as both coordinates of its cell isn't on the map, but is counted.
+An object with -10000 as both coordinates of its cell isn't on the map, but is counted. Some of them are inside of another one.
 
 ### What the players start with
 

@@ -16,6 +16,8 @@ add_library(sim STATIC
 	replay.cpp
 	replay.hpp
 	rules.hpp
+	script.cpp
+	script.hpp
 	turn.hpp
 	world.cpp
 	world.hpp

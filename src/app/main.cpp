@@ -492,7 +492,7 @@ int check_replay(const app::Options& options)
 {
 	const sim::Replay replay = app::load_replay(*options.check_replay_path);
 	const app::GameData data = load_data(get_game_directory(options), app::get_version(replay.map_name));
-	const app::GameRules rules(data);
+	const app::GameRules rules(data, app::is_mission(replay.map_name));
 	const std::optional<sim::Replay::Checkpoint> difference = sim::find_difference(app::make_setup(app::make_match(data, rules, replay.map_name), rules), replay);
 	if (difference)
 	{
@@ -528,10 +528,33 @@ void print_players(const sim::World& world)
 	}
 }
 
+// what the script of a mission has done
+void print_script(const app::Match& match, const sim::World& world)
+{
+	const formats::ScenarioScript& script = *match.scenario.script;
+	const std::vector<sim::ScriptState::Trigger>& triggers = world.get_script_state().triggers;
+	std::printf("%zu of %zu triggers have fired\n", std::size_t(std::ranges::count_if(triggers, &sim::ScriptState::Trigger::has_fired)), triggers.size());
+	for (std::size_t i = 0; i < triggers.size(); i++)
+	{
+		if (triggers[i].has_fired) std::printf("  %s\n", script.triggers[i].name.c_str());
+	}
+	std::printf("%zu effects\n", world.get_script_state().events.size());
+	for (const sim::ScriptEvent& event : world.get_script_state().events)
+	{
+		const uint64_t seconds = event.tick / sim::ticks_per_second;
+		std::printf("  %llu:%02llu %s (%zu)\n", static_cast<unsigned long long>(seconds / 60), static_cast<unsigned long long>(seconds % 60), script.effects[event.effect].name.c_str(), event.subjects.size());
+	}
+	const std::vector<sim::ScriptState::Player>& players = world.get_script_state().players;
+	for (std::size_t i = 0; i < players.size(); i++)
+	{
+		if (players[i].has_won || players[i].has_lost) std::printf("Player %zu has %s\n", i, players[i].has_won ? "won" : "lost");
+	}
+}
+
 void simulate(const app::Options& options)
 {
 	const app::GameData data = load_data(get_game_directory(options), app::get_version(options.map_name));
-	const app::GameRules rules(data);
+	const app::GameRules rules(data, app::is_mission(options.map_name));
 	app::Match match = app::make_match(data, rules, options.map_name);
 	sim::Recorder game(app::make_setup(match, rules), match.name);
 	const uint64_t tick_count = uint64_t(*options.simulated_seconds) * uint64_t(sim::ticks_per_second);
@@ -555,6 +578,7 @@ void simulate(const app::Options& options)
 		print_players(game.get_world());
 		std::printf("Team %u has won\n", *winner);
 	}
+	if (match.script) print_script(match, game.get_world());
 	const auto to_ms = [](std::chrono::steady_clock::duration duration) { return std::chrono::duration<double, std::milli>(duration).count(); };
 	std::printf("%.2f ms per tick, %.2f ms at most\n", to_ms(std::chrono::steady_clock::now() - start) / double(std::max<uint64_t>(game.get_world().get_tick_count(), 1)), to_ms(longest));
 	if (options.record_path) app::save_replay(game.get_replay(), *options.record_path);

@@ -157,7 +157,7 @@ uint64_t hash_setup(const Setup& setup)
 }
 } // namespace
 
-World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.rules), grid(setup.map_size, setup.terrain), heights(setup.heights), is_producer(setup.rules.types.size())
+World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.rules), grid(setup.map_size, setup.terrain), heights(setup.heights), script(setup.script), is_producer(setup.rules.types.size())
 {
 	old_types.resize(rules.types.size());
 	for (const Tech& tech : rules.techs)
@@ -192,6 +192,9 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		const PlayerId id = PlayerId(players.size());
 		players.push_back({.team = player.team, .epoch = player.epoch, .resources = player.resources});
 		players.back().first_epoch = player.epoch;
+		players.back().enemies = player.enemies;
+		players.back().forbidden_techs = player.forbidden_techs;
+		players.back().allowed_techs = player.allowed_techs;
 		civilizations.push_back(player.civilization);
 		player_types.emplace_back();
 		for (const auto& [type, bonus] : player.civilization.types)
@@ -203,7 +206,14 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		// whoever starts later has done everything up to then
 		for (const Tech& tech : rules.techs)
 		{
-			if (tech.first_epoch > player.epoch || !is_for(id, tech)) continue;
+			if (tech.first_epoch > player.epoch || !is_for(id, tech) || player.forbidden_techs.contains(uint32_t(&tech - rules.techs.data()))) continue;
+			for (const Upgrade& upgrade : tech.upgrades) players[id].upgraded_types.emplace(upgrade.old_type, upgrade.new_type);
+			if (tech.research) finish_research(id, *tech.research);
+		}
+		for (const uint32_t index : player.done_techs)
+		{
+			if (index >= rules.techs.size()) throw std::invalid_argument("A player has done something unknown");
+			const Tech& tech = rules.techs[index];
 			for (const Upgrade& upgrade : tech.upgrades) players[id].upgraded_types.emplace(upgrade.old_type, upgrade.new_type);
 			if (tech.research) finish_research(id, *tech.research);
 		}
@@ -232,7 +242,15 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	grid.update_areas();
 	if (forest_grid) forest_grid->update_areas();
 	has_grid_changed = false;
+	for (std::size_t i = 0; i < setup.entities.size(); i++)
+	{
+		if (!setup.entities[i].carrier) continue;
+		if (*setup.entities[i].carrier >= setup.entities.size()) throw std::invalid_argument("An entity is in an unknown one");
+		put_inside(EntityId(i), *setup.entities[i].carrier);
+	}
+	remove_dead();
 	sort_into_cells();
+	if (setup.script) start_script();
 }
 
 void World::tick(std::span<const Command> commands)
@@ -271,6 +289,7 @@ void World::tick(std::span<const Command> commands)
 	}
 	remove_dead();
 	add_defectors();
+	if (script) update_script();
 	if (has_hiding) update_hiding();
 	separate_entities();
 	if (has_grid_changed)
@@ -280,13 +299,22 @@ void World::tick(std::span<const Command> commands)
 	}
 	has_grid_changed = false;
 	tick_count++;
-	if (tick_count % defeat_interval != 0) return;
+	// the script decides then
+	if (script || tick_count % defeat_interval != 0) return;
 	update_defeats();
 	if (rules.ticks_to_wonder_victory > 0) update_wonders();
 }
 
 std::optional<uint32_t> World::get_winner() const
 {
+	if (script)
+	{
+		for (std::size_t i = 0; i < players.size(); i++)
+		{
+			if (script_state.players[i].has_won) return players[i].team;
+		}
+		return std::nullopt;
+	}
 	for (const Player& player : players)
 	{
 		if (rules.ticks_to_wonder_victory > 0 && player.wonder_ticks >= rules.ticks_to_wonder_victory) return player.team;
@@ -361,6 +389,17 @@ void World::update_type(PlayerId player, uint32_t index)
 	improved.ammunition = add_bonus(type.ammunition, bonus.ammunition);
 	improved.flight_ticks = add_bonus(type.flight_ticks, bonus.ammunition);
 	improved.ticks_to_rearm = type.ticks_to_rearm * 100 / (100 + bonus.ammunition);
+	if (const auto found_change = players[player].changes.find(index); found_change != players[player].changes.end())
+	{
+		const Player::Change& added = found_change->second;
+		const auto add = [](uint32_t value, int64_t amount, int64_t least) { return uint32_t(std::clamp<int64_t>(int64_t(value) + amount, least, 100'000'000)); };
+		// what can't be attacked or attack stays so
+		if (improved.hit_points > 0) improved.hit_points = add(improved.hit_points, added.hit_points, 1);
+		if (improved.damage > 0) improved.damage = add(improved.damage, added.damage, 0);
+		if (improved.speed > Fixed()) improved.speed = std::max(improved.speed + added.speed, Fixed::from_ratio(1, 1000));
+		if (improved.attack_range > Fixed()) improved.attack_range = std::max(improved.attack_range + added.attack_range, Fixed::from_ratio(1, 2));
+		improved.sight_range = std::max(improved.sight_range + added.sight_range, Fixed());
+	}
 	if (player_types[player].empty()) player_types[player] = rules.types;
 	player_types[player][index] = std::move(improved);
 }
@@ -369,11 +408,11 @@ void World::improve_type(PlayerId player, uint32_t type)
 {
 	const uint32_t old_hit_points = get_type(player, type).hit_points;
 	update_type(player, type);
-	const uint32_t added = get_type(player, type).hit_points - old_hit_points;
-	if (added == 0) return;
+	const uint32_t new_hit_points = get_type(player, type).hit_points;
+	if (new_hit_points == old_hit_points) return;
 	for (Entity& entity : entities)
 	{
-		if (entity.is_alive && entity.player == player && entity.type == type && entity.ticks_to_build == 0) entity.hit_points += added;
+		if (entity.is_alive && entity.player == player && entity.type == type && entity.ticks_to_build == 0) entity.hit_points = std::max(entity.hit_points + new_hit_points, old_hit_points + 1) - old_hit_points;
 	}
 }
 
@@ -529,7 +568,9 @@ uint32_t World::get_morale(const Entity& entity) const
 
 bool World::are_enemies(PlayerId a, PlayerId b) const
 {
-	return a != 0 && b != 0 && players[a].team != players[b].team;
+	if (a == 0 || b == 0) return false;
+	if (!players[a].enemies.empty()) return a != b && b < players[a].enemies.size() && players[a].enemies[b];
+	return players[a].team != players[b].team;
 }
 
 bool World::can_afford(PlayerId player, const Resources& costs) const
@@ -555,8 +596,11 @@ bool World::is_available(PlayerId player, const Tech& tech, uint32_t producer_ty
 {
 	if (!is_for(player, tech)) return false;
 	const uint32_t epoch = players[player].epoch;
-	const bool is_outdated = epoch > tech.last_epoch && !(epoch <= tech.kept_until && players[player].first_epoch <= tech.last_epoch);
-	if (epoch < tech.first_epoch || is_outdated || !std::ranges::contains(tech.producers, producer_type)) return false;
+	const uint32_t tech_index = uint32_t(&tech - rules.techs.data());
+	if (players[player].forbidden_techs.contains(tech_index)) return false;
+	const bool is_allowed = players[player].allowed_techs.contains(tech_index);
+	const bool is_outdated = !is_allowed && epoch > tech.last_epoch && !(epoch <= tech.kept_until && players[player].first_epoch <= tech.last_epoch);
+	if ((epoch < tech.first_epoch && !is_allowed) || is_outdated || !std::ranges::contains(tech.producers, producer_type)) return false;
 	const std::map<uint32_t, uint32_t>& upgraded_types = players[player].upgraded_types;
 	const auto is_current = [&](uint32_t type) { return !upgraded_types.contains(type) && (!old_types[type] || upgraded_types.contains(*old_types[type])); };
 	if (!tech.upgrades.empty()) return std::ranges::any_of(tech.upgrades, [&](const Upgrade& upgrade) { return is_current(upgrade.old_type); });
@@ -712,6 +756,43 @@ uint64_t World::get_hash() const
 		for (const uint32_t research : player.research) hash.add(research);
 		// games without cheats keep the hashes that they had before there were any
 		if (player.works_fast) hash.add(true);
+		for (const bool is_enemy : player.enemies) hash.add(is_enemy);
+		for (const std::set<uint32_t>* const techs : {&player.forbidden_techs, &player.allowed_techs})
+		{
+			for (const uint32_t tech : *techs) hash.add(tech);
+		}
+		for (const auto& [type, change] : player.changes)
+		{
+			hash.add(type);
+			for (const int64_t value : {change.hit_points, change.damage}) hash.add(uint64_t(value));
+			for (const Fixed value : {change.speed, change.attack_range, change.sight_range}) hash.add(value);
+		}
+	}
+	if (script)
+	{
+		for (const ScriptState::Trigger& trigger : script_state.triggers)
+		{
+			for (const uint64_t value : {uint64_t(trigger.is_on), uint64_t(trigger.has_fired), trigger.met_since.value_or(UINT64_MAX), trigger.busy_until}) hash.add(value);
+		}
+		for (const ScriptState::PendingEffect& effect : script_state.pending)
+		{
+			hash.add(effect.tick);
+			hash.add(effect.effect);
+		}
+		for (const ScriptState::Player& player : script_state.players)
+		{
+			for (const uint32_t value : player.variables) hash.add(value);
+			for (const uint32_t value : player.tribute) hash.add(value);
+			hash.add(uint64_t(player.is_active) << 2 | uint64_t(player.has_won) << 1 | uint64_t(player.has_lost));
+		}
+		for (const auto& [id, variables] : script_state.variables)
+		{
+			hash.add(id);
+			for (const uint32_t value : variables) hash.add(value);
+		}
+		hash.add(script_state.patrols.size());
+		hash.add(script_state.events.size());
+		for (const uint64_t value : {script_state.hour_tick, uint64_t(script_state.hour), uint64_t(script_state.day_ticks)}) hash.add(value);
 	}
 	const auto add_optional = [&](const std::optional<Vec2>& value)
 	{
@@ -748,6 +829,7 @@ uint64_t World::get_hash() const
 		hash.add(entity.attacks_left);
 		hash.add(entity.rearm_ticks);
 		hash.add(entity.is_going_home);
+		if (entity.is_frozen) hash.add(true);
 		// only if there are any, so that games without them stay the same
 		if (entity.ability_ticks > 0 || entity.effect_ticks > 0 || entity.burning_ticks > 0 || entity.disabled_ticks > 0 || entity.quiet_ticks > 0 || entity.is_hidden)
 		{
@@ -821,6 +903,36 @@ EntityId World::add_entity(uint32_t type_index, PlayerId player, Vec2 position, 
 	if (type.is_gate) gates.push_back(id);
 	update_obstacle(entities[id], true);
 	return id;
+}
+
+void World::put_inside(EntityId id, EntityId carrier_id)
+{
+	Entity& entity = entities[id];
+	Entity& carrier = entities[carrier_id];
+	const EntityType& type = get_type(entity);
+	const EntityType& carrier_type = get_type(carrier);
+	if (id == carrier_id || type.speed == Fixed() || carrier.carrier) return;
+	if (type.is_plane && carrier_type.hangar_capacity > 0)
+	{
+		park(id, carrier_id);
+		return;
+	}
+	if (carrier_type.speed > Fixed() && carrier_type.capacity > 0)
+	{
+		entity.carrier = carrier_id;
+		entity.position = carrier.position;
+		entity.previous_position = carrier.position;
+		carrier.passengers.push_back(id);
+		return;
+	}
+	// nobody can be in it, so it stands next to it
+	if (type.medium == Medium::Air) return;
+	const std::optional<CellIndex> cell = grid.find_closest_of_kind(carrier.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+	if (!cell) return;
+	entity.position = grid.get_center(*cell);
+	entity.previous_position = entity.position;
+	entity.destination = entity.position;
+	entity.waypoint = entity.position;
 }
 
 void World::remove_entity(EntityId id)

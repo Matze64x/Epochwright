@@ -104,6 +104,9 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	const uint64_t interval = difficulty == Difficulty::Easy ? 60 : difficulty == Difficulty::Normal ? 30 : 15;
 	// not all of them at once
 	if ((tick + player * 7) % interval != 0 || world.get_players()[player].is_defeated) return commands;
+	// In a mission, its script says who plays and who attacks when.
+	const bool is_mission = world.get_script() != nullptr;
+	if (is_mission && !world.get_script_state().players[player].is_active) return commands;
 
 	budget = world.get_players()[player].resources;
 	if (world.get_players()[player].epoch != known_epoch)
@@ -114,7 +117,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	learn_roles(world);
 	Overview overview = look_around(world);
 	train_workers(world, overview, commands);
-	advance(world, overview, commands);
+	if (!is_mission) advance(world, overview, commands);
 	upgrade(world, overview, commands);
 	build(world, overview, commands);
 	rebalance(world, overview);
@@ -122,6 +125,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	train_aircraft(world, overview, commands);
 	train_soldiers(world, overview, commands);
 	improve_soldiers(world, overview, commands);
+	if (is_mission) return commands;
 	sail(world, overview, commands);
 	fly(world, overview, commands);
 	fight(world, overview, commands);

@@ -25,7 +25,7 @@ std::map<uint32_t, std::string> load_strings(const std::filesystem::path& path)
 }
 } // namespace
 
-GameData::GameData(const std::filesystem::path& game_directory, const std::optional<std::filesystem::path>& expansion_directory) : game_directory(game_directory), version(expansion_directory ? formats::GameVersion::Expansion : formats::GameVersion::Original), archive(game_directory / "Data" / "data.ssa")
+GameData::GameData(const std::filesystem::path& game_directory, const std::optional<std::filesystem::path>& expansion_directory) : game_directory(game_directory), expansion_directory(expansion_directory), version(expansion_directory ? formats::GameVersion::Expansion : formats::GameVersion::Original), archive(game_directory / "Data" / "data.ssa")
 {
 	if (expansion_directory) archive.add(*expansion_directory / "Data" / "data.ssa");
 	objects = formats::read_object_table(read_file("db/dbobjects.dat"), version);

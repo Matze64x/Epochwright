@@ -35,6 +35,7 @@ struct GameData
 	GameData(const std::filesystem::path& game_directory, const std::optional<std::filesystem::path>& expansion_directory);
 
 	std::filesystem::path game_directory;
+	std::optional<std::filesystem::path> expansion_directory;
 	formats::GameVersion version;
 	formats::SsaArchive archive;
 	std::vector<formats::ObjectEntry> objects;

@@ -333,6 +333,7 @@ struct ScriptEffect
 	// ComputerAction::Toggle; 0 is whether it plays at all
 	uint32_t toggle = 0;
 	std::optional<uint32_t> military_target;
+	std::optional<uint32_t> military_area;
 };
 
 struct ScriptTrigger

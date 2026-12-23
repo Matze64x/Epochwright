@@ -199,6 +199,27 @@ struct CheatCommand
 	bool operator==(const CheatCommand&) const = default;
 };
 
+// gives resources to another player
+struct TributeCommand
+{
+	PlayerId player = 0;
+	PlayerId receiver = 0;
+	// in Resources
+	uint32_t resource = 0;
+	uint32_t amount = 0;
+
+	bool operator==(const TributeCommand&) const = default;
+};
+
+// What a player has selected, for scripts that ask for it. It changes nothing else.
+struct SelectCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+
+	bool operator==(const SelectCommand&) const = default;
+};
+
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand, AbilityCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand, AbilityCommand, TributeCommand, SelectCommand>;
 } // namespace sim

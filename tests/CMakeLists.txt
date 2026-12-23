@@ -51,6 +51,7 @@ add_executable(sim_tests
 	sim/gate_tests.cpp
 	sim/nav_grid_tests.cpp
 	sim/replay_tests.cpp
+	sim/script_tests.cpp
 	sim/skill_tests.cpp
 	sim/transport_tests.cpp
 	sim/upgrade_tests.cpp

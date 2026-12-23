@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "app/mission.hpp"
 #include "formats/ssa.hpp"
 
 namespace app
@@ -16,18 +17,26 @@ namespace
 {
 constexpr std::string_view scenario_extension = ".scn";
 
+// without the directory, the language and the extension
+std::string get_scenario_name(std::string_view entry_name)
+{
+	entry_name.remove_suffix(scenario_extension.size());
+	const std::size_t start = entry_name.find_last_of("/_");
+	return std::string(start == std::string_view::npos ? entry_name : entry_name.substr(start + 1));
+}
+
 struct FoundScenario
 {
 	std::string name;
 	formats::Scenario scenario;
 };
 
-FoundScenario load_scenario(const std::filesystem::path& game_directory, std::string_view name)
+FoundScenario load_scenario(const std::filesystem::path& game_directory, const MissionName& name)
 {
 	std::vector<std::filesystem::path> archive_paths;
 	for (const std::filesystem::directory_entry& file : std::filesystem::directory_iterator(game_directory / "Data" / "Campaigns"))
 	{
-		if (file.path().extension() == ".ssa") archive_paths.push_back(file.path());
+		if (file.path().extension() == ".ssa" && file.path().stem().string().contains(name.campaign)) archive_paths.push_back(file.path());
 	}
 	std::ranges::sort(archive_paths);
 	for (const std::filesystem::path& path : archive_paths)
@@ -35,10 +44,10 @@ FoundScenario load_scenario(const std::filesystem::path& game_directory, std::st
 		const formats::SsaArchive archive(path);
 		for (const formats::SsaArchive::Entry& entry : archive.get_entries())
 		{
-			if (entry.name.ends_with(scenario_extension) && entry.name.contains(name)) return {.name = entry.name, .scenario = formats::read_scenario(archive.read(entry))};
+			if (entry.name.ends_with(scenario_extension) && entry.name.contains(name.scenario)) return {.name = std::format("{}{},{},{}", mission_prefix, uint32_t(name.version), path.stem().string(), get_scenario_name(entry.name)), .scenario = formats::read_scenario(archive.read(entry))};
 		}
 	}
-	throw std::runtime_error(std::format("There is no scenario with \"{}\" in its name", name));
+	throw std::runtime_error(std::format("There is no scenario with \"{}\" in its name", name.scenario));
 }
 } // namespace
 
@@ -80,7 +89,22 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 formats::GameVersion get_version(std::string_view name)
 {
 	const std::optional<SkirmishSettings> skirmish = parse_skirmish(name);
-	return skirmish ? skirmish->version : formats::GameVersion::Original;
+	return skirmish ? skirmish->version : parse_mission(name).version;
+}
+
+MissionName parse_mission(std::string_view name)
+{
+	if (!name.starts_with(mission_prefix)) return {.scenario = std::string(name)};
+	name.remove_prefix(mission_prefix.size());
+	const std::size_t first = name.find(',');
+	const std::size_t second = first == std::string_view::npos ? first : name.find(',', first + 1);
+	if (second == std::string_view::npos || first != 1 || (name[0] != '0' && name[0] != '1')) throw std::runtime_error("The name of the mission is invalid");
+	return {.version = formats::GameVersion(name[0] - '0'), .campaign = std::string(name.substr(first + 1, second - first - 1)), .scenario = std::string(name.substr(second + 1))};
+}
+
+bool is_mission(std::string_view name)
+{
+	return !name.starts_with(skirmish_prefix);
 }
 
 Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules)
@@ -116,12 +140,22 @@ Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules)
 Match make_match(const GameData& data, const GameRules& rules, std::string_view name)
 {
 	if (const std::optional<SkirmishSettings> skirmish = parse_skirmish(name)) return make_skirmish(*skirmish, rules);
-	FoundScenario found = load_scenario(data.game_directory, name);
-	return Match{.name = std::move(found.name), .scenario = std::move(found.scenario), .players = {}, .human = std::nullopt, .computers = {}, .civilizations = {}};
+	const MissionName mission = parse_mission(name);
+	FoundScenario found = load_scenario(mission.version == formats::GameVersion::Expansion ? data.expansion_directory.value_or(data.game_directory) : data.game_directory, mission);
+	Match match{.name = std::move(found.name), .scenario = std::move(found.scenario), .players = {}, .human = std::nullopt, .computers = {}, .civilizations = {}, .script = std::nullopt};
+	if (!match.scenario.script || match.scenario.players.empty()) return match;
+	match.players = make_mission_players(match.scenario, rules);
+	match.script = make_script(match.scenario, data, rules, match.players.size());
+	match.human = mission_human;
+	match.civilizations.resize(match.players.size());
+	for (std::size_t i = mission_human + 1; i < match.players.size(); i++) match.computers.emplace_back(sim::PlayerId(i), ai::Difficulty::Normal, uint32_t(i));
+	return match;
 }
 
 sim::Setup make_setup(const Match& match, const GameRules& rules)
 {
-	return make_setup(match.scenario, rules, match.players);
+	sim::Setup setup = make_setup(match.scenario, rules, match.players);
+	setup.script = match.script;
+	return setup;
 }
 } // namespace app

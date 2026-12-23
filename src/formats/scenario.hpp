@@ -54,6 +54,8 @@ struct MapObject
 	uint32_t look_index;
 	// what the script calls it, with its owner in the highest byte
 	uint32_t instance_id = 0;
+	// the instance_id of the transport, airport or fortress that it is in; its own cell means nothing then
+	std::optional<uint32_t> carrier_id{};
 };
 
 // what a player starts with

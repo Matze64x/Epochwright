@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <set>
 #include <vector>
 
 #include "app/civilizations.hpp"
@@ -15,7 +17,8 @@ namespace app
 // The rules for the simulation, made from the game's tables. The type of an object is its position in the object table.
 struct GameRules
 {
-	explicit GameRules(const GameData& data);
+	// Missions have some things that other games don't have.
+	explicit GameRules(const GameData& data, bool is_for_missions = false);
 
 	sim::Rules rules;
 	// for each tech of the rules, its entry in the game's tech tree, which belongs to the data
@@ -28,10 +31,16 @@ struct GameRules
 
 	// For sorting techs in Rules::techs. What takes the place of another unit or building, by an upgrade or in a later epoch, has the same one.
 	std::size_t get_place(uint32_t tech) const;
+	// in Rules::techs; the script of a mission has to allow it
+	bool is_only_for_missions(uint32_t tech) const { return mission_techs.contains(tech); }
+	// the epoch that starts with the tech of this number, if any does
+	std::optional<uint32_t> find_epoch(uint32_t tech_number) const;
 
 private:
 	// by type, what it takes the place of
 	std::map<uint32_t, uint32_t> predecessors;
+	std::set<uint32_t> mission_techs;
+	std::map<uint32_t, uint32_t> epochs_by_tech_number;
 
 	void replace_old_versions(const GameData& data);
 	void add_gates(const GameData& data);

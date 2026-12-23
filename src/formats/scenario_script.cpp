@@ -187,7 +187,7 @@ ScriptEffect read_effect(ByteReader& reader)
 	effect.is_given = reader.read_u8() != 0;
 	skip_flags(reader, 2);
 	const uint32_t computer_action = reader.read_u32();
-	reader.read_u32(); // the area that computer players attack
+	effect.military_area = to_area(reader.read_u32());
 	reader.read_u32(); // which of their settings
 	effect.is_on = reader.read_u8() != 0;
 	reader.read_u32(); // a number that is not always one
@@ -325,7 +325,7 @@ ScenarioScript read_scenario_script(std::span<const std::byte> data)
 	for (ScriptEffect& effect : script.effects)
 	{
 		for (std::optional<uint32_t>* const index : {&effect.subject, &effect.target, &effect.shown_object, &effect.direction_object, &effect.speaker, &effect.place_object, &effect.military_target}) remove_unknown(*index, script.selectors);
-		for (std::optional<uint32_t>* const index : {&effect.area, &effect.shown_area, &effect.place_area}) remove_unknown(*index, script.areas);
+		for (std::optional<uint32_t>* const index : {&effect.area, &effect.shown_area, &effect.place_area, &effect.military_area}) remove_unknown(*index, script.areas);
 	}
 	return script;
 }

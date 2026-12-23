@@ -18,6 +18,8 @@ namespace app
 {
 // what the names of matches on random maps start with
 inline constexpr std::string_view skirmish_prefix = "skirmish:";
+// and those of missions, followed by the version of the game, the name of the campaign's file and that of the scenario
+inline constexpr std::string_view mission_prefix = "mission:";
 
 enum class Teams : uint32_t
 {
@@ -66,6 +68,8 @@ struct Match
 	bool has_fog = true;
 	// by player, in GameRules::civilizations
 	std::vector<std::optional<uint32_t>> civilizations;
+	// only for missions
+	std::optional<sim::Script> script;
 };
 
 // what the name of a skirmish stands for; none if it is another name, a std::runtime_error if it is invalid
@@ -74,8 +78,17 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name);
 formats::GameVersion get_version(std::string_view name);
 // against the computer on a random map; the human is player 1
 Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules);
-// The map of the first scenario in the campaigns with this in its name, or a skirmish if it is the name of one. Throws a
-// std::runtime_error if there is none.
+// Which mission a name stands for; those that are too short to tell mean the first one that has them in its name, in the original's campaigns.
+struct MissionName
+{
+	formats::GameVersion version = formats::GameVersion::Original;
+	std::string campaign;
+	std::string scenario;
+};
+MissionName parse_mission(std::string_view name);
+// whether the rules have to be those for missions
+bool is_mission(std::string_view name);
+// A mission or a skirmish. Throws a std::runtime_error if there is none with that name.
 Match make_match(const GameData& data, const GameRules& rules, std::string_view name);
 sim::Setup make_setup(const Match& match, const GameRules& rules);
 } // namespace app

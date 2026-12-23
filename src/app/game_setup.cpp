@@ -57,12 +57,12 @@ bool is_walkable(const formats::ObjectEntry& object)
 }
 
 // Some are only markers, and some are the parts of something that doesn't exist in the game yet.
-bool is_usable(const formats::TechEntry& tech)
+bool is_usable(const formats::TechEntry& tech, bool is_for_missions)
 {
 	constexpr std::array<std::string_view, 6> unused_prefixes{"z", "x", "(", "b Foundation", "Scaffolding", "cp ICBM"};
-	if (tech.is_for_scenarios || tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
+	if ((tech.is_for_scenarios && !is_for_missions) || tech.name.empty() || std::ranges::any_of(unused_prefixes, [&](std::string_view prefix) { return tech.name.starts_with(prefix); })) return false;
 	// The capitol is only there at the start. Women do the same as men.
-	return !tech.name.contains("xSP") && !tech.name.contains("Capitol") && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
+	return !tech.name.contains("xSP") && (is_for_missions || !tech.name.contains("Capitol")) && tech.name != "Improved Granary" && tech.name != "Naval Mine" && tech.name != "Female Citizen";
 }
 
 uint32_t to_ticks(double seconds)
@@ -260,8 +260,9 @@ const std::array<StartingResources, 3> starting_resources{{
 	{"Deathmatch", {15000, 15000, 10000, 5000, 10000}}
 }};
 
-GameRules::GameRules(const GameData& data)
+GameRules::GameRules(const GameData& data, bool is_for_missions)
 {
+	for (uint32_t epoch = 0; epoch < data.epochs.size(); epoch++) epochs_by_tech_number.emplace(data.epochs[epoch].advance.id, epoch);
 	for (const formats::ObjectEntry& object : data.objects)
 	{
 		if ((object.name.starts_with("Sp15 - ") && object.ai_script_name != "Space Fighter") || object.name == space_dock) spaceships.push_back(uint32_t(rules.types.size()));
@@ -313,7 +314,7 @@ GameRules::GameRules(const GameData& data)
 	{
 		for (const formats::TechEntry& entry : data.epochs[epoch].techs)
 		{
-			if (!is_usable(entry) || !entry.object_id) continue;
+			if (!is_usable(entry, is_for_missions) || !entry.object_id) continue;
 			const auto type = types_by_object_id.find(*entry.object_id);
 			if (type == types_by_object_id.end()) continue;
 			const sim::EntityType& created = rules.types[type->second];
@@ -340,6 +341,11 @@ GameRules::GameRules(const GameData& data)
 	remove_useless_buildings();
 	add_training_improvements();
 	civilizations = make_civilizations(data, rules);
+	if (!is_for_missions) return;
+	for (uint32_t i = 0; i < techs.size(); i++)
+	{
+		if (!is_usable(*techs[i], false) && techs[i]->object_id) mission_techs.insert(i);
+	}
 }
 
 void GameRules::set_skills(const GameData& data)
@@ -502,7 +508,7 @@ void GameRules::add_upgrades(const GameData& data)
 			if (tech.producers.empty()) continue;
 			if (tech.upgrades.empty())
 			{
-				if (!is_usable(entry)) continue;
+				if (!is_usable(entry, false)) continue;
 				const auto make_type_auras = [&](uint32_t area_effect, uint32_t type) { return make_auras(data.objects[type], area_effect, rules.types[type].medium, data); };
 				std::optional<sim::Research> research = make_research(data, rules, *event, make_type_auras);
 				if (!research) continue;
@@ -650,6 +656,12 @@ void GameRules::remove_useless_buildings()
 	techs = std::move(useful_entries);
 }
 
+std::optional<uint32_t> GameRules::find_epoch(uint32_t tech_number) const
+{
+	const auto epoch = epochs_by_tech_number.find(tech_number);
+	return epoch == epochs_by_tech_number.end() ? std::nullopt : std::optional(epoch->second);
+}
+
 bool is_in_space(const formats::TerrainMap& map)
 {
 	return std::ranges::contains(map.terrain_indices, space_terrain);
@@ -663,6 +675,12 @@ sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_r
 	setup.rules.types.push_back(sim::EntityType{});
 	if (is_in_space(scenario.terrain)) use_space(setup.rules, game_rules.spaceships);
 	const sim::Fixed half = sim::Fixed::from_ratio(1, 2);
+	std::map<uint32_t, uint32_t> carriers;
+	for (std::size_t i = 0; i < scenario.objects.size(); i++)
+	{
+		// that of nature may be missing
+		if (scenario.objects[i].instance_id != 0) carriers.emplace(scenario.objects[i].instance_id, uint32_t(i));
+	}
 	for (const formats::MapObject& object : scenario.objects)
 	{
 		const auto type = game_rules.types_by_object_id.find(object.object_id);
@@ -672,6 +690,10 @@ sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_r
 			.position = {sim::Fixed::from_int(object.cell_x) + half, sim::Fixed::from_int(object.cell_y) + half},
 			.facing = {sim::Fixed::from_int(1), sim::Fixed()}
 		};
+		if (object.carrier_id)
+		{
+			if (const auto carrier = carriers.find(*object.carrier_id); carrier != carriers.end()) entity.carrier = carrier->second;
+		}
 		if (object.transform)
 		{
 			const std::array<float, 12>& rows = *object.transform;

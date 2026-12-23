@@ -14,6 +14,7 @@
 #include "sim/nav_grid.hpp"
 #include "sim/path_search.hpp"
 #include "sim/rules.hpp"
+#include "sim/script.hpp"
 
 namespace sim
 {
@@ -149,6 +150,10 @@ struct Entity
 	uint32_t quiet_ticks = 0;
 	// from enemies, who can't attack it
 	bool is_hidden = false;
+	// by a script: does nothing and can't get any orders
+	bool is_frozen = false;
+	// by a script, only for its looks
+	uint32_t size_percentage = 100;
 
 	bool is_moving = false;
 	// where it is going in the end, and which point on the way it is heading for
@@ -186,6 +191,21 @@ struct Player
 	uint32_t first_epoch = 0;
 	// in Rules::research
 	std::set<uint32_t> research;
+	// by player, whom it attacks; if it is empty, those of other teams
+	std::vector<bool> enemies;
+	// In Rules::techs, what it can't have. What it is allowed to have doesn't need an epoch.
+	std::set<uint32_t> forbidden_techs;
+	std::set<uint32_t> allowed_techs;
+	// by type, what a script has added to each unit
+	struct Change
+	{
+		int64_t hit_points = 0;
+		int64_t damage = 0;
+		Fixed speed;
+		Fixed attack_range;
+		Fixed sight_range;
+	};
+	std::map<uint32_t, Change> changes;
 };
 
 struct Setup
@@ -196,6 +216,8 @@ struct Setup
 		PlayerId player = 0;
 		Vec2 position;
 		Vec2 facing;
+		// the position in the list of a transport or hangar that it is in
+		std::optional<uint32_t> carrier{};
 	};
 	struct Player
 	{
@@ -203,6 +225,12 @@ struct Setup
 		uint32_t epoch = 0;
 		Resources resources{};
 		Civilization civilization{};
+		// see World's players
+		std::vector<bool> enemies{};
+		std::set<uint32_t> forbidden_techs{};
+		std::set<uint32_t> allowed_techs{};
+		// what it has done already, besides everything of the earlier epochs
+		std::vector<uint32_t> done_techs{};
 	};
 
 	uint32_t map_size = 0;
@@ -213,6 +241,8 @@ struct Setup
 	// Starts with nature. There can be entities of players that are not in it, who are all in the team 0.
 	std::vector<Player> players;
 	std::vector<Entity> entities;
+	// for missions; it decides who wins
+	std::optional<Script> script{};
 };
 
 // The state of a game. It only changes with tick(), and the same setup and commands lead to the same state on every machine.
@@ -241,7 +271,15 @@ public:
 	const NavGrid& get_grid(const EntityType& type) const { return type.skills.passes_forests && forest_grid ? *forest_grid : grid; }
 	// the team that has defeated all others, once there is one
 	std::optional<uint32_t> get_winner() const;
+	// that the first one attacks the second one
 	bool are_enemies(PlayerId a, PlayerId b) const;
+	// none if there is no script
+	const Script* get_script() const { return script ? &*script : nullptr; }
+	const ScriptState& get_script_state() const { return script_state; }
+	// of the day, from 0 to 23
+	uint32_t get_hour() const;
+	// those that match now, no matter how many there should be
+	std::vector<EntityId> find_selected(uint32_t selector) const;
 	bool can_afford(PlayerId player, const Resources& costs) const;
 	// that the player's epoch allows it and that this type offers it
 	bool is_available(PlayerId player, const Tech& tech, uint32_t producer_type) const;
@@ -310,6 +348,9 @@ private:
 	std::vector<Civilization> civilizations;
 	std::vector<Fixed> heights;
 
+	std::optional<Script> script;
+	ScriptState script_state;
+
 	// the rest can be derived from the above
 	// those that can move and the buildings, as long as they live
 	std::vector<EntityId> movable_entities;
@@ -349,6 +390,8 @@ private:
 	void improve_type(PlayerId player, uint32_t type);
 	uint32_t get_first_type(uint32_t type) const;
 	const Bonus* find_bonus(PlayerId player, const Tech& tech) const;
+	// for those that are in something from the start
+	void put_inside(EntityId id, EntityId carrier_id);
 	EntityId add_entity(uint32_t type, PlayerId player, Vec2 position, Vec2 facing);
 	void remove_entity(EntityId id);
 	void remove_dead();
@@ -365,7 +408,30 @@ private:
 	void update_defeats();
 	void update_wonders();
 
+	// script.cpp
+	void update_script();
+	void start_script();
+	bool matches(const Script::Selector& selector, EntityId id) const;
+	bool is_in_area(const Script::Area& area, Vec2 position) const;
+	Vec2 get_middle(const Script::Area& area) const;
+	uint32_t get_unit_value(EntityId id, Script::UnitValue value) const;
+	uint32_t get_player_value(PlayerId player, Script::PlayerValue value, uint32_t index) const;
+	bool is_met(const Script::Condition& condition) const;
+	bool is_met(const Script::Trigger& trigger) const;
+	void apply(uint32_t effect);
+	void create(const Script::Effect& effect);
+	void send(const Script::Effect& effect, std::span<const EntityId> subjects);
+	void assault(const Script::Effect& effect);
+	void set_unit_value(const Script::Effect& effect, EntityId id);
+	void set_player_value(const Script::Effect& effect, PlayerId player);
+	void improve_types(const Script::Effect& effect, std::span<const EntityId> subjects);
+	void change_owner(EntityId id, PlayerId player);
+	void update_patrols();
+	std::optional<Vec2> find_place(std::optional<uint32_t> area, std::optional<uint32_t> selector) const;
+
 	// commands.cpp
+	void execute(const TributeCommand& command);
+	void execute(const SelectCommand& command);
 	void execute(const MoveCommand& command);
 	void execute(const StopCommand& command);
 	void execute(const InteractCommand& command);

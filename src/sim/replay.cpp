@@ -213,6 +213,23 @@ void visit_fields(Archive& archive, AbilityCommand& command)
 }
 
 template<class Archive>
+void visit_fields(Archive& archive, TributeCommand& command)
+{
+	uint32_t receiver = command.receiver;
+	archive.visit(receiver);
+	if (receiver > UINT8_MAX) throw std::runtime_error("The replay has an unknown player");
+	command.receiver = PlayerId(receiver);
+	archive.visit(command.resource);
+	archive.visit(command.amount);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, SelectCommand& command)
+{
+	archive.visit(command.entities);
+}
+
+template<class Archive>
 void visit_fields(Archive& archive, CheatCommand& command)
 {
 	uint32_t cheat = uint32_t(command.cheat);

@@ -7,6 +7,7 @@
 #include <string>
 
 #include "app/key_bindings.hpp"
+#include "sim/command.hpp"
 
 namespace app
 {
@@ -57,6 +58,8 @@ struct Settings
 	std::string host_address;
 	GraphicsSettings graphics;
 	KeyMap keys = get_usual_keys();
+	// how groups go and stand
+	sim::Formation formation{.keeps_pace = true};
 
 	bool operator==(const Settings&) const = default;
 };

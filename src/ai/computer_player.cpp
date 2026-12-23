@@ -33,6 +33,8 @@ constexpr uint32_t food_for_worker = 50;
 constexpr int max_moved_workers = 3;
 constexpr uint32_t min_worker_count = 14;
 constexpr uint32_t max_robotic_farm_count = 8;
+// each feeds one worker
+constexpr uint32_t max_farm_count = 24;
 // more of them don't raise the morale any further
 constexpr uint32_t max_house_count = 5;
 // it improves only types that it has at least this many of
@@ -227,7 +229,7 @@ std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(c
 	const uint32_t epoch = world.get_players()[player].epoch;
 	for (const Tech& tech : world.get_rules().techs)
 	{
-		if (!tech.advances_epoch() || tech.first_epoch != epoch) continue;
+		if (!tech.advances_epoch() || tech.first_epoch != epoch || epoch >= world.get_rules().last_epoch) continue;
 		for (std::size_t i = 0; i < sim::resource_count; i++) goals[i] += tech.costs[i];
 		break;
 	}
@@ -624,7 +626,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 			// one of each kind first
 			if (military_count < military_goal) priority = count == 0 ? 60 : 30;
 		}
-		else if ((type.resource || type.ticks_per_food > 0) && farm_count < (type.ticks_per_food > 0 ? max_robotic_farm_count : 2 + epoch * 2)) priority = needs_farms ? 70 : 50;
+		else if ((type.resource || type.ticks_per_food > 0) && farm_count < (type.ticks_per_food > 0 ? max_robotic_farm_count : std::min(4 + epoch * 3, max_farm_count))) priority = needs_farms ? 70 : 50;
 		else if (type.is_market && count == 0 && military_count > 0) priority = 35;
 		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
 		else if ((type.damage > 0 || type.converts) && tower_count < epoch) priority = 20;

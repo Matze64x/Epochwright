@@ -117,6 +117,16 @@ void visit_fields(Archive& archive, MoveCommand& command)
 	archive.visit(command.entities);
 	archive.visit(command.target);
 	archive.visit(command.attacks);
+	archive.visit(command.patrols);
+	archive.visit(command.is_queued);
+	uint32_t spacing = uint32_t(command.formation.spacing);
+	uint32_t shape = uint32_t(command.formation.shape);
+	archive.visit(spacing);
+	archive.visit(shape);
+	if (spacing >= Formation::spacing_count || shape >= Formation::shape_count) throw std::runtime_error("The replay has an unknown formation");
+	command.formation.spacing = Formation::Spacing(spacing);
+	command.formation.shape = Formation::Shape(shape);
+	archive.visit(command.formation.keeps_pace);
 }
 
 template<class Archive>
@@ -130,6 +140,7 @@ void visit_fields(Archive& archive, InteractCommand& command)
 {
 	archive.visit(command.entities);
 	archive.visit(command.target);
+	archive.visit(command.is_queued);
 }
 
 template<class Archive>
@@ -139,6 +150,7 @@ void visit_fields(Archive& archive, BuildCommand& command)
 	archive.visit(command.tech);
 	archive.visit(command.position);
 	archive.visit(command.direction);
+	archive.visit(command.is_queued);
 }
 
 template<class Archive>
@@ -152,6 +164,8 @@ template<class Archive>
 void visit_fields(Archive& archive, CancelCommand& command)
 {
 	archive.visit(command.building);
+	archive.visit(command.index);
+	archive.visit(command.tech);
 }
 
 template<class Archive>
@@ -159,6 +173,7 @@ void visit_fields(Archive& archive, RallyCommand& command)
 {
 	archive.visit(command.building);
 	archive.visit(command.target);
+	archive.visit(command.target_entity);
 }
 
 template<class Archive>
@@ -173,6 +188,22 @@ void visit_fields(Archive& archive, UnloadCommand& command)
 {
 	archive.visit(command.entities);
 	archive.visit(command.target);
+	archive.visit(command.is_queued);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, GuardCommand& command)
+{
+	archive.visit(command.entities);
+	archive.visit(command.target);
+	archive.visit(command.is_queued);
+}
+
+template<class Archive>
+void visit_fields(Archive& archive, ScoutCommand& command)
+{
+	archive.visit(command.entities);
+	archive.visit(command.is_queued);
 }
 
 template<class Archive>

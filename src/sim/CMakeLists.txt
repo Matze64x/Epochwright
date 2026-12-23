@@ -11,6 +11,7 @@ add_library(sim STATIC
 	movement.cpp
 	nav_grid.cpp
 	nav_grid.hpp
+	orders.cpp
 	path_search.cpp
 	path_search.hpp
 	powers.cpp
@@ -19,6 +20,7 @@ add_library(sim STATIC
 	rules.hpp
 	script.cpp
 	script.hpp
+	statistics.cpp
 	turn.hpp
 	world.cpp
 	world.hpp

@@ -26,7 +26,7 @@ const std::array<KeyActionInfo, key_action_count> key_actions{{
 	{"drag_camera", "Move with the mouse (hold)", nullptr, {mouse_button_bit | SDL_BUTTON_MIDDLE}},
 	{"show_all", "Show the whole map", nullptr, {SDLK_SPACE}},
 	{"idle_citizen", "Select an idle citizen", "Selection", {SDLK_TAB}},
-	{"add", "Add to it, attack on the way, build several (hold)", nullptr, {SDLK_LSHIFT}},
+	{"add", "Add to it, queue orders, train five (hold)", nullptr, {SDLK_LSHIFT}},
 	{"set_group", "Set a group (hold, with its key)", nullptr, {SDLK_LCTRL}},
 	{"group_0", "Group 0", nullptr, {SDLK_0}},
 	{"group_1", "Group 1", nullptr, {SDLK_1}},
@@ -38,15 +38,39 @@ const std::array<KeyActionInfo, key_action_count> key_actions{{
 	{"group_7", "Group 7", nullptr, {SDLK_7}},
 	{"group_8", "Group 8", nullptr, {SDLK_8}},
 	{"group_9", "Group 9", nullptr, {SDLK_9}},
-	{"stop", "Stop", "Orders", {SDLK_X}},
-	{"unload", "Unload at the mouse", nullptr, {SDLK_U}},
-	{"ability", "Use the special ability", nullptr, {SDLK_F}},
+	{"attack_move", "Attack on the way", "Orders", {SDLK_Q}, WithUnits},
+	{"move", "Move", nullptr, {SDLK_M}, WithUnits | WithCitizens},
+	{"stop", "Stop", nullptr, {SDLK_X}, WithUnits | WithCitizens},
+	{"hold_position", "Stop and hold position", nullptr, {SDLK_H}, WithUnits},
+	{"patrol", "Patrol", nullptr, {SDLK_P}, WithUnits | WithCitizens},
+	{"guard_target", "Guard somebody", nullptr, {SDLK_G}, WithUnits},
+	{"scout", "Scout", nullptr, {SDLK_C}, WithUnits},
+	{"unload", "Unload at the mouse", nullptr, {SDLK_U}, WithUnits | WithCitizens},
+	{"ability", "Use the special ability", nullptr, {SDLK_F}, WithUnits | WithCitizens},
 	{"destroy", "Destroy (hold)", nullptr, {SDLK_DELETE}},
 	{"turn_gate", "Turn a building while placing it", nullptr, {SDLK_R}},
 	{"aggressive", "Behavior: aggressive", nullptr, {}},
-	{"guard", "Behavior: guard", nullptr, {}},
-	{"hold_position", "Behavior: hold position", nullptr, {}},
-	{"peaceful", "Behavior: peaceful", nullptr, {}}
+	{"guard", "Behavior: defensive", nullptr, {}},
+	{"peaceful", "Behavior: peaceful", nullptr, {}},
+	{"build_town", "Town", "Groups of buildings", {place_bit | SDL_SCANCODE_Q}, WithCitizens},
+	{"build_knowledge", "Knowledge", nullptr, {place_bit | SDL_SCANCODE_E}, WithCitizens},
+	{"build_wonders", "Wonders", nullptr, {place_bit | SDL_SCANCODE_R}, WithCitizens},
+	{"build_army", "Army", nullptr, {place_bit | SDL_SCANCODE_Z}, WithCitizens},
+	{"build_fleet", "Ships and aircraft", nullptr, {place_bit | SDL_SCANCODE_C}, WithCitizens},
+	{"build_defense", "Defense", nullptr, {place_bit | SDL_SCANCODE_V}, WithCitizens},
+	{"build_special", "Special", nullptr, {place_bit | SDL_SCANCODE_B}, WithCitizens},
+	{"button_1", "Button 1", "Buttons above the panel", {place_bit | SDL_SCANCODE_Q}, WithButtons},
+	{"button_2", "Button 2", nullptr, {place_bit | SDL_SCANCODE_E}, WithButtons},
+	{"button_3", "Button 3", nullptr, {place_bit | SDL_SCANCODE_R}, WithButtons},
+	{"button_4", "Button 4", nullptr, {place_bit | SDL_SCANCODE_T}, WithButtons},
+	{"button_5", "Button 5", nullptr, {place_bit | SDL_SCANCODE_F}, WithButtons},
+	{"button_6", "Button 6", nullptr, {place_bit | SDL_SCANCODE_G}, WithButtons},
+	{"button_7", "Button 7", nullptr, {place_bit | SDL_SCANCODE_H}, WithButtons},
+	{"button_8", "Button 8", nullptr, {place_bit | SDL_SCANCODE_J}, WithButtons},
+	{"button_9", "Button 9", nullptr, {place_bit | SDL_SCANCODE_Z}, WithButtons},
+	{"button_10", "Button 10", nullptr, {place_bit | SDL_SCANCODE_X}, WithButtons},
+	{"button_11", "Button 11", nullptr, {place_bit | SDL_SCANCODE_C}, WithButtons},
+	{"button_12", "Button 12", nullptr, {place_bit | SDL_SCANCODE_V}, WithButtons}
 }};
 
 namespace
@@ -71,6 +95,15 @@ KeyCode get_key(const SDL_Event& event)
 }
 } // namespace
 
+namespace
+{
+// what the key at this place is on the current keyboard, as get_key() would tell
+KeyCode resolve(KeyCode key)
+{
+	return (key & mouse_button_bit) == 0 && (key & place_bit) != 0 ? KeyCode(SDL_GetKeyFromScancode(SDL_Scancode(key & ~place_bit), SDL_KMOD_NONE, false)) : key;
+}
+} // namespace
+
 KeyMap get_usual_keys()
 {
 	KeyMap map;
@@ -80,6 +113,7 @@ KeyMap get_usual_keys()
 
 std::string get_key_name(KeyCode key)
 {
+	key = resolve(key);
 	switch (key)
 	{
 	case 0: return "";
@@ -123,7 +157,7 @@ bool KeyBindings::dispatch_event(const SDL_Event& event)
 
 bool KeyBindings::contains(const std::vector<KeyCode>& keys, KeyAction action) const
 {
-	return std::ranges::any_of(map[std::size_t(action)], [&](KeyCode key) { return key != 0 && std::ranges::contains(keys, key); });
+	return std::ranges::any_of(map[std::size_t(action)], [&](KeyCode key) { return key != 0 && std::ranges::contains(keys, resolve(key)); });
 }
 
 bool KeyBindings::is_down(KeyAction action) const
@@ -147,7 +181,7 @@ bool KeyBindings::can_bind(KeyAction action, std::size_t index, KeyCode key) con
 	// nobody could get back here without it
 	const std::array<KeyCode, 2>& menu_keys = map[std::size_t(KeyAction::Menu)];
 	if (action == KeyAction::Menu) return key != 0 || menu_keys[1 - index] != 0;
-	return key == 0 || !std::ranges::contains(menu_keys, key) || std::ranges::count(menu_keys, 0u) == 0;
+	return key == 0 || !std::ranges::contains(menu_keys, resolve(key)) || std::ranges::count(menu_keys, 0u) == 0;
 }
 
 std::optional<KeyAction> KeyBindings::bind(KeyAction action, std::size_t index, KeyCode key)
@@ -156,9 +190,10 @@ std::optional<KeyAction> KeyBindings::bind(KeyAction action, std::size_t index, 
 	std::optional<KeyAction> old_action;
 	for (std::size_t i = 0; i < map.size() && key != 0; i++)
 	{
+		if ((key_actions[i].situations & key_actions[std::size_t(action)].situations) == 0) continue;
 		for (KeyCode& other : map[i])
 		{
-			if (other != key) continue;
+			if (resolve(other) != resolve(key)) continue;
 			other = 0;
 			if (KeyAction(i) != action) old_action = KeyAction(i);
 		}

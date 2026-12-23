@@ -26,6 +26,8 @@ constexpr std::string_view shadows_prefix = "shadows=";
 constexpr std::string_view title_prefix = "title=";
 constexpr std::string_view antialiasing_prefix = "antialiasing=";
 constexpr std::string_view frame_limit_prefix = "frame_limit=";
+// spacing, shape and whether they stay together, as numbers
+constexpr std::string_view formation_prefix = "formation=";
 // followed by KeyActionInfo::id; the value is one key or two of them
 constexpr std::string_view key_prefix = "key_";
 // by ShadowQuality
@@ -53,6 +55,15 @@ void read_keys(std::string_view text, KeyMap& keys)
 	// nobody could get to the options in a game without it
 	if (action == key_actions.begin() && values == std::array<KeyCode, 2>{}) return;
 	keys[std::size_t(action - key_actions.begin())] = values;
+}
+
+void read_formation(std::string_view text, sim::Formation& formation)
+{
+	if (text.size() != 5 || text[1] != ',' || text[3] != ',') return;
+	const uint32_t spacing = uint32_t(text[0] - '0');
+	const uint32_t shape = uint32_t(text[2] - '0');
+	if (spacing >= sim::Formation::spacing_count || shape >= sim::Formation::shape_count) return;
+	formation = {.spacing = sim::Formation::Spacing(spacing), .shape = sim::Formation::Shape(shape), .keeps_pace = text[4] != '0'};
 }
 
 // such as "1920x1080"
@@ -105,6 +116,7 @@ Settings load_settings(const std::filesystem::path& path)
 			std::from_chars(line.data() + antialiasing_prefix.size(), line.data() + line.size(), count);
 			if (std::ranges::contains(counts, count)) settings.graphics.sample_count = count;
 		}
+		else if (line.starts_with(formation_prefix)) read_formation(std::string_view(line).substr(formation_prefix.size()), settings.formation);
 		else if (line.starts_with(key_prefix)) read_keys(std::string_view(line).substr(key_prefix.size()), settings.keys);
 		else if (line.starts_with(shadows_prefix))
 		{
@@ -131,6 +143,7 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';
 	if (graphics.fullscreen_size) file << fullscreen_size_prefix << graphics.fullscreen_size->width << 'x' << graphics.fullscreen_size->height << '\n';
 	file << shadows_prefix << shadow_names[std::size_t(graphics.shadows)] << '\n' << antialiasing_prefix << graphics.sample_count << '\n' << frame_limit_prefix << (graphics.limits_frame_rate ? "on" : "off") << '\n';
+	file << formation_prefix << uint32_t(settings.formation.spacing) << ',' << uint32_t(settings.formation.shape) << ',' << uint32_t(settings.formation.keeps_pace) << '\n';
 	// only what the player has changed
 	for (std::size_t i = 0; i < key_action_count; i++)
 	{

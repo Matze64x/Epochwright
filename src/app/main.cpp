@@ -338,6 +338,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		}
 		return std::nullopt;
 	};
+	ui.get_formation() = settings.formation;
 	app::NetIdentity identity{.name = settings.player_name, .host_address = options.host_address.value_or(settings.host_address), .is_local = options.is_local};
 	std::unique_ptr<app::Viewer> viewer;
 	// what the viewer is as well while it is shown
@@ -504,6 +505,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	if (!options.host_address) new_settings.host_address = identity.host_address;
 	if (uses_graphics_settings(options)) new_settings.graphics = display.get_settings();
 	if (uses_own_keys(options)) new_settings.keys = keys.get_map();
+	new_settings.formation = ui.get_formation();
 	new_settings.shows_expansion_title = ui.shows_expansion_title().value_or(settings.shows_expansion_title);
 	if (updates) new_settings.updates_automatically = updates->is_automatic();
 	if (new_settings != settings) save_settings(new_settings, options);

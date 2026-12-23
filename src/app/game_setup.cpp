@@ -36,6 +36,7 @@ constexpr uint32_t airport_runway_length = 6;
 // about as much as from two citizens, our own choice
 constexpr double seconds_per_robotic_food = 0.5;
 constexpr std::string_view town_center = "b  Town Center";
+constexpr std::string_view settlement_name = "b  Settlement";
 constexpr uint32_t town_food = 250;
 constexpr std::string_view robotic_farm = "b  Robotic Farm";
 constexpr std::string_view space_dock = "b  Space Dock";
@@ -184,8 +185,8 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 	// birds are only for the eye
 	if (medium == sim::Medium::Air) type.resource.reset();
 	type.is_animal = speed > sim::Fixed() && type.resource && medium == sim::Medium::Land;
-	// one for each of its cells
-	if (is_building && type.resource) type.max_workers = object.tile_count * object.tile_count;
+	// farms never run out, so more would make them too good
+	if (is_building && type.resource) type.max_workers = 1;
 	if (object.flight_seconds > 0 && (object.ai_script_name == "Air" || object.ai_script_name == "Bomber" || object.ai_script_name == "Space Fighter"))
 	{
 		type.is_plane = true;
@@ -589,17 +590,34 @@ void GameRules::set_powers(const GameData& data)
 	}
 }
 
-// Everything that trains or researches can learn to do it faster.
+// Everything that trains units or researches a lot can learn to do it faster.
 void GameRules::add_training_improvements()
 {
 	constexpr uint32_t gain = 15;
 	constexpr uint32_t cost = 50;
+	constexpr std::ptrdiff_t min_research_count = 8;
+	const auto is_worth_it = [&](uint32_t producer)
+	{
+		std::ptrdiff_t research_count = 0;
+		for (const sim::Tech& tech : rules.techs)
+		{
+			if (tech.advances_epoch() || !std::ranges::contains(tech.producers, producer)) continue;
+			if (tech.type && !rules.types[*tech.type].is_building) return true;
+			research_count++;
+		}
+		return research_count >= min_research_count;
+	};
+	std::optional<uint32_t> settlement;
+	for (const sim::Tech& tech : rules.techs)
+	{
+		if (tech.type && techs[std::size_t(&tech - rules.techs.data())]->name == settlement_name) settlement = tech.type;
+	}
 	// by the improvement that they had
 	std::map<std::optional<uint32_t>, uint32_t> new_improvements;
 	for (uint32_t i = 0; i < rules.types.size(); i++)
 	{
 		sim::EntityType& type = rules.types[i];
-		if (type.is_worker || std::ranges::none_of(rules.techs, [&](const sim::Tech& tech) { return !tech.advances_epoch() && std::ranges::contains(tech.producers, i); })) continue;
+		if (type.is_worker || !is_worth_it(i)) continue;
 		const auto [improvement, is_new] = new_improvements.try_emplace(type.improvement, uint32_t(rules.improvements.size()));
 		if (is_new)
 		{
@@ -609,6 +627,8 @@ void GameRules::add_training_improvements()
 			rules.improvements.push_back(added);
 		}
 		type.improvement = improvement->second;
+		// the capitol can't be built, so this costs as much as for a settlement
+		if (settlement && std::ranges::none_of(rules.techs, [&](const sim::Tech& tech) { return tech.type == i; })) type.priced_type = settlement;
 	}
 }
 

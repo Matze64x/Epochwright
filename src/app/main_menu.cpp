@@ -985,8 +985,10 @@ void MainMenu::draw_skirmish()
 			if (settings.version == formats::GameVersion::Original)
 			{
 				settings.epoch = std::min(settings.epoch, space_epoch - 1);
+				settings.last_epoch = std::min(settings.last_epoch, space_epoch - 1);
 				if (settings.map.kind == MapKind::Space) settings.map.kind = MapKind::Continental;
 			}
+			else if (settings.last_epoch == space_epoch - 1) settings.last_epoch = space_epoch;
 		}
 	}
 	// the last one is in space
@@ -1012,8 +1014,20 @@ void MainMenu::draw_skirmish()
 		uint32_t choice = 0;
 		draw_choice(data.get_text(epoch_text, "Starting Epoch"), choice, 1, [&](uint32_t) { return space_epoch < data.epochs.size() ? data.get_epoch_name(space_epoch) : "Space Age"; });
 		settings.epoch = space_epoch;
+		settings.last_epoch = space_epoch;
 	}
-	else draw_choice(data.get_text(epoch_text, "Starting Epoch"), settings.epoch, uint32_t(data.epochs.size()), [&](uint32_t i) { return data.get_epoch_name(i); });
+	else
+	{
+		const uint32_t epoch_count = settings.version == formats::GameVersion::Expansion ? space_epoch + 1 : space_epoch;
+		const auto get_epoch_name = [&](uint32_t i) { return i < data.epochs.size() ? data.get_epoch_name(i) : std::string("Space Age"); };
+		const bool had_all_epochs = settings.last_epoch + 1 >= epoch_count;
+		draw_choice(data.get_text(epoch_text, "Starting Epoch"), settings.epoch, uint32_t(data.epochs.size()), get_epoch_name);
+		// only those that can still come
+		uint32_t later = std::clamp(settings.last_epoch, settings.epoch, epoch_count - 1) - settings.epoch;
+		if (had_all_epochs) later = epoch_count - 1 - settings.epoch;
+		draw_choice("Last Epoch", later, epoch_count - settings.epoch, [&](uint32_t i) { return get_epoch_name(settings.epoch + i); });
+		settings.last_epoch = settings.epoch + later;
+	}
 	uint32_t reveals_map = settings.has_fog ? 0 : 1;
 	draw_choice(data.get_text(reveal_map_text, "Reveal Map"), reveals_map, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
 	settings.has_fog = reveals_map == 0;

@@ -77,6 +77,8 @@ struct SkirmishSettings
 	// in starting_resources
 	uint32_t resources = 0;
 	uint32_t epoch = 0;
+	// nobody gets further
+	uint32_t last_epoch = space_epoch;
 	// only as many as play; the first one is the human
 	AllPlayerSettings players = make_usual_players();
 	// no human player, to watch
@@ -106,6 +108,7 @@ struct Match
 	// by player, of the computer that plays or would replace the person
 	std::vector<ai::Difficulty> difficulties;
 	bool has_fog = true;
+	uint32_t last_epoch = UINT32_MAX;
 	// by player, in GameRules::civilizations
 	std::vector<std::optional<uint32_t>> civilizations;
 	// by player, in GameData::colors; that of nature doesn't matter

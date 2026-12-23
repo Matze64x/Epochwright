@@ -26,7 +26,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
   What a file format looks like is documented in `docs/formats/`.
 - `src/sim`: the state of a game and its rules, without any dependencies. Fixed tick of 20 per second, fixed-point numbers, and
   every order is a command, so that a replay gives the same state on every machine. `flight.cpp` is how planes move, which live in
-  hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. `script.cpp` runs the triggers of missions; what
+  hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. `orders.cpp` has what units do one after another (`Entity::orders`, whose first one is the current order once
+  `has_started_orders` is set), patrols, guarding and scouting. `script.cpp` runs the triggers of missions; what
   only concerns the view goes out as a `ScriptEvent`, whose effect has the same number in the scenario's script. The expected hashes in
   `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
   What only some units and civilizations can do is in `Skills` (`rules.hpp`); what a player triggers of it is an `AbilityCommand`. What units do with
@@ -46,7 +47,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/render`: owns the window and draws the frames. The sun's direction is in both `light_common.slang` and `shadow_map.cpp`. Only this and `src/app` may use vkte.
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
-  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion; five more per player are difficulty, color, team, kind (computer, person, open) and civilization), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
+  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion; the 13th is the last epoch, five more per player are difficulty, color, team, kind (computer, person, open) and civilization), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
   mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation,
   `mission_view` shows what it says (camera, dialogues, objectives), and `campaigns` finds the campaigns and keeps which missions are won. Missions need
   `GameRules` of their own, which have what only scenarios use. `--simulate` with a mission lists what of its script isn't supported, and its effects in order, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
@@ -54,7 +55,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have
   has to be asked from `sim::World` (`get_costs`, `get_ticks`, `get_type`), not from the rules.
   What a player can do with a key is a `KeyAction` in `key_bindings`, never a key in the code, so that it can be remapped; texts get the
-  key's name from there. In `hud`, what can be trained or built is in a strip above the panel, with each unit's upgrade
+  key's name from there. The same key can do several things if its `KeySituation`s differ: orders of units, the building menu of citizens, and the buttons above
+  the panel. `W`, `A`, `S` and `D` always move the camera. In `hud`, what can be trained or built is in a strip above the panel, with each unit's upgrade
   above it and buildings in groups (`find_building_group`), and research is at the right of the screen; in the panel are the behavior (first row) and what improves the selected thing itself (last row). Scripts with `--input` have the usual keys, unless they have `--user-data`.
   `net_game` is a game with other people from the lobby (in `main_menu`) to its end; `GameView` gets its ticks from there, and `chat_box` shows what they write.
   While Windows moves a window, only `Viewer::keep_going` is called, which keeps a game with others running.

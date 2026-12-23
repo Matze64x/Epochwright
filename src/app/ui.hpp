@@ -18,6 +18,7 @@
 #include "app/key_bindings.hpp"
 #include "app/mouse_pointer.hpp"
 #include "render/renderer.hpp"
+#include "sim/command.hpp"
 
 namespace app
 {
@@ -51,6 +52,8 @@ public:
 
 	const GameData& get_data() const { return data; }
 	const KeyBindings& get_keys() const { return keys; }
+	// how groups go and stand, which stays the same from game to game
+	sim::Formation& get_formation() { return formation; }
 	ImFont* get_title_font() const { return fonts.get_title(); }
 	ImFont* get_text_font() const { return fonts.get_text(); }
 	// everything is laid out for a height of 1080
@@ -81,6 +84,7 @@ public:
 
 private:
 	const KeyBindings& keys;
+	sim::Formation formation;
 	std::optional<formats::SsaArchive> more_images;
 	std::optional<bool> expansion_title;
 	const GameData& data;

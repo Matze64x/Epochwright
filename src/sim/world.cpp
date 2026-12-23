@@ -71,6 +71,7 @@ uint64_t hash_setup(const Setup& setup)
 		for (const bool value : type.accepts) hash.add(value);
 		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
 		hash.add(type.improvement ? uint64_t(*type.improvement) + 1 : 0);
+		if (type.priced_type) hash.add(*type.priced_type);
 		for (const bool value : {type.converts, type.is_house, type.is_gate, type.is_wonder, type.is_plane, type.fires_on_the_move, type.is_animal}) hash.add(value);
 		for (const uint32_t value : {type.flight_ticks, type.hangar_capacity})
 		{
@@ -150,7 +151,7 @@ uint64_t hash_setup(const Setup& setup)
 		for (const uint32_t gain : improvement.gains) hash.add(gain);
 		for (const uint32_t cost : improvement.costs) hash.add(cost);
 	}
-	for (const uint32_t value : {setup.rules.max_population, setup.rules.carried_amount, setup.rules.ticks_per_resource, setup.rules.ticks_to_wonder_victory}) hash.add(value);
+	for (const uint32_t value : {setup.rules.max_population, setup.rules.carried_amount, setup.rules.ticks_per_resource, setup.rules.ticks_to_wonder_victory, setup.rules.last_epoch}) hash.add(value);
 	for (const Fixed height : setup.heights) hash.add(height);
 	for (const Setup::Player& player : setup.players)
 	{
@@ -195,6 +196,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	}
 	for (const EntityType& type : rules.types)
 	{
+		if (type.priced_type && *type.priced_type >= rules.types.size()) throw std::invalid_argument("A type has the price of an unknown one");
 		if (type.improvement && *type.improvement >= rules.improvements.size()) throw std::invalid_argument("A type has an unknown improvement");
 	}
 	for (const Research& research : rules.research)
@@ -295,6 +297,7 @@ void World::tick(std::span<const Command> commands)
 			update_production(id);
 		}
 		update_unit(id);
+		if (entities[id].order == Order::Idle && !entities[id].orders.empty() && !entities[id].is_frozen && entities[id].warp_ticks == 0) go_to_next_order(id);
 	}
 	for (std::size_t i = 0; i < building_count; i++)
 	{
@@ -316,7 +319,9 @@ void World::tick(std::span<const Command> commands)
 		if (forest_grid) forest_grid->update_areas();
 	}
 	has_grid_changed = false;
+	if (std::exchange(has_new_obstacle, false)) avoid_new_obstacles();
 	tick_count++;
+	if (tick_count % ticks_per_second == 0) update_statistics();
 	// the script decides then
 	if (script || tick_count % defeat_interval != 0) return;
 	update_defeats();
@@ -554,7 +559,8 @@ std::optional<Resources> World::get_improvement_costs(PlayerId player, uint32_t 
 		for (const uint8_t other_level : levels->second) total += other_level;
 		if (level >= max_stat_level || total >= max_total_level) return std::nullopt;
 	}
-	const auto tech = std::ranges::find_if(rules.techs, [&](const Tech& t) { return t.type == type && t.first_epoch <= players[player].epoch; });
+	const uint32_t priced_type = rules.types[type].priced_type.value_or(type);
+	const auto tech = std::ranges::find_if(rules.techs, [&](const Tech& t) { return t.type == priced_type && t.first_epoch <= players[player].epoch; });
 	if (tech == rules.techs.end()) return std::nullopt;
 	Resources costs = get_costs(player, *tech);
 	for (uint32_t& cost : costs) cost = cost * improvement.costs[stat] * (level + 1) / 100;
@@ -623,6 +629,7 @@ bool World::is_available(PlayerId player, uint32_t tech_index, uint32_t producer
 	const uint32_t epoch = players[player].epoch;
 	if (players[player].forbidden_techs.contains(tech_index)) return false;
 	const bool is_allowed = players[player].allowed_techs.contains(tech_index);
+	if (tech.advances_epoch() && epoch >= rules.last_epoch) return false;
 	const bool is_outdated = !is_allowed && epoch > tech.last_epoch && !(epoch <= tech.kept_until && players[player].first_epoch <= tech.last_epoch);
 	if ((epoch < tech.first_epoch && !is_allowed) || is_outdated || !std::ranges::contains(tech.producers, producer_type)) return false;
 	const std::map<uint32_t, uint32_t>& upgraded_types = players[player].upgraded_types;
@@ -786,6 +793,7 @@ uint64_t World::get_hash() const
 			for (const uint32_t tech : *techs) hash.add(tech);
 		}
 		for (const uint32_t power : player.forbidden_powers) hash.add(power);
+		for (const bool is_scouted : player.scouted) hash.add(is_scouted);
 		for (const auto& [type, change] : player.changes)
 		{
 			hash.add(type);
@@ -850,6 +858,15 @@ uint64_t World::get_hash() const
 		add_optional(entity.attack_move_destination);
 		hash.add(uint64_t(entity.stance));
 		add_optional(entity.guard_position);
+		if (entity.guarded) hash.add(*entity.guarded);
+		if (entity.pace > Fixed()) hash.add(entity.pace);
+		if (!entity.orders.empty()) hash.add(entity.has_started_orders);
+		for (const QueuedOrder& order : entity.orders)
+		{
+			for (const uint32_t value : {uint32_t(order.kind), order.target, uint32_t(order.is_origin)}) hash.add(value);
+			hash.add(order.position);
+			hash.add(order.pace);
+		}
 		hash.add(entity.next_alarm_tick);
 		hash.add(entity.aim ? uint64_t(*entity.aim) + 1 : 0);
 		hash.add(entity.ticks_until_attack);
@@ -900,6 +917,7 @@ uint64_t World::get_hash() const
 		for (const uint32_t tech : entity.queue) hash.add(tech);
 		hash.add(entity.queue_ticks);
 		add_optional(entity.rally_point);
+		if (entity.rally_target) hash.add(*entity.rally_target);
 		hash.add(entity.carrier ? uint64_t(*entity.carrier) + 1 : 0);
 		hash.add(entity.passengers.size());
 		for (const EntityId passenger : entity.passengers) hash.add(passenger);
@@ -984,8 +1002,11 @@ void World::remove_entity(EntityId id)
 {
 	Entity& entity = entities[id];
 	if (!entity.is_alive) return;
+	// what isn't finished doesn't count
+	if (entity.ticks_to_build == 0) count_loss(entity);
 	entity.is_alive = false;
 	entity.is_moving = false;
+	entity.orders.clear();
 	entity.path.clear();
 	entity.queue.clear();
 	players[entity.player].population -= get_type(entity).population;
@@ -1032,6 +1053,7 @@ void World::update_obstacle(const Entity& entity, bool is_added)
 	change(grid);
 	if (forest_grid && (type.is_building || type.resource != Resource::Wood)) change(*forest_grid);
 	has_grid_changed = true;
+	has_new_obstacle = has_new_obstacle || is_added;
 }
 
 void World::sort_into_cells()

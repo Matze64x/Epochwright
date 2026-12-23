@@ -314,6 +314,8 @@ struct EntityType
 	bool is_animal = false;
 	// how many can work there at once; 0 for any number
 	uint32_t max_workers = 0;
+	// what its improvements cost is based on the price of this one, if it has none itself
+	std::optional<uint32_t> priced_type;
 	// what workers can bring to it
 	std::array<bool, resource_count> accepts{};
 	uint32_t population = 0;
@@ -429,6 +431,8 @@ struct Rules
 	std::vector<Improvement> improvements;
 	std::vector<Research> research;
 	uint32_t max_population = 200;
+	// nobody gets further
+	uint32_t last_epoch = UINT32_MAX;
 	// how much a worker carries at once, and how long it takes to get one of it
 	uint32_t carried_amount = 10;
 	uint32_t ticks_per_resource = 16;

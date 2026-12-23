@@ -153,6 +153,8 @@ private:
 	ChatBox chat;
 	// for clients
 	net::Pacer pacer;
+	// how groups are sent, see Ui
+	sim::Formation& formation;
 	// the host waits for somebody, or a client for the host
 	bool is_starved = false;
 	float waiting_seconds = 0.0f;
@@ -206,6 +208,10 @@ private:
 	// per cell, whether a wall, gate or tower is there
 	std::vector<bool> wall_cells;
 	std::optional<glm::vec2> wall_start;
+	// an order whose target is chosen with the next click
+	std::optional<TargetOrder> target_order;
+	// on the small map, where the same click would move the camera
+	bool was_order_on_map = false;
 	// how each one was drawn last, if it was
 	std::vector<std::optional<DrawnEntity>> drawn_entities;
 	// the same for what doesn't move, from when it was seen last
@@ -223,9 +229,17 @@ private:
 	void move_camera(const vkte::EventHandler& event_handler, float seconds);
 	void give_commands(const vkte::EventHandler& event_handler);
 	// what a right click there would do
-	FoundOrder find_order(glm::vec2 window_position, bool attacks) const;
+	FoundOrder find_order(glm::vec2 window_position) const;
 	std::optional<FoundOrder> find_target_order(sim::EntityId target) const;
-	void give_order(glm::vec2 window_position, bool attacks);
+	void give_order(glm::vec2 window_position, bool is_queued);
+	// the one that was chosen before its target
+	void give_target_order(glm::vec2 ground, std::optional<sim::EntityId> target, bool is_queued);
+	std::optional<sim::EntityId> find_guarded(glm::vec2 window_position) const;
+	void give_unit_orders(bool is_queued);
+	// what new units of a building could do something with
+	std::optional<sim::EntityId> find_rally_target(glm::vec2 window_position) const;
+	// the selected ones with a key, or go there if it is pressed twice
+	void select_group(std::size_t index);
 	bool is_landing(glm::vec2 ground) const;
 	Pointer find_pointer() const;
 	// the closing crosshair where an order was given
@@ -241,7 +255,7 @@ private:
 	void draw_ways();
 	void add_ring(glm::vec3 position, float radius, glm::vec3 color);
 	void add_ring(sim::EntityId id, glm::vec3 color);
-	void give_ground_order(glm::vec2 ground, bool attacks);
+	void give_ground_order(glm::vec2 ground, bool is_queued, std::optional<sim::EntityId> rally_target = std::nullopt);
 	// where it is needed
 	void use_ability(glm::vec2 target);
 	void use_power(glm::vec2 target);
@@ -252,7 +266,7 @@ private:
 	void select_same_kind();
 	GameSounds::Listener get_listener() const { return {.position = camera.get_target(), .distance = camera.get_distance(), .player = get_player()}; }
 	// returns whether anybody is in the selected transports
-	bool unload(sim::Vec2 target);
+	bool unload(sim::Vec2 target, bool is_queued = false);
 	void place_building(bool keeps_going);
 	void place_wall();
 	bool is_placing_wall() const;

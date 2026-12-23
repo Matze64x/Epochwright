@@ -116,7 +116,8 @@ enum class Power : uint32_t
 bool add_power(sim::Civilization& civilization, Power power, const GameData& data, const sim::Rules& rules)
 {
 	constexpr uint32_t refund = 10;
-	constexpr uint32_t added_workers = 7;
+	// our own choice
+	constexpr uint32_t faster_mining = 20;
 	// our own choice
 	constexpr uint32_t town_sight = 50;
 	constexpr uint32_t rider_sight = 100;
@@ -146,8 +147,10 @@ bool add_power(sim::Civilization& civilization, Power power, const GameData& dat
 	case Power::Exploration: change_types(is_center, [](sim::Bonus& bonus) { bonus.sight += town_sight; }); return true;
 	case Power::Insurance: civilization.refund = refund; return true;
 	case Power::Metallurgy: civilization.swaps_gold_and_iron = true; return true;
-	// mines have room for everybody anyway
-	case Power::AdvancedMining: change_types([](const sim::EntityType& type) { return type.max_workers > 0; }, [](sim::Bonus& bonus) { bonus.workers += added_workers; }); return true;
+	// more citizens fit into a mine in the original, but here, they have room for everybody
+	case Power::AdvancedMining:
+		for (const sim::Work work : {sim::Work::StoneMining, sim::Work::GoldMining, sim::Work::IronMining}) civilization.gathering[std::size_t(work)] += faster_mining;
+		return true;
 	case Power::Expansionism: change_types(is_center, [](sim::Bonus& bonus) { bonus.time_reduction = 100; }); return true;
 	case Power::Fanaticism:
 		for (uint32_t i = 0; i < data.objects.size(); i++)

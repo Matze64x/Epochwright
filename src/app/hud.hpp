@@ -19,9 +19,19 @@
 
 namespace app
 {
-// The interface on top of the map: resources, the map as a whole, what is selected, and the buttons for what it can do.
 // what the player lacks, to tell them
 std::string describe_missing(const sim::Resources& available, const sim::Resources& costs);
+
+// an order whose target is to be chosen
+enum class TargetOrder : uint8_t
+{
+	Move,
+	AttackMove,
+	Patrol,
+	Guard
+};
+
+// The interface on top of the map: resources, the map as a whole, what is selected, and the buttons for what it can do.
 
 class Hud
 {
@@ -45,6 +55,13 @@ public:
 		// places that are to be noticed on the small map, in cells
 		std::span<const glm::vec2> marks{};
 		float seconds = 0.0f;
+		// of the keys from 0
+		std::span<const std::vector<sim::EntityId>> groups{};
+		sim::Formation formation{};
+		// the one whose target is being chosen
+		std::optional<TargetOrder> target_order{};
+		// the menu or something else gets the keys
+		bool ignores_keys = false;
 	};
 	// what the player did with it
 	struct Actions
@@ -52,6 +69,11 @@ public:
 		std::vector<sim::Command> commands;
 		// a building whose place is to be chosen, in Rules::techs
 		std::optional<uint32_t> building_tech;
+		std::optional<TargetOrder> target_order;
+		// how groups are to move from now on
+		std::optional<sim::Formation> formation;
+		// whose button was clicked
+		std::optional<std::size_t> group;
 		// the target of an ability is to be chosen
 		bool wants_ability_target = false;
 		// that of a power, in sim::Rules::powers
@@ -72,6 +94,9 @@ public:
 	Actions draw(const State& state);
 	// where the interface at the bottom of the window begins
 	float get_top() const { return top; }
+	// In the building menu, whether a group was chosen, so that the next key is for a building.
+	bool has_open_group() const { return open_group.has_value(); }
+	void close_group() { open_group.reset(); }
 
 private:
 	Ui& ui;
@@ -80,14 +105,23 @@ private:
 	uint32_t map_size;
 	UiImage map_image;
 	float top = 0.0f;
+	// BuildingGroup, and for whom
+	std::optional<uint32_t> open_group;
+	sim::EntityId group_builder = 0;
 
 	void draw_resources(const State& state, Actions& actions);
+	// those that the player has made with Ctrl and a number
+	void draw_groups(const State& state, Actions& actions);
 	void draw_wonders(const State& state);
 	void draw_civilizations(const State& state) const;
 	// what the first selected unit or building can improve about itself, at the lower end of the area
 	void draw_improvements(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
+	// What they can be sent to do; returns where the next button goes.
+	float draw_orders(const State& state, ImVec2 position, Actions& actions);
 	// how the selected soldiers behave
-	void draw_stances(const State& state, float right, float y, Actions& actions);
+	float draw_stances(const State& state, ImVec2 position, Actions& actions);
+	// how groups go and stand
+	void draw_formations(const State& state, float right, float y, Actions& actions);
 	// buys and sells at a market
 	void draw_market(const State& state, float right, float y, Actions& actions);
 	void draw_ability(const State& state, ImVec2 position, Actions& actions);
@@ -101,7 +135,13 @@ private:
 	void draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	// Above the panel: what can be trained, built or researched, with the upgrade of each unit above it.
 	void draw_production(const State& state, Actions& actions);
-	void draw_tech_button(const State& state, uint32_t tech, ImVec2 corner, float size, Actions& actions);
+	// pressed with the key as well, if it has one
+	void draw_tech_button(const State& state, uint32_t tech, ImVec2 corner, float size, Actions& actions, std::optional<KeyAction> key = std::nullopt, bool is_dimmed = false);
+	void draw_upgrade_arrow(ImVec2 corner, float size) const;
+	// a small one in the corner
+	void draw_key(KeyAction action, ImVec2 corner, float size) const;
+	// red where the player doesn't have enough
+	void draw_costs(const State& state, const sim::Resources& costs) const;
 	// improves what is selected itself
 	bool is_own_upgrade(const State& state, uint32_t tech) const;
 	// some change with the epoch of their player
@@ -119,6 +159,7 @@ private:
 	UiImage get_stat_picture(std::size_t stat, const sim::EntityType& type);
 	void draw_stat_icon(ImDrawList* list, std::size_t stat, const sim::EntityType& type, ImVec2 position, float size);
 	// costs, time and what it is good for
+	void draw_tech_tooltip(const State& state, uint32_t tech) const;
 	std::string describe_tech(const State& state, uint32_t tech) const;
 	bool draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled);
 	std::string get_tech_name(uint32_t tech) const;

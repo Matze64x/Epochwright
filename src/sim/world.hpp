@@ -34,8 +34,37 @@ enum class Order : uint8_t
 	Board,
 	Unload,
 	// on the way to where it uses one of its powers
-	UsePower
+	UsePower,
+	// stays close to somebody and attacks who comes close
+	Guard,
+	// goes to all places where nobody of its player has been
+	Scout
 };
+
+// one that an entity has in its queue
+struct QueuedOrder
+{
+	enum class Kind : uint8_t
+	{
+		Move,
+		AttackMove,
+		Patrol,
+		// whatever makes sense with the target
+		Interact,
+		Unload,
+		Guard,
+		Scout
+	};
+
+	Kind kind = Kind::Move;
+	Vec2 position{};
+	EntityId target = 0;
+	// if it is slower than usual
+	Fixed pace{};
+	// where a patrol began, so others are queued before it
+	bool is_origin = false;
+};
+constexpr std::size_t max_order_count = 32;
 
 // a calamity that stays for a while
 struct Disaster
@@ -97,6 +126,13 @@ struct Entity
 	bool is_target_automatic = false;
 	std::optional<Vec2> attack_move_destination;
 	Stance stance = Stance::Guard;
+	// Whom it guards, also while it attacks somebody for that.
+	std::optional<EntityId> guarded;
+	// What it does one after another. If the first one is started, it is the current order. Patrols come back at the end.
+	std::vector<QueuedOrder> orders;
+	bool has_started_orders = false;
+	// how fast it goes to stay with its group; 0 for as fast as it can
+	Fixed pace;
 	// Where it goes back to after an attack that nobody ordered.
 	std::optional<Vec2> guard_position;
 	// whom it shoots at on the way to somewhere else
@@ -144,6 +180,7 @@ struct Entity
 	std::vector<uint32_t> queue;
 	uint32_t queue_ticks = 0;
 	std::optional<Vec2> rally_point;
+	std::optional<EntityId> rally_target;
 
 	// The first of the entities that make up the same gate. They have the same hit points and state.
 	std::optional<EntityId> gate_group;
@@ -201,6 +238,33 @@ struct Entity
 	uint32_t failed_attempts = 0;
 
 	bool is_on_map() const { return is_alive && !carrier; }
+	// without the current one
+	std::span<const QueuedOrder> get_pending_orders() const { return std::span(orders).subspan(has_started_orders ? 1 : 0); }
+};
+
+// what a player has done, for the end of the game
+struct Statistics
+{
+	struct Sample
+	{
+		uint32_t soldiers = 0;
+		uint32_t workers = 0;
+		uint64_t gathered = 0;
+		uint32_t epoch = 0;
+	};
+	static constexpr uint64_t ticks_between_samples = 15 * ticks_per_second;
+
+	// the first tick of each epoch after the one that it started in
+	std::map<uint32_t, uint64_t> epoch_ticks;
+	uint32_t units_trained = 0;
+	uint32_t units_killed = 0;
+	uint32_t units_lost = 0;
+	uint32_t buildings_built = 0;
+	uint32_t buildings_destroyed = 0;
+	uint32_t buildings_lost = 0;
+	uint32_t largest_army = 0;
+	std::array<uint64_t, resource_count> gathered{};
+	std::vector<Sample> samples;
 };
 
 struct Player
@@ -241,6 +305,9 @@ struct Player
 		Fixed sight_range;
 	};
 	std::map<uint32_t, Change> changes;
+	// Of squares with a side of scouted_cells, where its scouts have been. Empty if there are none.
+	std::vector<bool> scouted;
+	Statistics statistics;
 };
 
 struct Setup
@@ -380,6 +447,10 @@ public:
 	// a plane that gets its orders there and leaves for them
 	bool is_in_hangar(const Entity& entity) const { return entity.is_alive && entity.carrier && get_type(entity).is_plane; }
 	bool can_reach(const Entity& entity, Vec2 position, uint32_t size) const;
+	// how many of the player's workers gather each of them
+	std::array<uint32_t, resource_count> count_gatherers(PlayerId player) const;
+	// that it can be sent to guard something, to scout or to patrol
+	bool can_guard(const Entity& entity) const;
 	// The points that a moving unit still goes to, in straight lines; the last one is its destination. Others may push it aside.
 	std::vector<Vec2> get_way(const Entity& entity) const;
 	// how a plane in the air will fly to where it is going; empty if it isn't going anywhere
@@ -429,6 +500,8 @@ private:
 	// by type, whether anything can be trained there
 	std::vector<bool> is_producer;
 	bool has_grid_changed = false;
+	// something was built in this tick that may be in somebody's way
+	bool has_new_obstacle = false;
 	Fixed max_radius;
 	PathSearch path_search;
 	// the movable entities per cell, as a range of sorted_entities
@@ -485,6 +558,31 @@ private:
 
 	bool builds_capitol(PlayerId player, const Tech& tech) const;
 
+	// orders.cpp
+	void execute(const GuardCommand& command);
+	void execute(const ScoutCommand& command);
+	// it does this now, or after everything else that it has to do
+	void add_order(EntityId id, const QueuedOrder& order, bool is_queued);
+	bool is_busy(const Entity& entity) const { return entity.order != Order::Idle || !entity.orders.empty(); }
+	void forget_orders(Entity& entity);
+	void begin_order(EntityId id, const QueuedOrder& order);
+	// once it is done with one
+	void go_to_next_order(EntityId id);
+	void interact(EntityId id, EntityId target);
+	void unload(EntityId id, Vec2 target);
+	// where it will be after its queue
+	Vec2 get_last_position(const Entity& entity) const;
+	void go_to_rally_point(EntityId id, EntityId building);
+	void update_guard(EntityId id);
+	void update_scout(EntityId id);
+	void mark_scouted(Player& player, const Entity& entity) const;
+
+	// statistics.cpp
+	void count_loss(const Entity& entity);
+	// that the player has killed or destroyed it
+	void count_kill(PlayerId player, const Entity& victim);
+	void update_statistics();
+
 	// powers.cpp
 	void execute(const PowerCommand& command);
 	void update_powers();
@@ -496,7 +594,7 @@ private:
 	bool is_victim(const Power& power, PlayerId player, const Entity& entity) const;
 	std::vector<EntityId> find_victims(const Power& power, PlayerId player, Vec2 position, Fixed radius) const;
 	void infect(EntityId id, uint32_t power, PlayerId player, uint64_t end);
-	void harm(EntityId id, uint32_t damage);
+	void harm(EntityId id, uint32_t damage, PlayerId player);
 	// of the enemies of the first one
 	bool is_in_sanctuary(PlayerId player, Vec2 position) const;
 
@@ -605,13 +703,17 @@ private:
 	bool has_hangar(PlayerId player) const;
 
 	// movement.cpp
-	void move_group(std::span<const EntityId> group, const NavGrid& nav, uint32_t area, Vec2 target);
+	// where each of them ends up, in the same order
+	std::vector<Vec2> find_places(std::span<const EntityId> group, std::span<const Vec2> starts, const NavGrid& nav, uint32_t area, Vec2 target, const Formation& formation) const;
+	void send_group(std::span<const EntityId> group, std::span<const Vec2> places, const NavGrid& nav, uint32_t area);
 	void move_to(Entity& entity, Vec2 target);
 	void send(Entity& entity, Vec2 destination, std::vector<CellIndex> path);
 	void stop(Entity& entity);
 	std::pair<Vec2, uint32_t> find_waypoint(const Entity& entity, Vec2 position, uint32_t path_position) const;
 	void choose_waypoint(Entity& entity);
 	void find_new_path(Entity& entity);
+	// for those whose way is blocked by something new, or who stand in it
+	void avoid_new_obstacles();
 	void move(Entity& entity);
 	void separate_entities();
 	bool can_stand_at(const Entity& entity, Vec2 position) const;

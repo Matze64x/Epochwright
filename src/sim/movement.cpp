@@ -15,8 +15,6 @@ namespace
 {
 constexpr Fixed half = Fixed::from_ratio(1, 2);
 constexpr Fixed one = Fixed::from_int(1);
-// between the members of a group, in addition to their size
-constexpr Fixed formation_gap = Fixed::from_ratio(3, 10);
 // how close it has to come to a point on the way
 constexpr Fixed waypoint_radius = Fixed::from_ratio(3, 10);
 // how many cells of its path it looks ahead for a shortcut
@@ -37,7 +35,7 @@ Terrain get_terrain(Medium medium)
 
 } // namespace
 
-void World::move_group(std::span<const EntityId> group, const NavGrid& nav, uint32_t area, Vec2 target)
+std::vector<Vec2> World::find_places(std::span<const EntityId> group, std::span<const Vec2> starts, const NavGrid& nav, uint32_t area, Vec2 target, const Formation& formation) const
 {
 	const bool is_flying = area == NavGrid::no_area;
 	CellIndex goal_cell = *nav.find_cell(target);
@@ -47,70 +45,68 @@ void World::move_group(std::span<const EntityId> group, const NavGrid& nav, uint
 		goal_cell = *nav.find_closest_in_area(target, area);
 		target = nav.get_center(goal_cell);
 	}
-
+	if (group.size() == 1) return {target};
 	Vec2 center;
-	Fixed radius;
-	for (const EntityId id : group)
-	{
-		center += entities[id].position;
-		radius = std::max(radius, get_type(entities[id]).radius);
-	}
+	for (const Vec2 start : starts) center += start;
 	const Fixed count = Fixed::from_int(int64_t(group.size()));
 	center = {center.x / count, center.y / count};
 	Vec2 forward = normalize(target - center);
 	if (forward == Vec2()) forward = entities[group[0]].facing;
-	const Fixed spacing = radius * Fixed::from_int(2) + formation_gap;
 
-	std::vector<std::vector<Vec2>> rows;
-	if (group.size() == 1) rows.push_back({target});
-	else if (is_flying)
-	{
-		// nothing is in the way up there
-		const uint32_t column_count = uint32_t(integer_sqrt(group.size() * 2 - 1)) + 1;
-		for (std::size_t i = 0; i < group.size(); i++)
-		{
-			if (i % column_count == 0) rows.emplace_back();
-			const Fixed sideways = spacing * Fixed::from_ratio(int64_t(column_count) - 1 - 2 * int64_t(i % column_count), 2);
-			rows.back().push_back(target - get_left(forward) * sideways - forward * (spacing * Fixed::from_int(int64_t(i / column_count))));
-		}
-	}
-	else rows = make_formation(nav, FormationSettings{.goal = target, .forward = forward, .count = uint32_t(group.size()), .spacing = spacing, .radius = Fixed(), .kind = nav.get_terrain(goal_cell)});
-
-	std::vector<CellIndex> starts(group.size());
-	if (!is_flying)
-	{
-		for (std::size_t i = 0; i < group.size(); i++) starts[i] = *nav.find_closest_in_area(entities[group[i]].position, area);
-		path_search.run(nav, goal_cell, starts);
-	}
-
-	// who is in front goes to the front, and who is on the right to the right, so that they don't cross
+	// Those who fight from close by go to the front, and those who don't fight to the back. Among them, who is in front stays there, and who is
+	// on the right goes to the right, so that they don't cross.
 	struct Member
 	{
 		std::size_t index;
+		uint32_t rank;
 		Fixed ahead;
 		Fixed right;
 	};
+	constexpr Fixed close_range = Fixed::from_int(2);
 	std::vector<Member> members;
 	for (std::size_t i = 0; i < group.size(); i++)
 	{
-		const Vec2 offset = entities[group[i]].position - center;
-		members.push_back({.index = i, .ahead = dot(offset, forward), .right = -dot(offset, get_left(forward))});
+		const EntityType& type = get_type(entities[group[i]]);
+		const Vec2 offset = starts[i] - center;
+		const uint32_t rank = type.is_worker || type.damage == 0 || type.converts ? 2 : type.attack_range > close_range ? 1 : 0;
+		members.push_back({.index = i, .rank = rank, .ahead = dot(offset, forward), .right = -dot(offset, get_left(forward))});
 	}
-	std::ranges::stable_sort(members, std::ranges::greater(), &Member::ahead);
+	std::ranges::stable_sort(members, [](const Member& a, const Member& b) { return a.rank != b.rank ? a.rank < b.rank : a.ahead > b.ahead; });
+	std::vector<Fixed> radii;
+	for (const Member& member : members) radii.push_back(get_type(entities[group[member.index]]).radius);
+	// nothing is in the way up there
+	const FormationSettings settings{.goal = target, .forward = forward, .formation = formation, .kind = is_flying ? Terrain::Land : nav.get_terrain(goal_cell)};
+	const std::vector<std::vector<Vec2>> rows = make_formation(is_flying ? nullptr : &nav, settings, radii);
+	// if there is no place left for some, they come as close as the others let them
+	std::vector<Vec2> places(group.size(), target);
 	std::size_t first = 0;
-	const auto send_member = [&](const Member& member, Vec2 destination)
-	{
-		send(entities[group[member.index]], destination, is_flying ? std::vector<CellIndex>() : path_search.get_path(starts[member.index]));
-	};
 	for (const std::vector<Vec2>& row : rows)
 	{
 		const std::span<Member> row_members = std::span(members).subspan(first, row.size());
 		std::ranges::stable_sort(row_members, std::ranges::greater(), &Member::right);
-		for (std::size_t i = 0; i < row.size(); i++) send_member(row_members[i], row[i]);
+		for (std::size_t i = 0; i < row.size(); i++) places[row_members[i].index] = row[i];
 		first += row.size();
 	}
-	// there was no place left for them, so they come as close as the others let them
-	for (; first < members.size(); first++) send_member(members[first], target);
+	return places;
+}
+
+void World::send_group(std::span<const EntityId> group, std::span<const Vec2> places, const NavGrid& nav, uint32_t area)
+{
+	if (area == NavGrid::no_area)
+	{
+		for (std::size_t i = 0; i < group.size(); i++) send(entities[group[i]], places[i], {});
+		return;
+	}
+	std::vector<CellIndex> starts;
+	for (const EntityId id : group) starts.push_back(*nav.find_closest_in_area(entities[id].position, area));
+	// one search to the middle one of the places, from where all others can be reached
+	Vec2 middle;
+	for (const Vec2 place : places) middle += place;
+	const Fixed count = Fixed::from_int(int64_t(places.size()));
+	middle = {middle.x / count, middle.y / count};
+	const Vec2 goal = *std::ranges::min_element(places, {}, [&](Vec2 place) { return get_length(place - middle); });
+	path_search.run(nav, *nav.find_closest_in_area(goal, area), starts);
+	for (std::size_t i = 0; i < group.size(); i++) send(entities[group[i]], places[i], path_search.get_path(starts[i]));
 }
 
 void World::move_to(Entity& entity, Vec2 target)
@@ -200,11 +196,18 @@ void World::find_new_path(Entity& entity)
 		return;
 	}
 	const std::optional<CellIndex> start = nav.find_closest_of_kind(entity.position, get_terrain(type.medium));
-	const std::optional<CellIndex> goal = nav.find_cell(entity.destination);
-	if (!start || !goal || nav.get_area(*goal) != nav.get_area(*start))
+	if (!start || nav.get_area(*start) == NavGrid::no_area)
 	{
 		stop(entity);
 		return;
+	}
+	std::optional<CellIndex> goal = nav.find_cell(entity.destination);
+	if (!goal || nav.get_area(*goal) != nav.get_area(*start))
+	{
+		// something was built there, so it comes as close as it can
+		goal = nav.find_closest_in_area(entity.destination, nav.get_area(*start));
+		entity.destination = nav.get_center(*goal);
+		if (entity.order == Order::AttackMove) entity.attack_move_destination = entity.destination;
 	}
 	path_search.run(nav, *goal, std::span(&*start, 1));
 	entity.path = path_search.get_path(*start);
@@ -216,9 +219,11 @@ void World::move(Entity& entity)
 {
 	const EntityType& type = get_type(entity);
 	const bool is_last = entity.path_position >= entity.path.size();
+	const bool keeps_pace = entity.pace > Fixed() && (entity.order == Order::Move || entity.order == Order::AttackMove);
+	const Fixed speed = keeps_pace ? std::min(type.speed, entity.pace) : type.speed;
 	Vec2 way = entity.waypoint - entity.position;
 	Fixed distance = get_length(way);
-	if (is_last && distance <= type.speed)
+	if (is_last && distance <= speed)
 	{
 		if (can_stand_at(entity, entity.waypoint)) entity.position = entity.waypoint;
 		stop(entity);
@@ -227,6 +232,8 @@ void World::move(Entity& entity)
 	if (!is_last && distance <= waypoint_radius)
 	{
 		choose_waypoint(entity);
+		// it gets ahead
+		entity.failed_attempts = 0;
 		way = entity.waypoint - entity.position;
 		distance = get_length(way);
 	}
@@ -245,12 +252,40 @@ void World::move(Entity& entity)
 
 	const Vec2 direction = normalize(way);
 	entity.facing = turn(entity.facing, direction, type.turn_rate);
-	const Fixed step = std::min(distance, type.speed * std::max(dot(entity.facing, direction), Fixed()));
+	const Fixed step = std::min(distance, speed * std::max(dot(entity.facing, direction), Fixed()));
 	const Vec2 position = entity.position + direction * step;
 	if (can_stand_at(entity, position)) entity.position = position;
 	// along the obstacle
 	else if (can_stand_at(entity, {position.x, entity.position.y})) entity.position.x = position.x;
 	else if (can_stand_at(entity, {entity.position.x, position.y})) entity.position.y = position.y;
+}
+
+void World::avoid_new_obstacles()
+{
+	for (const EntityId id : movable_entities)
+	{
+		Entity& entity = entities[id];
+		const EntityType& type = get_type(entity);
+		if (!entity.is_on_map() || type.medium == Medium::Air) continue;
+		const NavGrid& nav = get_grid(type);
+		const Terrain kind = get_terrain(type.medium);
+		if (entity.is_moving)
+		{
+			const auto is_blocked = [&](CellIndex cell) { return !nav.is_free(cell); };
+			const std::span<const CellIndex> rest = std::span(entity.path).subspan(std::min<std::size_t>(entity.path_position, entity.path.size()));
+			if (std::ranges::none_of(rest, is_blocked) && nav.has_free_line(entity.position, entity.waypoint, Fixed(), kind)) continue;
+			const uint32_t failed_attempts = entity.failed_attempts;
+			find_new_path(entity);
+			entity.failed_attempts = failed_attempts;
+			continue;
+		}
+		// it doesn't stay inside of a building
+		if (entity.order != Order::Idle || entity.is_frozen || entity.warp_ticks > 0 || nav.is_free(*nav.find_cell(entity.position))) continue;
+		const std::optional<CellIndex> way_out = nav.find_closest_of_kind(entity.position, kind);
+		if (!way_out || nav.get_area(*way_out) == NavGrid::no_area) continue;
+		set_order(entity, Order::Move);
+		send(entity, nav.get_center(*way_out), {});
+	}
 }
 
 // Pushes those apart that stand too close.

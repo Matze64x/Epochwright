@@ -65,8 +65,8 @@ TEST_CASE("a replay leads to the same game")
 	CHECK(!sim::find_difference(setup, replay));
 
 	// The same on every machine and with every compiler. This has to be updated whenever the rules of the simulation change.
-	CHECK(replay.checkpoints[0].hash == 0xf6bcda132945d7ca);
-	CHECK(replay.checkpoints[5].hash == 0x3efa3bd61f873e4b);
+	CHECK(replay.checkpoints[0].hash == 0xb927a7cdbc6d4984);
+	CHECK(replay.checkpoints[5].hash == 0x35844022fc53947d);
 }
 
 TEST_CASE("a replay notices a different game")
@@ -97,7 +97,8 @@ TEST_CASE("a damaged replay is read or rejected, but nothing else happens")
 	replay.ticks.push_back({.index = 200, .commands = {
 		sim::InteractCommand{.player = 1, .entities = {7}, .target = 8}, sim::BuildCommand{.player = 1, .entities = {7, 9}, .tech = 3, .position = at(4, 4)},
 		sim::TrainCommand{.player = 3, .building = 70000, .tech = 5}, sim::CancelCommand{.player = 3, .building = 2}, sim::RallyCommand{.player = 3, .building = 2, .target = at(1, 2)}, sim::UnloadCommand{.player = 1, .entities = {4}, .target = at(3, 1)},
-		sim::ImproveCommand{.player = 1, .type = 4, .stat = 9}, sim::DestroyCommand{.player = 2, .entities = {3, 300}}, sim::LockCommand{.player = 1, .entities = {8}, .is_locked = true}, sim::StanceCommand{.player = 2, .entities = {3}, .stance = sim::Stance::Hold}, sim::ExchangeCommand{.player = 1, .market = 9, .resource = 2, .is_sale = false}, sim::AbilityCommand{.player = 2, .entities = {4, 5}, .target = at(3, 8)}, sim::PowerCommand{.player = 1, .entities = {4}, .power = 3, .target = at(5, 8)}, sim::CheatCommand{.player = 1, .cheat = sim::Cheat::Create, .target = 2, .value = 6, .position = at(2, 9)}
+		sim::ImproveCommand{.player = 1, .type = 4, .stat = 9}, sim::DestroyCommand{.player = 2, .entities = {3, 300}}, sim::LockCommand{.player = 1, .entities = {8}, .is_locked = true}, sim::StanceCommand{.player = 2, .entities = {3}, .stance = sim::Stance::Hold}, sim::ExchangeCommand{.player = 1, .market = 9, .resource = 2, .is_sale = false}, sim::AbilityCommand{.player = 2, .entities = {4, 5}, .target = at(3, 8)}, sim::PowerCommand{.player = 1, .entities = {4}, .power = 3, .target = at(5, 8)}, sim::GuardCommand{.player = 1, .entities = {4}, .target = 3, .is_queued = true}, sim::ScoutCommand{.player = 1, .entities = {4}, .is_queued = true},
+		sim::MoveCommand{.player = 1, .entities = {4}, .target = at(5, 8), .patrols = true, .is_queued = true, .formation = {.spacing = sim::Formation::Spacing::Loose, .shape = sim::Formation::Shape::Wedge, .keeps_pace = true}}, sim::CheatCommand{.player = 1, .cheat = sim::Cheat::Create, .target = 2, .value = 6, .position = at(2, 9)}
 	}});
 	const std::vector<std::byte> valid = sim::write_replay(replay);
 	REQUIRE(sim::read_replay(valid) == replay);

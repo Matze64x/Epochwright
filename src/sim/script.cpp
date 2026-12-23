@@ -620,6 +620,8 @@ void World::change_owner(EntityId id, PlayerId player)
 	entity.hit_points = std::min(entity.hit_points, get_type(entity).hit_points);
 	entity.carried_resource.reset();
 	entity.carried_amount = 0;
+	entity.rally_target.reset();
+	forget_orders(entity);
 	set_order(entity, Order::Idle);
 	const std::vector<EntityId> passengers = entity.passengers;
 	for (const EntityId passenger : passengers) change_owner(passenger, player);
@@ -657,6 +659,7 @@ void World::apply(uint32_t index)
 	case Kind::Freeze:
 		for_subjects([&](Entity& entity, EntityId)
 		{
+			forget_orders(entity);
 			if (get_type(entity).speed > Fixed()) set_order(entity, Order::Idle);
 			entity.is_frozen = true;
 		});
@@ -674,6 +677,7 @@ void World::apply(uint32_t index)
 		for_subjects([&](Entity& entity, EntityId id)
 		{
 			script_state.patrols.erase(id);
+			forget_orders(entity);
 			if (get_type(entity).speed > Fixed()) set_order(entity, Order::Idle);
 		});
 		break;

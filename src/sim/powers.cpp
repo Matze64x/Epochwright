@@ -103,6 +103,7 @@ void World::execute(const PowerCommand& command)
 		return;
 	}
 	Entity& entity = entities[user];
+	forget_orders(entity);
 	set_order(entity, Order::UsePower);
 	entity.used_power = command.power;
 	entity.power_target = target;
@@ -188,7 +189,7 @@ void World::infect(EntityId id, uint32_t power, PlayerId player, uint64_t end)
 	entity.disease_end = end;
 }
 
-void World::harm(EntityId id, uint32_t damage)
+void World::harm(EntityId id, uint32_t damage, PlayerId player)
 {
 	Entity& entity = entities[id];
 	if (!entity.is_on_map() || entity.warp_ticks > 0) return;
@@ -196,6 +197,7 @@ void World::harm(EntityId id, uint32_t damage)
 	if (entity.hit_points <= damage)
 	{
 		entity.hit_points = 0;
+		count_kill(player, entity);
 		remove_entity(id);
 		return;
 	}
@@ -245,7 +247,7 @@ void World::update_powers()
 				if (mix(tick_count, uint64_t(id) << 32 | other) % 100 < power.spread_chance && !is_in_sanctuary(entity.disease_player, neighbor.position)) infections.push_back({.id = other, .power = *entity.disease, .player = entity.disease_player, .end = entity.disease_end});
 			}
 		}
-		harm(id, power.damage);
+		harm(id, power.damage, entity.disease_player);
 	}
 	for (const Infection& infection : infections)
 	{
@@ -279,7 +281,7 @@ void World::strike(Disaster& disaster)
 	const Power& power = rules.powers[disaster.power];
 	for (const EntityId id : find_victims(power, disaster.player, place->position, place->radius))
 	{
-		harm(id, power.damage);
+		harm(id, power.damage, disaster.player);
 		if (power.kind == Power::Kind::Firestorm && entities[id].is_alive && get_type(entities[id]).is_building) entities[id].burning_ticks = std::max(entities[id].burning_ticks, ticks_on_fire);
 	}
 	if (power.speed > Fixed()) find_heading(disaster);

@@ -79,7 +79,9 @@ SkirmishSettings read_unfinished_skirmish(std::string_view name)
 	name.remove_prefix(skirmish_prefix.size());
 	// Difficulty, color and team of each player come after these, later also the kind and the civilization. Without them, everyone has the same
 	// difficulty, and the teams are a usual way.
-	constexpr std::size_t common_count = 12;
+	constexpr std::size_t old_common_count = 12;
+	// with the last epoch
+	constexpr std::size_t common_count = 13;
 	constexpr std::size_t old_values_per_player = 3;
 	constexpr std::size_t values_per_player = 5;
 	// the teams, the fog, the civilizations and the expansion were added later
@@ -100,13 +102,14 @@ SkirmishSettings read_unfinished_skirmish(std::string_view name)
 		name.remove_prefix(1);
 	}
 	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams, has_fog, civilization, version] = std::to_array({values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11]});
-	const uint32_t last_epoch = version == uint32_t(formats::GameVersion::Expansion) ? space_epoch : space_epoch - 1;
-	check(kind < map_kind_names.size() && side_length >= 30 && side_length <= 200 && player_count >= 2 && player_count <= max_player_count && resources < starting_resources.size() && epoch <= last_epoch && version <= uint32_t(formats::GameVersion::Expansion) && difficulty <= 2 && teams < teams_names.size() && (MapKind(kind) != MapKind::Space || epoch == space_epoch));
+	const uint32_t last_known_epoch = version == uint32_t(formats::GameVersion::Expansion) ? space_epoch : space_epoch - 1;
+	check(kind < map_kind_names.size() && side_length >= 30 && side_length <= 200 && player_count >= 2 && player_count <= max_player_count && resources < starting_resources.size() && epoch <= last_known_epoch && version <= uint32_t(formats::GameVersion::Expansion) && difficulty <= 2 && teams < teams_names.size() && (MapKind(kind) != MapKind::Space || epoch == space_epoch));
 	SkirmishSettings settings{
 		.version = formats::GameVersion(version),
 		.map = {.seed = seed, .kind = MapKind(kind), .side_length = side_length, .player_count = player_count},
 		.resources = resources,
 		.epoch = epoch,
+		.last_epoch = last_known_epoch,
 		.players = make_usual_players(ai::Difficulty(difficulty)),
 		.is_demo = is_demo != 0,
 		.has_fog = has_fog != 0,
@@ -115,16 +118,24 @@ SkirmishSettings read_unfinished_skirmish(std::string_view name)
 	set_teams(settings.players, Teams(teams));
 	// that of the first one, once
 	if (civilization > random_civilization) settings.players[0].civilization = civilization;
-	if (count <= common_count)
+	const bool has_players = count > common_count;
+	const std::size_t size = count == old_common_count + old_values_per_player * player_count ? old_values_per_player : values_per_player;
+	const bool has_last_epoch = count == common_count || count == common_count + size * player_count;
+	const std::size_t first_player = has_last_epoch ? common_count : old_common_count;
+	if (has_last_epoch)
+	{
+		settings.last_epoch = values[common_count - 1];
+		check(settings.last_epoch >= epoch && settings.last_epoch <= last_known_epoch);
+	}
+	if (!has_players)
 	{
 		check(count >= min_value_count);
 		return settings;
 	}
-	const std::size_t size = count == common_count + old_values_per_player * player_count ? old_values_per_player : values_per_player;
-	check(count == common_count + size * player_count);
+	check(count == first_player + size * player_count);
 	for (uint32_t i = 0; i < player_count; i++)
 	{
-		const std::span<const uint32_t> player = std::span(values).subspan(common_count + size * i, size);
+		const std::span<const uint32_t> player = std::span(values).subspan(first_player + size * i, size);
 		check(player[0] <= 2 && player[1] < player_color_count && player[2] >= 1 && player[2] <= max_player_count);
 		PlayerSettings& result = settings.players[i];
 		result.difficulty = ai::Difficulty(player[0]);
@@ -149,7 +160,7 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 std::string write_skirmish(const SkirmishSettings& settings)
 {
 	// what follows the epoch and whether it is a demo was once the same for everyone
-	std::string name = std::format("{}{},{},{},{},{},{},0,{},0,{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.is_demo), uint32_t(settings.has_fog), uint32_t(settings.has_civilizations), uint32_t(settings.version));
+	std::string name = std::format("{}{},{},{},{},{},{},0,{},0,{},{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.is_demo), uint32_t(settings.has_fog), uint32_t(settings.has_civilizations), uint32_t(settings.version), std::clamp(settings.last_epoch, settings.epoch, settings.version == formats::GameVersion::Expansion ? space_epoch : space_epoch - 1));
 	for (const PlayerSettings& player : settings.get_active()) name += std::format(",{},{},{},{},{}", uint32_t(player.difficulty), player.color, player.team, uint32_t(player.kind), player.civilization);
 	return name;
 }
@@ -181,6 +192,7 @@ Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules, si
 	Match match;
 	match.name = write_skirmish(settings);
 	match.has_fog = settings.has_fog;
+	match.last_epoch = settings.last_epoch;
 	match.scenario = make_random_map(settings.map);
 	// nature
 	match.players.emplace_back();
@@ -240,6 +252,7 @@ sim::Setup make_setup(const Match& match, const GameRules& rules)
 {
 	sim::Setup setup = make_setup(match.scenario, rules, match.players);
 	setup.script = match.script;
+	setup.rules.last_epoch = match.last_epoch;
 	return setup;
 }
 } // namespace app

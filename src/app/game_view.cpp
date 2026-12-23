@@ -149,6 +149,26 @@ Pointer get_pointer(sim::Order order)
 	}
 }
 
+glm::vec3 get_queued_color(const sim::World& world, const sim::Entity& entity, const sim::QueuedOrder& order)
+{
+	using Kind = sim::QueuedOrder::Kind;
+	switch (order.kind)
+	{
+	case Kind::AttackMove:
+	case Kind::Patrol: return get_order_color(Pointer::AttackMove);
+	case Kind::Unload:
+	case Kind::Guard: return get_order_color(Pointer::Board);
+	case Kind::Interact:
+	{
+		const sim::Entity& target = world.get_entities()[order.target];
+		if (world.can_hurt(entity, target)) return get_order_color(Pointer::Attack);
+		const bool is_building_site = target.player == entity.player && world.get_type(target).is_building && !world.get_type(target).resource;
+		return get_order_color(is_building_site || target.ticks_to_build > 0 ? Pointer::Build : Pointer::Gather);
+	}
+	default: return get_order_color(Pointer::Normal);
+	}
+}
+
 // none for what is behind the camera, which would be mirrored into the window
 std::optional<glm::vec2> to_window(const glm::mat4& view_projection, glm::vec3 position)
 {
@@ -184,6 +204,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	is_net_game(start.net != nullptr),
 	chat(ui),
 	pacer(seconds_per_tick),
+	formation(ui.get_formation()),
 	options(options),
 	saved_games(ui, start.save_directory),
 	selection_model_index(renderer.add_model(make_ring()))
@@ -253,7 +274,8 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	remove_dead_from_selection();
 	if (keys.was_pressed(KeyAction::Menu))
 	{
-		if (building_tech || is_choosing_ability_target) stop_placing();
+		if (building_tech || is_choosing_ability_target || target_order) stop_placing();
+		else if (hud.has_open_group()) hud.close_group();
 		else if (cheats.get_creation()) cheats.stop_creating();
 		else if (saved_games.is_open()) saved_games.close();
 		else if (options.is_open()) options.go_back();
@@ -277,7 +299,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	}
 	run_ticks(seconds);
 	if (mission) mission->animate(get_world(), camera, seconds * float(speed), is_stopped());
-	hovered_order = !is_menu_open && !is_watching() && !building_tech && !is_choosing_ability_target && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, keys.is_down(KeyAction::Add)) : FoundOrder();
+	hovered_order = !is_menu_open && !is_watching() && !building_tech && !is_choosing_ability_target && !target_order && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position) : FoundOrder();
 	fog.animate(seconds);
 	sound_player.update();
 	music_box.set_mood(sounds.get_mood());
@@ -345,15 +367,7 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 				if (!std::ranges::contains(groups[i], id)) groups[i].push_back(id);
 			}
 		}
-		else if (!groups[i].empty())
-		{
-			const bool is_again = last_group == i && elapsed_seconds - last_group_time < double_click_seconds;
-			last_group = i;
-			last_group_time = elapsed_seconds;
-			selection = groups[i];
-			remove_dead_from_selection();
-			if (is_again && !selection.empty()) camera.look_at(to_vec2(get_world().get_entities()[selection[0]].position));
-		}
+		else select_group(i);
 	}
 
 	if (const std::optional<CheatWindow::Creation> creation = cheats.get_creation())
@@ -400,7 +414,24 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 		}
 		return;
 	}
-	if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) selection_start = mouse_position;
+	if (target_order)
+	{
+		if (event_handler.was_key_pressed(vkte::Key::MouseRight) || !can_command())
+		{
+			stop_placing();
+			return;
+		}
+		if (event_handler.was_key_pressed(vkte::Key::MouseLeft))
+		{
+			if (const std::optional<glm::vec2> ground = find_ground(mouse_position))
+			{
+				const std::optional<sim::EntityId> target = target_order == TargetOrder::Guard ? find_guarded(mouse_position) : find_order(mouse_position).target;
+				give_target_order(*ground, target, is_shift_down);
+			}
+			return;
+		}
+	}
+	else if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) selection_start = mouse_position;
 	if (event_handler.was_key_released(vkte::Key::MouseLeft) && selection_start)
 	{
 		select(*selection_start, mouse_position, is_shift_down);
@@ -416,12 +447,14 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 		destruction_start.reset();
 		return;
 	}
-	if (event_handler.was_key_pressed(vkte::Key::MouseRight)) give_order(mouse_position, is_shift_down);
-	if (keys.was_pressed(KeyAction::Unload))
+	if (event_handler.was_key_pressed(vkte::Key::MouseRight))
 	{
-		if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) unload(to_sim(*ground));
+		hud.close_group();
+		give_order(mouse_position, is_shift_down);
 	}
-	if (keys.was_pressed(KeyAction::Ability))
+	// the keys mean other things for buildings and while one is chosen
+	if (!hud.has_open_group() && get_world().get_type(get_world().get_entities()[selection[0]]).speed > sim::Fixed()) give_unit_orders(is_shift_down);
+	if (keys.was_pressed(KeyAction::Ability) && !hud.has_open_group())
 	{
 		if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) use_ability(*ground);
 	}
@@ -433,12 +466,111 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 		destruction_start.reset();
 		pending_commands.push_back(sim::DestroyCommand{.player = get_player(), .entities = selection});
 	}
-	if (keys.was_pressed(KeyAction::Stop)) pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
-	constexpr std::array<std::pair<KeyAction, sim::Stance>, 4> stances{{{KeyAction::Aggressive, sim::Stance::Aggressive}, {KeyAction::Guard, sim::Stance::Guard}, {KeyAction::HoldPosition, sim::Stance::Hold}, {KeyAction::Peaceful, sim::Stance::Peaceful}}};
+	constexpr std::array<std::pair<KeyAction, sim::Stance>, 3> stances{{{KeyAction::Aggressive, sim::Stance::Aggressive}, {KeyAction::Guard, sim::Stance::Guard}, {KeyAction::Peaceful, sim::Stance::Peaceful}}};
 	for (const auto& [action, stance] : stances)
 	{
 		if (keys.was_pressed(action)) pending_commands.push_back(sim::StanceCommand{.player = get_player(), .entities = selection, .stance = stance});
 	}
+}
+
+void GameView::select_group(std::size_t index)
+{
+	if (groups[index].empty()) return;
+	const bool is_again = last_group == index && elapsed_seconds - last_group_time < double_click_seconds;
+	last_group = index;
+	last_group_time = elapsed_seconds;
+	selection = groups[index];
+	remove_dead_from_selection();
+	if (is_again && !selection.empty()) camera.look_at(to_vec2(get_world().get_entities()[selection[0]].position));
+}
+
+// Those that can be given with a key. Citizens have others for buildings.
+void GameView::give_unit_orders(bool is_queued)
+{
+	const sim::World& world = get_world();
+	const sim::EntityType& type = world.get_type(world.get_entities()[selection[0]]);
+	const auto choose = [&](TargetOrder order)
+	{
+		stop_placing();
+		target_order = order;
+	};
+	if (keys.was_pressed(KeyAction::Unload))
+	{
+		if (const std::optional<glm::vec2> ground = find_ground(mouse_position)) unload(to_sim(*ground), is_queued);
+	}
+	if (keys.was_pressed(KeyAction::Move)) choose(TargetOrder::Move);
+	if (keys.was_pressed(KeyAction::Stop))
+	{
+		stop_placing();
+		pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
+	}
+	if (type.is_worker) return;
+	if (keys.was_pressed(KeyAction::Patrol)) choose(TargetOrder::Patrol);
+	if (std::ranges::none_of(selection, [&](sim::EntityId id) { return world.get_type(world.get_entities()[id]).damage > 0; })) return;
+	if (keys.was_pressed(KeyAction::AttackMove)) choose(TargetOrder::AttackMove);
+	if (type.is_plane) return;
+	if (keys.was_pressed(KeyAction::GuardTarget)) choose(TargetOrder::Guard);
+	if (keys.was_pressed(KeyAction::Scout)) give_command(sim::ScoutCommand{.player = get_player(), .entities = selection, .is_queued = is_queued});
+	if (keys.was_pressed(KeyAction::HoldPosition))
+	{
+		pending_commands.push_back(sim::StopCommand{.player = get_player(), .entities = selection});
+		pending_commands.push_back(sim::StanceCommand{.player = get_player(), .entities = selection, .stance = sim::Stance::Hold});
+	}
+}
+
+std::optional<sim::EntityId> GameView::find_guarded(glm::vec2 window_position) const
+{
+	const sim::World& world = get_world();
+	return find_entity_at(window_position, [&](sim::EntityId id)
+	{
+		const sim::Entity& entity = world.get_entities()[id];
+		return entity.player != 0 && world.shares_sight(entity.player, get_player()) && !std::ranges::contains(selection, id);
+	});
+}
+
+void GameView::give_target_order(glm::vec2 ground, std::optional<sim::EntityId> target, bool is_queued)
+{
+	const TargetOrder order = *target_order;
+	// with Shift, more can follow
+	if (!is_queued) stop_placing();
+	const sim::World& world = get_world();
+	const bool is_enemy = target && world.are_enemies(get_player(), world.get_entities()[*target].player);
+	switch (order)
+	{
+	case TargetOrder::Guard:
+		if (!target)
+		{
+			show_message("Click on a unit or building of your team");
+			return;
+		}
+		give_command(sim::GuardCommand{.player = get_player(), .entities = selection, .target = *target, .is_queued = is_queued});
+		confirm(to_vec2(world.get_entities()[*target].position), Pointer::Board);
+		return;
+	case TargetOrder::AttackMove:
+		if (is_enemy)
+		{
+			give_command(sim::InteractCommand{.player = get_player(), .entities = selection, .target = *target, .is_queued = is_queued});
+			confirm(to_vec2(world.get_entities()[*target].position), Pointer::Attack);
+			return;
+		}
+		break;
+	default: break;
+	}
+	give_command(sim::MoveCommand{.player = get_player(), .entities = selection, .target = to_sim(ground), .attacks = order == TargetOrder::AttackMove, .patrols = order == TargetOrder::Patrol, .is_queued = is_queued, .formation = formation});
+	confirm(ground, order == TargetOrder::Move ? Pointer::Normal : Pointer::AttackMove);
+}
+
+std::optional<sim::EntityId> GameView::find_rally_target(glm::vec2 window_position) const
+{
+	const sim::World& world = get_world();
+	return find_entity_at(window_position, [&](sim::EntityId id)
+	{
+		const sim::Entity& entity = world.get_entities()[id];
+		const sim::EntityType& type = world.get_type(entity);
+		if (std::ranges::contains(selection, id)) return false;
+		if (entity.player == get_player()) return type.resource.has_value() || type.capacity > 0 || (type.is_building && (entity.ticks_to_build > 0 || entity.hit_points < type.hit_points));
+		return entity.player == 0 && type.resource.has_value();
+	});
 }
 
 std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId target_id) const
@@ -481,7 +613,7 @@ std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId ta
 		const bool is_storage = is_own_building && entity.carried_amount > 0 && entity.carried_resource && type.accepts[std::size_t(*entity.carried_resource)];
 		if (is_source && !is_storage && !world.has_room_for_worker(target_id, id))
 		{
-			if (!best) best = FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = std::format("Only {} citizens can work there", type.max_workers)};
+			if (!best) best = FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = type.max_workers == 1 ? std::string("Somebody already works there") : std::format("Only {} citizens can work there", type.max_workers)};
 			continue;
 		}
 		if (is_source || is_storage) return FoundOrder{.pointer = Pointer::Gather, .target = target_id, .problem = {}};
@@ -489,25 +621,31 @@ std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId ta
 	return best;
 }
 
-GameView::FoundOrder GameView::find_order(glm::vec2 window_position, bool attacks) const
+GameView::FoundOrder GameView::find_order(glm::vec2 window_position) const
 {
 	const sim::EntityType& type = get_world().get_type(get_world().get_entities()[selection[0]]);
-	if (type.is_building) return {};
+	if (type.is_building)
+	{
+		const std::optional<sim::EntityId> target = find_rally_target(window_position);
+		if (!target) return {};
+		const sim::EntityType& target_type = get_world().get_type(get_world().get_entities()[*target]);
+		return {.pointer = target_type.capacity > 0 ? Pointer::Board : target_type.resource && get_world().get_entities()[*target].ticks_to_build == 0 ? Pointer::Gather : Pointer::Build, .target = target, .problem = {}};
+	}
 	// others may stand in front of it
 	if (const std::optional<sim::EntityId> target = find_entity_at(window_position, [&](sim::EntityId id) { return find_target_order(id).has_value(); })) return *find_target_order(*target);
 	const std::optional<glm::vec2> ground = find_ground(window_position);
 	if (ground && is_landing(*ground)) return {.pointer = Pointer::Unload, .target = {}, .problem = {}};
-	return {.pointer = attacks ? Pointer::AttackMove : Pointer::Normal, .target = {}, .problem = {}};
+	return {.pointer = Pointer::Normal, .target = {}, .problem = {}};
 }
 
-void GameView::give_order(glm::vec2 window_position, bool attacks)
+void GameView::give_order(glm::vec2 window_position, bool is_queued)
 {
 	const std::optional<glm::vec2> ground = find_ground(window_position);
 	if (!ground) return;
-	const FoundOrder order = find_order(window_position, attacks);
-	if (!order.target)
+	const FoundOrder order = find_order(window_position);
+	if (!order.target || get_world().get_type(get_world().get_entities()[selection[0]]).is_building)
 	{
-		give_ground_order(*ground, attacks);
+		give_ground_order(*ground, is_queued, order.target);
 		return;
 	}
 	if (order.pointer == Pointer::Invalid)
@@ -515,7 +653,7 @@ void GameView::give_order(glm::vec2 window_position, bool attacks)
 		show_message(order.problem);
 		return;
 	}
-	give_command(sim::InteractCommand{.player = get_player(), .entities = selection, .target = *order.target});
+	give_command(sim::InteractCommand{.player = get_player(), .entities = selection, .target = *order.target, .is_queued = is_queued});
 	confirm(to_vec2(get_world().get_entities()[*order.target].position), order.pointer);
 }
 
@@ -527,27 +665,28 @@ bool GameView::is_landing(glm::vec2 ground) const
 	return cell && world.get_grid().get_terrain(*cell) == sim::Terrain::Land && world.get_type(world.get_entities()[selection[0]]).medium == sim::Medium::Water && std::ranges::any_of(selection, [&](sim::EntityId id) { return !world.get_entities()[id].passengers.empty() && world.get_type(world.get_entities()[id]).capacity > 0; });
 }
 
-void GameView::give_ground_order(glm::vec2 ground, bool attacks)
+void GameView::give_ground_order(glm::vec2 ground, bool is_queued, std::optional<sim::EntityId> rally_target)
 {
 	const sim::World& world = get_world();
 	const std::span<const sim::Entity> entities = world.get_entities();
 	if (world.get_type(entities[selection[0]]).is_building)
 	{
 		sounds.play_order(world, entities[selection[0]]);
-		for (const sim::EntityId id : selection) pending_commands.push_back(sim::RallyCommand{.player = get_player(), .building = id, .target = to_sim(ground)});
-		confirm(ground, Pointer::Normal);
+		const sim::Vec2 place = rally_target ? entities[*rally_target].position : to_sim(ground);
+		for (const sim::EntityId id : selection) pending_commands.push_back(sim::RallyCommand{.player = get_player(), .building = id, .target = place, .target_entity = rally_target.value_or(sim::no_entity)});
+		confirm(to_vec2(place), rally_target ? hovered_order.pointer : Pointer::Normal);
 		return;
 	}
-	if (is_landing(ground) && unload(to_sim(ground))) return;
-	give_command(sim::MoveCommand{.player = get_player(), .entities = selection, .target = to_sim(ground), .attacks = attacks});
-	confirm(ground, attacks ? Pointer::AttackMove : Pointer::Normal);
+	if (is_landing(ground) && unload(to_sim(ground), is_queued)) return;
+	give_command(sim::MoveCommand{.player = get_player(), .entities = selection, .target = to_sim(ground), .is_queued = is_queued, .formation = formation});
+	confirm(ground, Pointer::Normal);
 }
 
-bool GameView::unload(sim::Vec2 target)
+bool GameView::unload(sim::Vec2 target, bool is_queued)
 {
 	const auto has_passengers = [&](sim::EntityId id) { return !get_world().get_entities()[id].passengers.empty() && get_world().get_type(get_world().get_entities()[id]).capacity > 0; };
 	if (std::ranges::none_of(selection, has_passengers)) return false;
-	give_command(sim::UnloadCommand{.player = get_player(), .entities = selection, .target = target});
+	give_command(sim::UnloadCommand{.player = get_player(), .entities = selection, .target = target, .is_queued = is_queued});
 	confirm(to_vec2(target), Pointer::Unload);
 	return true;
 }
@@ -637,7 +776,7 @@ void GameView::place_wall()
 		count++;
 		if (is_first) sounds.play_order(get_world(), get_world().get_entities()[selection[0]]);
 		is_first = false;
-		pending_commands.push_back(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = place});
+		pending_commands.push_back(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = place, .is_queued = keys.is_down(KeyAction::Add)});
 	}
 	if (count > 0 || places.empty()) return;
 	if (const std::optional<std::string> obstacle = find_obstacle(places.front(), 0)) show_message(*obstacle);
@@ -696,6 +835,7 @@ void GameView::use_power(glm::vec2 target)
 void GameView::stop_placing()
 {
 	building_tech.reset();
+	target_order.reset();
 	is_choosing_ability_target = false;
 	chosen_power.reset();
 	wall_start.reset();
@@ -753,7 +893,7 @@ void GameView::place_building(bool keeps_going)
 		return;
 	}
 	confirm(to_vec2(*place), Pointer::Build);
-	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place, .direction = is_placing_gate() ? find_gate_place()->direction : building_direction});
+	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place, .direction = is_placing_gate() ? find_gate_place()->direction : building_direction, .is_queued = keeps_going});
 	if (!keeps_going) stop_placing();
 }
 
@@ -1374,7 +1514,17 @@ void GameView::add_target_rings()
 		case sim::Order::Attack: if (entity.is_target_automatic || world.get_type(entity).is_building) break; targets[entity.target] = get_order_color(Pointer::Attack); break;
 		case sim::Order::Gather: targets[entity.target] = get_order_color(Pointer::Gather); break;
 		case sim::Order::Build: targets[entity.target] = get_order_color(Pointer::Build); break;
+		case sim::Order::Guard:
 		case sim::Order::Board: targets[entity.target] = get_order_color(Pointer::Board); break;
+		case sim::Order::Scout: if (entity.is_moving) add_place(entity.destination, get_order_color(Pointer::Normal)); break;
+		case sim::Order::UsePower: add_place(entity.power_target, get_order_color(Pointer::Attack)); break;
+		}
+		// and what they do then
+		for (const sim::QueuedOrder& order : entity.get_pending_orders())
+		{
+			const bool has_target = order.kind == sim::QueuedOrder::Kind::Interact || order.kind == sim::QueuedOrder::Kind::Guard;
+			if (has_target) targets.try_emplace(order.target, get_queued_color(world, entity, order));
+			else if (order.kind != sim::QueuedOrder::Kind::Scout) add_place(order.position, get_queued_color(world, entity, order));
 		}
 	}
 	if (hovered_order.target && hovered_order.pointer != Pointer::Invalid) targets[*hovered_order.target] = get_order_color(hovered_order.pointer);
@@ -1393,6 +1543,7 @@ Pointer GameView::find_pointer() const
 		const sim::EntityType& type = get_world().get_rules().types[creation->type];
 		return ground && (!type.is_building || get_world().can_build_at(type, sim::World::align_building(type, to_sim(*ground)))) ? Pointer::Build : Pointer::Invalid;
 	}
+	if (target_order) return target_order == TargetOrder::Move ? Pointer::Normal : target_order != TargetOrder::Guard ? Pointer::AttackMove : find_guarded(mouse_position) ? Pointer::Board : Pointer::Invalid;
 	if (chosen_power)
 	{
 		const std::optional<glm::vec2> ground = find_ground(mouse_position);
@@ -1517,6 +1668,15 @@ void GameView::draw_ways()
 			const float height = get_elevation(entity.type);
 			if (!path->second.empty()) draw_way(entity.is_on_map() ? glm::vec2(get_position(entity)) : to_vec2(path->second.front()), path->second, get_order_color(entity.is_going_home ? Pointer::Board : get_pointer(entity.order)), height, true, height * to_float(entity.altitude));
 			continue;
+		}
+		// what comes afterwards, in straight lines
+		const float queued_height = world.get_type(entity).medium == sim::Medium::Air ? get_elevation(entity.type) : 0.0f;
+		sim::Vec2 last = entity.is_moving ? entity.destination : entity.position;
+		for (const sim::QueuedOrder& order : entity.get_pending_orders())
+		{
+			if (order.kind == sim::QueuedOrder::Kind::Scout) break;
+			draw_way(to_vec2(last), std::span(&order.position, 1), get_queued_color(world, entity, order), queued_height);
+			last = order.position;
 		}
 		if (!entity.is_moving) continue;
 		const auto [way, is_new] = ways.try_emplace(id);
@@ -1854,7 +2014,7 @@ void GameView::draw_overlay()
 	{
 		for (const MissionView::Flare& flare : mission->get_flares()) marks.push_back(flare.position);
 	}
-	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations, .colors = match.colors, .names = mission ? &mission->get_names() : nullptr, .marks = marks, .seconds = elapsed_seconds};
+	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations, .colors = match.colors, .names = mission ? &mission->get_names() : nullptr, .marks = marks, .seconds = elapsed_seconds, .groups = groups, .formation = formation, .target_order = target_order, .ignores_keys = is_menu_open || is_watching() || building_tech.has_value() || is_choosing_ability_target};
 	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
 	for (std::size_t i = 0; i < corners.size(); i++) state.visible_ground[i] = find_ground(corners[i]).value_or(glm::vec2(0.0f));
 	Hud::Actions actions = hud.draw(state);
@@ -1868,7 +2028,23 @@ void GameView::draw_overlay()
 		is_choosing_ability_target = true;
 		chosen_power = actions.wanted_power;
 	}
-	if (actions.camera_target) camera.look_at(*actions.camera_target);
+	if (actions.target_order)
+	{
+		stop_placing();
+		target_order = actions.target_order;
+	}
+	if (actions.formation) formation = *actions.formation;
+	if (actions.group) select_group(*actions.group);
+	if (actions.camera_target && target_order && can_command())
+	{
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && target_order != TargetOrder::Guard)
+		{
+			give_target_order(*actions.camera_target, std::nullopt, keys.is_down(KeyAction::Add));
+			was_order_on_map = true;
+		}
+	}
+	else if (actions.camera_target && !was_order_on_map) camera.look_at(*actions.camera_target);
+	if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) was_order_on_map = false;
 	if (actions.order_target && can_command()) give_ground_order(*actions.order_target, keys.is_down(KeyAction::Add));
 	if (!actions.selected_entities.empty()) selection = actions.selected_entities;
 	if (actions.message) show_message(*actions.message);

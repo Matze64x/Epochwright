@@ -77,6 +77,8 @@ void World::set_order(Entity& entity, Order order, EntityId target)
 	entity.target = target;
 	entity.is_target_automatic = false;
 	entity.guard_position.reset();
+	entity.guarded.reset();
+	entity.pace = Fixed();
 	entity.aim.reset();
 	entity.attack_move_destination.reset();
 	entity.work_ticks = 0;
@@ -139,6 +141,12 @@ void World::update_unit(EntityId id)
 	case Order::UsePower:
 		update_power_use(id);
 		break;
+	case Order::Guard:
+		update_guard(id);
+		break;
+	case Order::Scout:
+		update_scout(id);
+		break;
 	}
 }
 
@@ -154,6 +162,12 @@ bool World::give_up_lost_target(Entity& entity)
 	};
 	const bool is_hostile = !target.is_hidden && (are_enemies(entity.player, target.player) || can_hurt(entity, target));
 	if (target.is_on_map() && is_hostile && !is_too_far()) return false;
+	// it has something else to do
+	if (!entity.is_target_automatic && !entity.get_pending_orders().empty())
+	{
+		set_order(entity, Order::Idle);
+		return true;
+	}
 	if (look_for_enemy(entity, get_look_range(entity))) return true;
 	go_on(entity);
 	return true;
@@ -164,11 +178,20 @@ void World::go_on(Entity& entity)
 {
 	const std::optional<Vec2> guard_position = entity.guard_position;
 	const std::optional<Vec2> destination = guard_position ? guard_position : entity.attack_move_destination;
+	const std::optional<EntityId> guarded = entity.guarded;
+	const Fixed pace = entity.pace;
+	if (guarded)
+	{
+		set_order(entity, Order::Guard, *guarded);
+		entity.guarded = guarded;
+		return;
+	}
 	set_order(entity, Order::Idle);
 	if (!destination || (guard_position && get_length(*guard_position - entity.position) <= guard_tolerance)) return;
 	entity.order = Order::AttackMove;
 	entity.attack_move_destination = destination;
 	entity.guard_position = guard_position;
+	entity.pace = pace;
 	move_to(entity, *destination);
 }
 
@@ -184,7 +207,7 @@ bool World::has_free_hand(const Entity& entity) const
 {
 	const EntityType& type = get_type(entity);
 	if (type.speed == Fixed() || type.is_plane || type.is_animal || (entity.attack_move_destination && !entity.guard_position)) return true;
-	return entity.stance == Stance::Aggressive;
+	return entity.stance == Stance::Aggressive && !entity.guarded;
 }
 
 // whether a unit without an order may attack it
@@ -193,6 +216,7 @@ bool World::fits_stance(const Entity& entity, const Entity& target) const
 	if (has_free_hand(entity)) return true;
 	const EntityType& type = get_type(entity);
 	const Fixed range = type.attack_range + type.radius + get_type(target).radius;
+	if (entity.guarded) return get_distance(entities[*entity.guarded], target) <= guard_range;
 	switch (entity.stance)
 	{
 	case Stance::Hold: return is_in_range(entity, target);
@@ -205,11 +229,15 @@ void World::attack_on_its_own(Entity& entity, EntityId target)
 {
 	const std::optional<Vec2> destination = entity.attack_move_destination;
 	std::optional<Vec2> guard_position = entity.guard_position;
-	if (!guard_position && !has_free_hand(entity) && entity.stance == Stance::Guard) guard_position = entity.position;
+	const std::optional<EntityId> guarded = entity.guarded;
+	const Fixed pace = entity.pace;
+	if (!guard_position && !guarded && !has_free_hand(entity) && entity.stance == Stance::Guard) guard_position = entity.position;
 	set_order(entity, Order::Attack, target);
 	entity.is_target_automatic = true;
 	entity.attack_move_destination = destination;
 	entity.guard_position = guard_position;
+	entity.guarded = guarded;
+	entity.pace = pace;
 }
 
 // by somebody else, for those that shoot farther than they see
@@ -239,7 +267,8 @@ void World::call_for_help(const Entity& victim, EntityId attacker)
 				Entity& entity = entities[id];
 				const EntityType& type = get_type(entity);
 				if (!entity.is_on_map() || entity.player == 0 || players[entity.player].team != players[victim.player].team) continue;
-				if (entity.order != Order::Idle || type.is_worker || type.is_plane || type.converts || !can_hurt(entity, entities[attacker]) || !fits_stance(entity, entities[attacker]) || !can_get_in_range(entity, entities[attacker])) continue;
+				const bool guards_victim = entity.order == Order::Guard && &entities[entity.target] == &victim;
+				if ((entity.order != Order::Idle && !guards_victim) || type.is_worker || type.is_plane || type.converts || !can_hurt(entity, entities[attacker]) || !fits_stance(entity, entities[attacker]) || !can_get_in_range(entity, entities[attacker])) continue;
 				attack_on_its_own(entity, attacker);
 				entity.revenge_ticks = revenge_ticks;
 			}
@@ -309,11 +338,12 @@ void World::update_gathering(Entity& entity)
 		}
 		if (storage && !approach_work(entity, entities[*storage])) return;
 		players[entity.player].resources[std::size_t(kind)] += entity.carried_amount;
+		players[entity.player].statistics.gathered[std::size_t(kind)] += entity.carried_amount;
 		entity.carried_amount = 0;
 		entity.is_returning = false;
 		entity.approach_attempts = 0;
 		stop(entity);
-		if (!has_resource) set_order(entity, Order::Idle);
+		if (!has_resource || !entity.get_pending_orders().empty()) set_order(entity, Order::Idle);
 		return;
 	}
 	if (get_type(*resource).is_animal && !resource->is_carcass && can_hurt(entity, *resource))
@@ -379,6 +409,7 @@ void World::update_construction(EntityId id)
 			const uint32_t before = get_built();
 			building.ticks_to_build = players[building.player].works_fast ? 0 : building.ticks_to_build - 1;
 			building.hit_points = std::min(building.hit_points + get_built() - before, type.hit_points);
+			if (building.ticks_to_build == 0) players[building.player].statistics.buildings_built++;
 		}
 		else
 		{
@@ -392,6 +423,11 @@ void World::update_construction(EntityId id)
 	const bool is_complete = building.is_alive;
 	const Vec2 position = building.position;
 	const EntityId finished = entity.target;
+	if (!entity.get_pending_orders().empty())
+	{
+		set_order(entity, Order::Idle);
+		return;
+	}
 	std::optional<EntityId> next;
 	Fixed closest = search_range;
 	for (const EntityId other_id : buildings)
@@ -412,15 +448,14 @@ void World::update_construction(EntityId id)
 		set_order(entity, Order::Idle);
 		if (!is_complete) return;
 		// next to a new storage there is usually something to bring there
+		std::optional<EntityId> best;
 		for (std::size_t i = 0; i < resource_count; i++)
 		{
 			if (!type.accepts[i]) continue;
-			if (const std::optional<EntityId> resource = find_closest_resource(entity, Resource(i), position))
-			{
-				set_order(entity, Order::Gather, *resource);
-				return;
-			}
+			const std::optional<EntityId> resource = find_closest_resource(entity, Resource(i), position);
+			if (resource && (!best || get_length(entities[*resource].position - position) < get_length(entities[*best].position - position))) best = resource;
 		}
+		if (best) set_order(entity, Order::Gather, *best);
 	}
 }
 
@@ -440,6 +475,7 @@ void World::update_boarding(EntityId id)
 	if (get_distance(entity, transport) > reach && entity.is_moving && (tick_count + id) % ticks_between_boarding_paths != 0) return;
 	if (!approach(entity, transport, boarding_range)) return;
 	const EntityId carrier = entity.target;
+	forget_orders(entity);
 	set_order(entity, Order::Idle);
 	entity.carrier = carrier;
 	transport.passengers.push_back(id);
@@ -474,7 +510,8 @@ void World::update_unloading(EntityId id)
 	const Vec2 target = transport.unload_target;
 	set_order(transport, Order::Idle);
 	if (passengers.empty()) return;
-	move_group(passengers, grid, area, target);
+	const std::vector<Vec2> starts(passengers.size(), grid.get_center(*landing));
+	send_group(passengers, find_places(passengers, starts, grid, area, target, Formation()), grid, area);
 	for (const EntityId passenger : passengers)
 	{
 		if (entities[passenger].order == Order::AttackMove) entities[passenger].attack_move_destination = entities[passenger].destination;
@@ -509,7 +546,11 @@ void World::update_building(EntityId id)
 	if (get_type(entities[id]).hangar_capacity > 0) update_hangar(id);
 	const uint32_t ticks_per_food = get_type(entities[id]).ticks_per_food;
 	uint32_t& food = players[entities[id].player].resources[std::size_t(Resource::Food)];
-	if (ticks_per_food > 0 && (tick_count + id) % ticks_per_food == 0 && entities[id].player != 0 && food < max_resources) food++;
+	if (ticks_per_food > 0 && (tick_count + id) % ticks_per_food == 0 && entities[id].player != 0 && food < max_resources)
+	{
+		food++;
+		players[entities[id].player].statistics.gathered[std::size_t(Resource::Food)]++;
+	}
 	update_production(id);
 }
 
@@ -523,7 +564,11 @@ void World::update_production(EntityId id)
 	if (player.works_fast) entities[id].queue_ticks = ticks;
 	else if (entities[id].queue_ticks < ticks) entities[id].queue_ticks++;
 	if (entities[id].queue_ticks < ticks) return;
-	if (tech.advances_epoch()) player.epoch++;
+	if (tech.advances_epoch())
+	{
+		player.epoch++;
+		player.statistics.epoch_ticks.emplace(player.epoch, tick_count);
+	}
 	else if (tech.research) finish_research(player_id, *tech.research);
 	else if (!tech.type) do_upgrades(player_id, tech);
 	else
@@ -547,6 +592,7 @@ void World::update_production(EntityId id)
 			if (entities[id].passengers.size() >= get_type(entities[id]).hangar_capacity) return;
 			const EntityId plane = add_entity(type_index, player_id, entities[id].position, entities[id].facing);
 			park(plane, id);
+			player.statistics.units_trained++;
 			if (const std::optional<Vec2> rally_point = entities[id].rally_point)
 			{
 				set_order(entities[plane], Order::Move);
@@ -569,13 +615,9 @@ void World::update_production(EntityId id)
 			position = grid.get_center(*cell);
 		}
 		else if (!grid.find_cell(position)) position = building.position;
-		const std::optional<Vec2> rally_point = building.rally_point;
 		const EntityId unit = add_entity(type_index, player_id, position, direction == Vec2() ? Vec2{Fixed::from_int(1), Fixed()} : direction);
-		if (rally_point)
-		{
-			set_order(entities[unit], Order::Move);
-			move_to(entities[unit], *rally_point);
-		}
+		player.statistics.units_trained++;
+		go_to_rally_point(unit, id);
 	}
 	entities[id].queue.erase(entities[id].queue.begin());
 	entities[id].queue_ticks = 0;
@@ -584,7 +626,7 @@ void World::update_production(EntityId id)
 std::optional<EntityId> World::find_enemy(const Entity& entity, Fixed range, bool only_units) const
 {
 	if (get_type(entity).ammunition > 0 && entity.attacks_left == 0) return std::nullopt;
-	if (get_type(entity).is_animal || (!has_free_hand(entity) && entity.stance == Stance::Peaceful)) return std::nullopt;
+	if (get_type(entity).is_animal || (!has_free_hand(entity) && !entity.guarded && entity.stance == Stance::Peaceful)) return std::nullopt;
 	const Fixed sight = get_type(entity).sight_range;
 	const bool needs_help = range > sight && get_type(entity).speed > Fixed();
 	std::optional<EntityId> best;
@@ -774,6 +816,7 @@ void World::hurt(const Entity& attacker, const EntityType& type, EntityId target
 	if (target.hit_points <= taken)
 	{
 		target.hit_points = 0;
+		count_kill(attacker.player, target);
 		if (are_enemies(attacker.player, target.player)) apply_kill(attacker, target);
 		remove_entity(target_id);
 		return;
@@ -791,7 +834,7 @@ void World::hurt(const Entity& attacker, const EntityType& type, EntityId target
 	}
 	if (target_type.speed == Fixed() || target.is_going_home || !can_hurt(target, attacker) || !can_get_in_range(target, attacker)) return;
 	const bool attacks_building = target.order == Order::Attack && target.is_target_automatic && get_type(entities[target.target]).is_building;
-	if (target.order != Order::Idle && target.order != Order::AttackMove && !attacks_building) return;
+	if (target.order != Order::Idle && target.order != Order::AttackMove && target.order != Order::Guard && !attacks_building) return;
 	if (!fits_stance(target, attacker)) return;
 	attack_on_its_own(target, attacker_id);
 	target.revenge_ticks = revenge_ticks;
@@ -973,6 +1016,8 @@ void World::work_on_conversion(Entity& entity)
 	target.queue.clear();
 	target.queue_ticks = 0;
 	target.rally_point.reset();
+	target.rally_target.reset();
+	forget_orders(target);
 	if (is_center)
 	{
 		const std::set<uint32_t> known = players[target.player].research;

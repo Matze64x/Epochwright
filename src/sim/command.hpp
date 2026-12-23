@@ -14,6 +14,40 @@ using EntityId = uint32_t;
 using PlayerId = uint8_t;
 
 // Everything that players do, humans or not, is a command. Those that a player isn't allowed to give are ignored.
+// how a group stands where it is sent
+struct Formation
+{
+	enum class Spacing : uint32_t
+	{
+		Tight,
+		Normal,
+		// so that a single shot doesn't hit many of them
+		Loose
+	};
+	enum class Shape : uint32_t
+	{
+		// twice as wide as deep
+		Box,
+		// few rows
+		Line,
+		// few next to each other
+		Column,
+		// the first ones at its tip
+		Wedge
+	};
+	static constexpr uint32_t spacing_count = 3;
+	static constexpr uint32_t shape_count = 4;
+
+	Spacing spacing = Spacing::Normal;
+	Shape shape = Shape::Box;
+	// everybody goes as fast as the slowest one
+	bool keeps_pace = false;
+
+	bool operator==(const Formation&) const = default;
+};
+
+// Commands that are queued are for when the units are done with everything that they have to do.
+
 struct MoveCommand
 {
 	PlayerId player = 0;
@@ -21,6 +55,10 @@ struct MoveCommand
 	Vec2 target;
 	// attacks enemies on the way
 	bool attacks = false;
+	// the same, but goes back and forth between there and where it was, and other such places that are queued
+	bool patrols = false;
+	bool is_queued = false;
+	Formation formation{};
 
 	bool operator==(const MoveCommand&) const = default;
 };
@@ -39,6 +77,7 @@ struct InteractCommand
 	PlayerId player = 0;
 	std::vector<EntityId> entities;
 	EntityId target = 0;
+	bool is_queued = false;
 
 	bool operator==(const InteractCommand&) const = default;
 };
@@ -54,6 +93,7 @@ struct BuildCommand
 	Vec2 position;
 	// where a gate goes from there, see World::get_gate_cells; of others how it is turned, see World::get_building_facing
 	uint32_t direction = 0;
+	bool is_queued = false;
 
 	bool operator==(const BuildCommand&) const = default;
 };
@@ -68,14 +108,18 @@ struct TrainCommand
 	bool operator==(const TrainCommand&) const = default;
 };
 
-// takes the last one out of the queue again
+// Takes something out of the queue again. If it isn't at the index anymore, that is the last one before it that is the same.
 struct CancelCommand
 {
 	PlayerId player = 0;
 	EntityId building = 0;
+	uint32_t index = 0;
+	uint32_t tech = 0;
 
 	bool operator==(const CancelCommand&) const = default;
 };
+
+constexpr EntityId no_entity = UINT32_MAX;
 
 // where the units of a building go
 struct RallyCommand
@@ -83,6 +127,8 @@ struct RallyCommand
 	PlayerId player = 0;
 	EntityId building = 0;
 	Vec2 target;
+	// what they do something with there, as with an InteractCommand
+	EntityId target_entity = no_entity;
 
 	bool operator==(const RallyCommand&) const = default;
 };
@@ -104,6 +150,7 @@ struct UnloadCommand
 	PlayerId player = 0;
 	std::vector<EntityId> entities;
 	Vec2 target;
+	bool is_queued = false;
 
 	bool operator==(const UnloadCommand&) const = default;
 };
@@ -233,6 +280,27 @@ struct SelectCommand
 	bool operator==(const SelectCommand&) const = default;
 };
 
+// stays close to something of the own team, and attacks who comes close to it
+struct GuardCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	EntityId target = 0;
+	bool is_queued = false;
+
+	bool operator==(const GuardCommand&) const = default;
+};
+
+// goes to all places where nobody of the player has been
+struct ScoutCommand
+{
+	PlayerId player = 0;
+	std::vector<EntityId> entities;
+	bool is_queued = false;
+
+	bool operator==(const ScoutCommand&) const = default;
+};
+
 // replays store the position in this list
-using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand, AbilityCommand, TributeCommand, SelectCommand, PowerCommand>;
+using Command = std::variant<MoveCommand, StopCommand, InteractCommand, BuildCommand, TrainCommand, CancelCommand, RallyCommand, ImproveCommand, UnloadCommand, CheatCommand, DestroyCommand, StanceCommand, LockCommand, ExchangeCommand, AbilityCommand, TributeCommand, SelectCommand, PowerCommand, GuardCommand, ScoutCommand>;
 } // namespace sim

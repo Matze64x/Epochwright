@@ -20,26 +20,54 @@ void World::execute(const MoveCommand& command)
 	// what flies has no area, as it can go everywhere
 	std::map<std::pair<bool, uint32_t>, std::vector<EntityId>> groups;
 	const Vec2 target = clamp_to_map(grid, command.target);
-	for (const EntityId id : select_entities(command.player, command.entities))
+	const std::vector<EntityId> selected = select_entities(command.player, command.entities);
+	Fixed pace;
+	Fixed fastest;
+	for (const EntityId id : selected)
 	{
-		Entity& entity = entities[id];
-		const EntityType& type = get_type(entity);
+		const EntityType& type = get_type(entities[id]);
 		uint32_t area = NavGrid::no_area;
 		if (type.medium != Medium::Air)
 		{
 			const NavGrid& nav = get_grid(type);
-			const std::optional<CellIndex> cell = nav.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+			const std::optional<CellIndex> cell = nav.find_closest_of_kind(entities[id].position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
 			// what was built in this tick has no area yet
 			if (!cell || nav.get_area(*cell) == NavGrid::no_area) continue;
 			area = nav.get_area(*cell);
 		}
-		set_order(entity, command.attacks && type.damage > 0 ? Order::AttackMove : Order::Move);
 		groups[{&get_grid(type) != &grid, area}].push_back(id);
+		if (type.is_plane) continue;
+		pace = pace == Fixed() ? type.speed : std::min(pace, type.speed);
+		fastest = std::max(fastest, type.speed);
 	}
+	if (!command.formation.keeps_pace || pace == fastest) pace = Fixed();
 	for (const auto& [key, group] : groups)
 	{
-		move_group(group, key.first ? *forest_grid : grid, key.second, target);
-		for (const EntityId id : group)
+		const NavGrid& nav = key.first ? *forest_grid : grid;
+		std::vector<Vec2> starts;
+		for (const EntityId id : group) starts.push_back(command.is_queued ? get_last_position(entities[id]) : entities[id].position);
+		const std::vector<Vec2> places = find_places(group, starts, nav, key.second, target, command.formation);
+		std::vector<EntityId> leaving;
+		std::vector<Vec2> their_places;
+		for (std::size_t i = 0; i < group.size(); i++)
+		{
+			Entity& entity = entities[group[i]];
+			const bool attacks = (command.attacks || command.patrols) && get_type(entity).damage > 0;
+			const QueuedOrder::Kind kind = command.patrols ? QueuedOrder::Kind::Patrol : attacks ? QueuedOrder::Kind::AttackMove : QueuedOrder::Kind::Move;
+			if (command.patrols || (command.is_queued && is_busy(entity)))
+			{
+				add_order(group[i], {.kind = kind, .position = places[i], .pace = pace}, command.is_queued);
+				continue;
+			}
+			forget_orders(entity);
+			set_order(entity, attacks ? Order::AttackMove : Order::Move);
+			entity.pace = pace;
+			leaving.push_back(group[i]);
+			their_places.push_back(places[i]);
+		}
+		// they find their ways together
+		if (!leaving.empty()) send_group(leaving, their_places, nav, key.second);
+		for (const EntityId id : leaving)
 		{
 			if (entities[id].order == Order::AttackMove) entities[id].attack_move_destination = entities[id].destination;
 		}
@@ -48,48 +76,17 @@ void World::execute(const MoveCommand& command)
 
 void World::execute(const StopCommand& command)
 {
-	for (const EntityId id : select_entities(command.player, command.entities)) set_order(entities[id], Order::Idle);
+	for (const EntityId id : select_entities(command.player, command.entities))
+	{
+		forget_orders(entities[id]);
+		set_order(entities[id], Order::Idle);
+	}
 }
 
 void World::execute(const InteractCommand& command)
 {
 	if (command.target >= entities.size() || !entities[command.target].is_on_map()) return;
-	Entity& target = entities[command.target];
-	const EntityType& target_type = get_type(target);
-	for (const EntityId id : select_entities(command.player, command.entities))
-	{
-		Entity& entity = entities[id];
-		const EntityType& type = get_type(entity);
-		if (can_attack(entity, target)) set_order(entity, Order::Attack, command.target);
-		else if (!type.is_worker && can_hurt(entity, target)) set_order(entity, Order::Attack, command.target);
-		else if (target_type.capacity > 0 && target.player == command.player && type.medium == Medium::Land)
-		{
-			if (target.passengers.size() >= target_type.capacity) continue;
-			set_order(entity, Order::Board, command.target);
-			// ships come to the coast
-			if (target.order != Order::Idle || target.is_frozen || target.warp_ticks > 0) continue;
-			set_order(target, Order::Move);
-			move_to(target, entity.position);
-		}
-		else if (type.is_plane)
-		{
-			if (is_in_hangar(entity) || !is_hangar_for(entity, command.target)) continue;
-			set_order(entity, Order::Idle);
-			entity.is_going_home = true;
-			entity.home = command.target;
-		}
-		else if (!type.is_worker) continue;
-		else if (target.player == command.player && target_type.is_building && (target.ticks_to_build > 0 || target.hit_points < target_type.hit_points)) set_order(entity, Order::Build, command.target);
-		else if (target_type.resource && (target_type.medium == Medium::Water) == (type.medium == Medium::Water) && (target.player == 0 || target.player == command.player)) start_gathering(id, command.target);
-		else if (target.player == command.player && entity.carried_resource && entity.carried_amount > 0 && target_type.accepts[std::size_t(*entity.carried_resource)])
-		{
-			// afterwards it goes on with what it did
-			if (entity.order != Order::Gather) set_order(entity, Order::Gather, command.target);
-			entity.approach_attempts = 0;
-			entity.is_returning = true;
-			stop(entity);
-		}
-	}
+	for (const EntityId id : select_entities(command.player, command.entities)) add_order(id, {.kind = QueuedOrder::Kind::Interact, .position = entities[command.target].position, .target = command.target}, command.is_queued);
 }
 
 void World::execute(const UnloadCommand& command)
@@ -97,12 +94,8 @@ void World::execute(const UnloadCommand& command)
 	const Vec2 target = clamp_to_map(grid, command.target);
 	for (const EntityId id : select_entities(command.player, command.entities))
 	{
-		Entity& entity = entities[id];
-		if (entity.passengers.empty() || get_type(entity).hangar_capacity > 0) continue;
-		set_order(entity, Order::Unload);
-		entity.unload_target = target;
-		const std::optional<CellIndex> landing = grid.find_closest_of_kind(target, Terrain::Land);
-		if (landing) move_to(entity, grid.get_center(*landing));
+		const bool can_unload = !entities[id].passengers.empty() && get_type(entities[id]).hangar_capacity == 0;
+		if (can_unload) add_order(id, {.kind = QueuedOrder::Kind::Unload, .position = target}, command.is_queued);
 	}
 }
 
@@ -124,7 +117,7 @@ void World::execute(const BuildCommand& command)
 	entities[id].ticks_to_build = entities[id].total_ticks_to_build;
 	entities[id].hit_points = 1;
 	update_gate(id);
-	for (const EntityId worker : workers) set_order(entities[worker], Order::Build, id);
+	for (const EntityId worker : workers) add_order(worker, {.kind = QueuedOrder::Kind::Interact, .position = position, .target = id}, command.is_queued);
 }
 
 void World::execute(const TrainCommand& command)
@@ -185,15 +178,24 @@ void World::execute(const CancelCommand& command)
 	}
 	Entity* const building = find_building(command.player, command.building);
 	if (!building || building->queue.empty()) return;
-	const Resources costs = get_costs(command.player, rules.techs[building->queue.back()]);
+	std::vector<uint32_t>& queue = building->queue;
+	// something may have been finished meanwhile
+	std::size_t index = std::min<std::size_t>(command.index, queue.size() - 1);
+	while (index > 0 && queue[index] != command.tech) index--;
+	if (queue[index] != command.tech) return;
+	const Resources costs = get_costs(command.player, rules.techs[queue[index]]);
 	for (std::size_t i = 0; i < resource_count; i++) players[command.player].resources[i] += costs[i];
-	building->queue.pop_back();
-	if (building->queue.empty()) building->queue_ticks = 0;
+	queue.erase(queue.begin() + std::ptrdiff_t(index));
+	if (index == 0) building->queue_ticks = 0;
 }
 
 void World::execute(const RallyCommand& command)
 {
-	if (Entity* const building = find_building(command.player, command.building)) building->rally_point = clamp_to_map(grid, command.target);
+	Entity* const building = find_building(command.player, command.building);
+	if (!building) return;
+	building->rally_point = clamp_to_map(grid, command.target);
+	building->rally_target.reset();
+	if (command.target_entity < entities.size() && entities[command.target_entity].is_on_map() && command.target_entity != command.building) building->rally_target = command.target_entity;
 }
 
 std::vector<EntityId> World::select_entities(PlayerId player, std::span<const EntityId> ids) const
@@ -255,8 +257,9 @@ void World::execute(const CheatCommand& command)
 	case Cheat::NextEpoch:
 	{
 		const auto is_epoch = [&](uint32_t tech) { return rules.techs[tech].advances_epoch(); };
-		if (std::ranges::none_of(rules.techs, [&](const Tech& tech) { return tech.advances_epoch() && tech.first_epoch <= target.epoch && target.epoch <= tech.last_epoch; })) return;
+		if (target.epoch >= rules.last_epoch || std::ranges::none_of(rules.techs, [&](const Tech& tech) { return tech.advances_epoch() && tech.first_epoch <= target.epoch && target.epoch <= tech.last_epoch; })) return;
 		target.epoch++;
+		target.statistics.epoch_ticks.emplace(target.epoch, tick_count);
 		// it would lead to the one after that
 		for (const EntityId id : buildings)
 		{
@@ -349,6 +352,7 @@ void World::draft(EntityId id)
 	const uint32_t new_index = get_current_type(entity.player, get_type(entity).skills.ability_type);
 	const EntityType& old_type = get_type(entity);
 	const EntityType& new_type = get_type(entity.player, new_index);
+	forget_orders(entity);
 	set_order(entity, Order::Idle);
 	players[entity.player].population += new_type.population - old_type.population;
 	entity.hit_points = std::max(uint32_t(uint64_t(entity.hit_points) * new_type.hit_points / std::max(old_type.hit_points, 1u)), 1u);
@@ -394,6 +398,7 @@ bool World::teleport(EntityId id, Vec2 target, Fixed range, uint32_t max_count)
 	for (std::size_t i = 0; i < std::min(places.size(), passengers.size()); i++)
 	{
 		Entity& entity = entities[passengers[i]];
+		forget_orders(entity);
 		set_order(entity, Order::Idle);
 		entity.position = places[i];
 		entity.previous_position = places[i];
@@ -446,6 +451,7 @@ void World::execute(const AbilityCommand& command)
 			entity.ability_ticks = 30 * ticks_per_second;
 			break;
 		case Ability::DropTroops:
+			forget_orders(entity);
 			set_order(entity, Order::Unload);
 			entity.unload_target = target;
 			entity.destination = target;

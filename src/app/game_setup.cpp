@@ -166,6 +166,9 @@ sim::EntityType make_type(const formats::ObjectEntry& object)
 		type.resource = sim::Resource::Wood;
 		type.resource_amount = 400;
 	}
+	// birds are only for the eye
+	if (medium == sim::Medium::Air) type.resource.reset();
+	type.is_animal = speed > sim::Fixed() && type.resource && medium == sim::Medium::Land;
 	// one for each of its cells
 	if (is_building && type.resource) type.max_workers = object.tile_count * object.tile_count;
 	if (object.flight_seconds > 0 && (object.ai_script_name == "Air" || object.ai_script_name == "Bomber"))

@@ -147,6 +147,8 @@ private:
 	std::map<std::size_t, float> turret_angles;
 	// and gates are opened
 	std::map<std::size_t, float> door_depths;
+	// how long animals have been dead
+	std::map<std::size_t, float> carcass_ages;
 	// per cell, whether a wall, gate or tower is there
 	std::vector<bool> wall_cells;
 	std::optional<glm::vec2> wall_start;

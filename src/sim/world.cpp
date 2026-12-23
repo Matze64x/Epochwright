@@ -37,7 +37,7 @@ uint64_t hash_setup(const Setup& setup)
 		for (const bool value : type.accepts) hash.add(value);
 		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
 		hash.add(type.improvement ? uint64_t(*type.improvement) + 1 : 0);
-		for (const bool value : {type.converts, type.is_house, type.is_gate, type.is_wonder, type.is_plane, type.fires_on_the_move}) hash.add(value);
+		for (const bool value : {type.converts, type.is_house, type.is_gate, type.is_wonder, type.is_plane, type.fires_on_the_move, type.is_animal}) hash.add(value);
 		for (const uint32_t value : {type.flight_ticks, type.hangar_capacity})
 		{
 			if (value > 0) hash.add(value);
@@ -557,6 +557,7 @@ uint64_t World::get_hash() const
 		hash.add(entity.is_returning);
 		hash.add(entity.work_ticks);
 		hash.add(entity.resource_left);
+		if (entity.is_carcass) hash.add(true);
 		hash.add(entity.ticks_to_build);
 		hash.add(entity.queue.size());
 		for (const uint32_t tech : entity.queue) hash.add(tech);

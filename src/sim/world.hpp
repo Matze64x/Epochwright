@@ -108,6 +108,8 @@ struct Entity
 	uint32_t work_ticks = 0;
 	// what workers can still get from it
 	uint32_t resource_left = 0;
+	// an animal that was killed
+	bool is_carcass = false;
 
 	// how many more ticks a worker needs to complete the building
 	uint32_t ticks_to_build = 0;
@@ -239,7 +241,10 @@ public:
 	// whether there is a way on its kind of terrain, or through the air, to a place next to the target
 	bool can_reach(const Entity& entity, const Entity& target) const;
 	// or convert, for those who do
+	// what it does on its own as well
 	bool can_attack(const Entity& attacker, const Entity& target) const;
+	// animals too, which only fight back
+	bool can_hurt(const Entity& attacker, const Entity& target) const;
 	std::span<const Shot> get_shots() const { return shots; }
 	// whether one more could work there, or this one does already
 	bool has_room_for_worker(EntityId target, EntityId worker) const;

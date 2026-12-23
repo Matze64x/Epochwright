@@ -129,7 +129,8 @@ bool World::give_up_lost_target(Entity& entity)
 		if (!has_free_hand(entity)) return !fits_stance(entity, target);
 		return entity.revenge_ticks == 0 && get_distance(entity, target) > get_look_range(entity) + Fixed::from_int(3);
 	};
-	if (target.is_on_map() && are_enemies(entity.player, target.player) && !is_too_far()) return false;
+	const bool is_hostile = are_enemies(entity.player, target.player) || can_hurt(entity, target);
+	if (target.is_on_map() && is_hostile && !is_too_far()) return false;
 	if (look_for_enemy(entity, get_look_range(entity))) return true;
 	go_on(entity);
 	return true;
@@ -159,7 +160,7 @@ Fixed World::get_look_range(const Entity& entity) const
 bool World::has_free_hand(const Entity& entity) const
 {
 	const EntityType& type = get_type(entity);
-	if (type.speed == Fixed() || type.is_plane || (entity.attack_move_destination && !entity.guard_position)) return true;
+	if (type.speed == Fixed() || type.is_plane || type.is_animal || (entity.attack_move_destination && !entity.guard_position)) return true;
 	return entity.stance == Stance::Aggressive;
 }
 
@@ -215,7 +216,7 @@ void World::call_for_help(const Entity& victim, EntityId attacker)
 				Entity& entity = entities[id];
 				const EntityType& type = get_type(entity);
 				if (!entity.is_on_map() || entity.player == 0 || players[entity.player].team != players[victim.player].team) continue;
-				if (entity.order != Order::Idle || type.is_worker || type.is_plane || type.converts || !can_attack(entity, entities[attacker]) || !fits_stance(entity, entities[attacker]) || !can_get_in_range(entity, entities[attacker])) continue;
+				if (entity.order != Order::Idle || type.is_worker || type.is_plane || type.converts || !can_hurt(entity, entities[attacker]) || !fits_stance(entity, entities[attacker]) || !can_get_in_range(entity, entities[attacker])) continue;
 				attack_on_its_own(entity, attacker);
 				entity.revenge_ticks = revenge_ticks;
 			}
@@ -290,6 +291,14 @@ void World::update_gathering(Entity& entity)
 		entity.approach_attempts = 0;
 		stop(entity);
 		if (!has_resource) set_order(entity, Order::Idle);
+		return;
+	}
+	if (get_type(*resource).is_animal && !resource->is_carcass && can_hurt(entity, *resource))
+	{
+		if (!approach(entity, *resource, get_type(entity).attack_range)) return;
+		const Vec2 way = normalize(resource->position - entity.position);
+		if (way != Vec2()) entity.facing = way;
+		if (entity.ticks_until_attack == 0) strike(entity, entity.target);
 		return;
 	}
 	if (!approach_work(entity, *resource)) return;
@@ -535,7 +544,7 @@ void World::update_production(EntityId id)
 std::optional<EntityId> World::find_enemy(const Entity& entity, Fixed range, bool only_units) const
 {
 	if (get_type(entity).ammunition > 0 && entity.attacks_left == 0) return std::nullopt;
-	if (!has_free_hand(entity) && entity.stance == Stance::Peaceful) return std::nullopt;
+	if (get_type(entity).is_animal || (!has_free_hand(entity) && entity.stance == Stance::Peaceful)) return std::nullopt;
 	const Fixed sight = get_type(entity).sight_range;
 	const bool needs_help = range > sight && get_type(entity).speed > Fixed();
 	std::optional<EntityId> best;
@@ -598,6 +607,20 @@ bool World::can_attack(const Entity& attacker, const Entity& target) const
 	return type.attack_class >= percentages.size() || percentages[type.attack_class] > 0;
 }
 
+bool World::can_hurt(const Entity& attacker, const Entity& target) const
+{
+	if (can_attack(attacker, target)) return true;
+	const EntityType& type = get_type(attacker);
+	const EntityType& target_type = get_type(target);
+	if (!target.is_on_map() || type.damage == 0 || type.converts || attacker.is_carcass || target.is_carcass) return false;
+	const bool is_hunt = attacker.player != 0 && target_type.is_animal;
+	const bool is_defense = type.is_animal && target.player != 0 && !target_type.is_animal;
+	if (!is_hunt && !is_defense) return false;
+	if (target_type.family >= rules.family_percentages.size()) return true;
+	const std::vector<uint32_t>& percentages = rules.family_percentages[target_type.family];
+	return type.attack_class >= percentages.size() || percentages[type.attack_class] > 0;
+}
+
 void World::strike(Entity& attacker, EntityId target_id)
 {
 	const EntityType& type = get_type(attacker);
@@ -634,7 +657,7 @@ void World::land(const Shot& shot)
 	const EntityType& type = get_type(attacker);
 	if (!shot.hits_place)
 	{
-		if (can_attack(attacker, entities[shot.target])) hurt(attacker, shot.target);
+		if (can_hurt(attacker, entities[shot.target])) hurt(attacker, shot.target);
 		return;
 	}
 	std::vector<EntityId> hit;
@@ -678,6 +701,14 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 	const uint32_t damage = uint32_t(full_damage);
 	const uint32_t armor = std::min(target_type.armor[type.weapon], damage - damage / min_damage_divisor);
 	const uint32_t taken = std::max(damage - armor, 1u);
+	if (target.hit_points <= taken && target_type.is_animal)
+	{
+		// it stays there until everything is taken
+		set_order(target, Order::Idle);
+		target.is_carcass = true;
+		target.hit_points = target_type.hit_points;
+		return;
+	}
 	if (target.hit_points <= taken)
 	{
 		target.hit_points = 0;
@@ -693,7 +724,7 @@ void World::hurt(const Entity& attacker, EntityId target_id)
 		target.next_alarm_tick = tick_count + ticks_between_alarms;
 		call_for_help(target, attacker_id);
 	}
-	if (target_type.speed == Fixed() || target.is_going_home || !can_attack(target, attacker) || !can_get_in_range(target, attacker)) return;
+	if (target_type.speed == Fixed() || target.is_going_home || !can_hurt(target, attacker) || !can_get_in_range(target, attacker)) return;
 	const bool attacks_building = target.order == Order::Attack && target.is_target_automatic && get_type(entities[target.target]).is_building;
 	if (target.order != Order::Idle && target.order != Order::AttackMove && !attacks_building) return;
 	if (!fits_stance(target, attacker)) return;

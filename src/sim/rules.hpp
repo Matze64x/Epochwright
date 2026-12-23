@@ -168,6 +168,8 @@ struct EntityType
 	// what workers get from it, and how much there is; 0 is endless
 	std::optional<Resource> resource;
 	uint32_t resource_amount = 0;
+	// has to be killed before workers get anything from it
+	bool is_animal = false;
 	// how many can work there at once; 0 for any number
 	uint32_t max_workers = 0;
 	// what workers can bring to it

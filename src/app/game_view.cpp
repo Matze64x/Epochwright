@@ -405,6 +405,7 @@ std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId ta
 			best = FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = "It is full"};
 		}
 		if (own_type.is_plane && target.player == player && type.hangar_capacity > 0 && target.ticks_to_build == 0) return FoundOrder{.pointer = Pointer::Board, .target = target_id, .problem = {}};
+		if (!own_type.is_worker && world.can_hurt(entity, target)) return FoundOrder{.pointer = Pointer::Attack, .target = target_id, .problem = {}};
 		if (!own_type.is_worker) continue;
 		const bool is_own_building = target.player == player && type.is_building;
 		if (is_own_building && (target.ticks_to_build > 0 || target.hit_points < type.hit_points)) return FoundOrder{.pointer = Pointer::Build, .target = target_id, .problem = {}};
@@ -757,6 +758,7 @@ GameView::Activity GameView::get_activity(const sim::Entity& entity, std::size_t
 	case sim::Order::Attack: return {.action = Action::Attack, .look = hunting_look};
 	case sim::Order::Build: return {.action = Action::Build, .look = building_look};
 	case sim::Order::Gather:
+		if (const sim::Entity& source = get_world().get_entities()[entity.target]; get_world().get_type(source).is_animal && !source.is_carcass) return {.action = Action::Attack, .look = hunting_look};
 		if (!entity.carried_resource) break;
 		if (*entity.carried_resource == sim::Resource::Wood) return {.action = Action::Chop, .look = chopping_look};
 		if (*entity.carried_resource != sim::Resource::Food) return {.action = Action::Mine, .look = mining_look};
@@ -777,6 +779,20 @@ void GameView::animate(const sim::Entity& entity, std::size_t id, const formats:
 		if (graphics.look.model_path.starts_with(plant_prefix)) Animator::sway(id, elapsed_seconds, instance);
 		return;
 	}
+	if (entity.is_carcass)
+	{
+		float& age = carcass_ages[id];
+		age += seconds;
+		if (has(Action::Death)) Animator::animate_death(graphics, age, instance);
+		else
+		{
+			// falls on its side
+			constexpr float fall_seconds = 0.6f;
+			const float part = std::min(age / fall_seconds, 1.0f);
+			instance.transform = glm::rotate(instance.transform, glm::radians(88.0f) * part * part, glm::vec3(0.0f, 1.0f, 0.0f));
+		}
+		return;
+	}
 	if (entity.is_moving)
 	{
 		// slower if something is in its way
@@ -794,7 +810,7 @@ void GameView::animate(const sim::Entity& entity, std::size_t id, const formats:
 	{
 		const float seconds_until = std::max(float(entity.ticks_until_attack) * seconds_per_tick - tick_seconds, 0.0f);
 		const Animator::AttackTimes times{.seconds_until = seconds_until, .seconds_since = std::max(float(type.ticks_between_attacks) * seconds_per_tick - seconds_until, 0.0f)};
-		if (entity.order == sim::Order::Attack || (action == Action::Idle && !type.is_worker && Animator::is_ending_attack(graphics, times)))
+		if (entity.order == sim::Order::Attack || action == Action::Attack || (action == Action::Idle && !type.is_worker && Animator::is_ending_attack(graphics, times)))
 		{
 			Animator::animate_attack(graphics, times, instance);
 			return;

@@ -65,6 +65,7 @@ void World::execute(const InteractCommand& command)
 		Entity& entity = entities[id];
 		const EntityType& type = get_type(entity);
 		if (can_attack(entity, target)) set_order(entity, Order::Attack, command.target);
+		else if (!type.is_worker && can_hurt(entity, target)) set_order(entity, Order::Attack, command.target);
 		else if (target_type.capacity > 0 && target.player == command.player && type.medium == Medium::Land)
 		{
 			if (target.passengers.size() >= target_type.capacity) continue;

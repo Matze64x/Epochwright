@@ -355,10 +355,10 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 		list->AddText(ImVec2(x, y), color, text.c_str());
 		y += ImGui::GetTextLineHeight() + 5.0f * scale;
 	};
-	add_line(get_type_name(entity.type), text_color);
+	add_line(get_type_name(entity.type) + (entity.is_carcass ? " (killed)" : ""), text_color);
 	// how it is doing isn't known
 	if (!state.fog.is_seen_now(entity)) return;
-	if (type.hit_points > 0)
+	if (type.hit_points > 0 && !entity.is_carcass)
 	{
 		draw_bar(list, ImVec2(x, y), ImVec2(220.0f * scale, 14.0f * scale), float(entity.hit_points) / float(type.hit_points), IM_COL32(70, 200, 60, 255));
 		y += 18.0f * scale;

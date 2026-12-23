@@ -389,3 +389,43 @@ TEST_CASE("players can destroy what is theirs")
 	// it wasn't built yet
 	CHECK(get_amount(world, Resource::Wood) == 60);
 }
+
+TEST_CASE("animals are killed before they are taken apart")
+{
+	sim::Setup setup = make_town();
+	setup.rules.types[worker].damage = 5;
+	setup.rules.types[worker].hit_points = 60;
+	setup.rules.types[worker].attack_range = Fixed::from_int(2);
+	setup.rules.types[worker].ticks_between_attacks = 20;
+	for (auto& row : setup.rules.weapon_percentages) row.fill(100);
+	sim::EntityType tiger_type = walker_type;
+	tiger_type.is_animal = true;
+	tiger_type.hit_points = 12;
+	tiger_type.damage = 4;
+	tiger_type.attack_range = Fixed::from_ratio(1, 2);
+	tiger_type.ticks_between_attacks = 20;
+	tiger_type.sight_range = Fixed::from_int(6);
+	tiger_type.resource = Resource::Food;
+	tiger_type.resource_amount = 20;
+	const uint32_t tiger = uint32_t(setup.rules.types.size());
+	setup.rules.types.push_back(tiger_type);
+	const EntityId hunter = add_entity(setup, worker, at(14, 10));
+	const EntityId animal = add_entity(setup, tiger, at(20, 10), 0);
+	World world(setup);
+	// it doesn't start
+	run(world, {}, 100);
+	CHECK(world.get_entities()[hunter].hit_points == 60);
+	CHECK(world.get_entities()[animal].order == sim::Order::Idle);
+
+	run(world, {sim::InteractCommand{.player = 1, .entities = {hunter}, .target = animal}}, 65);
+	CHECK(!world.get_entities()[animal].is_carcass);
+	CHECK(world.get_entities()[hunter].carried_amount == 0);
+	run(world, {}, 60);
+	CHECK(world.get_entities()[animal].is_carcass);
+	// but it defended itself
+	CHECK(world.get_entities()[hunter].hit_points < 60);
+	const uint32_t food = get_amount(world, Resource::Food);
+	run(world, {}, 1500);
+	CHECK(!world.get_entities()[animal].is_alive);
+	CHECK(get_amount(world, Resource::Food) == food + 20);
+}

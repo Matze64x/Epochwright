@@ -16,9 +16,38 @@ namespace app
 {
 namespace
 {
-// for titles and buttons, and one that reads well when it is small
-constexpr std::array<const char*, 3> title_font_paths{"C:/Windows/Fonts/georgiab.ttf", "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"};
-constexpr std::array<const char*, 4> text_font_paths{"C:/Windows/Fonts/seguisb.ttf", "C:/Windows/Fonts/segoeuib.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"};
+// for titles and buttons, and one that reads well when it is small; on Linux, every distribution has its own directories
+constexpr std::array<const char*, 13> title_font_paths{
+	"C:/Windows/Fonts/georgiab.ttf",
+	"/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf",
+	"/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+	"/usr/share/fonts/dejavu-serif-fonts/DejaVuSerif-Bold.ttf",
+	"/usr/share/fonts/truetype/DejaVuSerif-Bold.ttf",
+	"/usr/share/fonts/noto/NotoSerif-Bold.ttf",
+	"/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
+	"/usr/share/fonts/google-noto/NotoSerif-Bold.ttf",
+	"/usr/share/fonts/truetype/NotoSerif-Bold.ttf",
+	"/usr/share/fonts/liberation/LiberationSerif-Bold.ttf",
+	"/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+	"/usr/share/fonts/liberation-serif-fonts/LiberationSerif-Bold.ttf",
+	"/usr/share/fonts/truetype/LiberationSerif-Bold.ttf"
+};
+constexpr std::array<const char*, 14> text_font_paths{
+	"C:/Windows/Fonts/seguisb.ttf",
+	"C:/Windows/Fonts/segoeuib.ttf",
+	"/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+	"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+	"/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+	"/usr/share/fonts/truetype/DejaVuSans-Bold.ttf",
+	"/usr/share/fonts/noto/NotoSans-Bold.ttf",
+	"/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+	"/usr/share/fonts/google-noto/NotoSans-Bold.ttf",
+	"/usr/share/fonts/truetype/NotoSans-Bold.ttf",
+	"/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+	"/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+	"/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf",
+	"/usr/share/fonts/truetype/LiberationSans-Bold.ttf"
+};
 // Georgia's digits go below the line, so that a 0 looks like an o
 constexpr std::array<const char*, 1> title_digit_paths{"C:/Windows/Fonts/cambriab.ttf"};
 // the letters of all languages of the game that these fonts have, and dashes, quotation marks and the like

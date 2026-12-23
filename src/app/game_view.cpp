@@ -143,9 +143,12 @@ Pointer get_pointer(sim::Order order)
 	}
 }
 
-glm::vec2 to_window(const glm::mat4& view_projection, glm::vec3 position)
+// none for what is behind the camera, which would be mirrored into the window
+std::optional<glm::vec2> to_window(const glm::mat4& view_projection, glm::vec3 position)
 {
+	constexpr float min_distance = 0.1f;
 	const glm::vec4 clip = view_projection * glm::vec4(position, 1.0f);
+	if (clip.w <= min_distance) return std::nullopt;
 	return glm::vec2(clip.x / clip.w + 1.0f, 1.0f - clip.y / clip.w) / 2.0f * get_window_size();
 }
 } // namespace
@@ -1162,6 +1165,23 @@ void GameView::confirm(glm::vec2 ground, Pointer order)
 	confirmations.push_back({.position = glm::vec3(ground, std::max(get_height(ground), 0.0f)), .order = order, .start = elapsed_seconds});
 }
 
+std::vector<sim::Vec2> GameView::find_shown_flight(sim::EntityId id)
+{
+	const sim::Entity& plane = get_world().get_entities()[id];
+	std::vector<sim::Vec2> path = get_world().get_flight_path(plane);
+	const bool is_starting = !plane.is_on_map() || plane.flight_phase == sim::FlightPhase::TakingOff;
+	if (path.empty() || !is_starting)
+	{
+		planned_flights.erase(id);
+		return path;
+	}
+	// Until it has started, small differences would lead to other bends in every tick. So it stays the same if the goal does.
+	const auto [planned, is_new] = planned_flights.try_emplace(id, path);
+	if (!is_new && sim::get_length(planned->second.back() - path.back()) > sim::Fixed::from_int(1)) planned->second = path;
+	const auto next = std::ranges::min_element(planned->second, {}, [&](sim::Vec2 point) { return sim::get_length(point - plane.position); });
+	return {next, planned->second.end()};
+}
+
 void GameView::draw_ways()
 {
 	const sim::World& world = get_world();
@@ -1242,12 +1262,12 @@ void GameView::draw_ways()
 			draw_way(to_vec2(entity.position), std::span(&*entity.rally_point, 1), get_order_color(Pointer::Normal), 0.0f);
 			continue;
 		}
-		if (world.get_type(entity).is_plane && entity.is_on_map())
+		if (world.get_type(entity).is_plane)
 		{
 			const auto [path, is_new] = ways.try_emplace(id);
-			if (is_new) path->second = world.get_flight_path(entity);
+			if (is_new) path->second = find_shown_flight(id);
 			const float height = get_elevation(entity.type);
-			if (!path->second.empty()) draw_way(glm::vec2(get_position(entity)), path->second, get_order_color(entity.is_going_home ? Pointer::Board : get_pointer(entity.order)), height, true, height * to_float(entity.altitude));
+			if (!path->second.empty()) draw_way(entity.is_on_map() ? glm::vec2(get_position(entity)) : to_vec2(path->second.front()), path->second, get_order_color(entity.is_going_home ? Pointer::Board : get_pointer(entity.order)), height, true, height * to_float(entity.altitude));
 			continue;
 		}
 		if (!entity.is_moving) continue;
@@ -1269,10 +1289,11 @@ void GameView::draw_confirmations()
 		const float part = (elapsed_seconds - confirmation.start) / confirmation_seconds;
 		const std::optional<UiImage> image = ui.find_image("textures/clickcommandconfirmation", std::min(std::size_t(part * float(picture_count)), picture_count - 1));
 		if (!image) continue;
-		const glm::vec2 center = to_window(view_projection, confirmation.position);
+		const std::optional<glm::vec2> center = to_window(view_projection, confirmation.position);
+		if (!center) continue;
 		const float radius = 34.0f * Ui::get_scale();
 		const glm::vec3 color = glm::mix(get_order_color(confirmation.order), glm::vec3(1.0f), 0.25f) * 255.0f;
-		ImGui::GetBackgroundDrawList()->AddImage(image->texture, ImVec2(center.x - radius, center.y - radius), ImVec2(center.x + radius, center.y + radius), image->first, image->second, IM_COL32(int(color.r), int(color.g), int(color.b), 255));
+		ImGui::GetBackgroundDrawList()->AddImage(image->texture, ImVec2(center->x - radius, center->y - radius), ImVec2(center->x + radius, center->y + radius), image->first, image->second, IM_COL32(int(color.r), int(color.g), int(color.b), 255));
 	}
 }
 
@@ -1395,8 +1416,8 @@ void GameView::select_same_kind()
 	for (sim::EntityId id = 0; id < entities.size(); id++)
 	{
 		if (!entities[id].is_on_map() || entities[id].player != first.player || entities[id].type != first.type) continue;
-		const glm::vec2 position = to_window(view_projection, get_position(entities[id]));
-		if (glm::all(glm::greaterThanEqual(position, glm::vec2(0.0f))) && glm::all(glm::lessThanEqual(position, size))) selection.push_back(id);
+		const std::optional<glm::vec2> position = to_window(view_projection, get_position(entities[id]));
+		if (position && glm::all(glm::greaterThanEqual(*position, glm::vec2(0.0f))) && glm::all(glm::lessThanEqual(*position, size))) selection.push_back(id);
 	}
 }
 
@@ -1421,8 +1442,8 @@ void GameView::select(glm::vec2 first_corner, glm::vec2 second_corner, bool add)
 	{
 		const sim::Entity& entity = entities[id];
 		if (!entity.is_on_map() || entity.player == 0 || world.get_type(entity).speed == sim::Fixed() || !fog.is_visible(id)) continue;
-		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, 0.2f));
-		if (glm::all(glm::greaterThanEqual(position, lower)) && glm::all(glm::lessThanEqual(position, upper))) found.push_back(id);
+		const std::optional<glm::vec2> position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, 0.2f));
+		if (position && glm::all(glm::greaterThanEqual(*position, lower)) && glm::all(glm::lessThanEqual(*position, upper))) found.push_back(id);
 	}
 	if (found.empty()) return;
 	const sim::PlayerId player = match.human ? *match.human : entities[found[0]].player;
@@ -1448,11 +1469,13 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position,
 	{
 		if (!entities[id].is_on_map() || !fog.is_visible(id) || world.get_type(entities[id]).speed == sim::Fixed() || (filter && !filter(id))) continue;
 		const glm::vec3 middle = get_position(entities[id]) + glm::vec3(0.0f, 0.0f, 0.2f);
-		const glm::vec2 window_middle = to_window(view_projection, middle);
+		const std::optional<glm::vec2> window_middle = to_window(view_projection, middle);
 		// large ones, such as carriers, can be clicked everywhere; most models are longer than their radius
 		const float reach = 1.5f * to_float(world.get_type(entities[id]).radius);
-		const float size = glm::length(to_window(view_projection, middle + glm::vec3(reach, 0.0f, 0.0f)) - window_middle);
-		const float distance = glm::length(window_middle - window_position) / std::max(click_radius * Ui::get_scale(), size);
+		const std::optional<glm::vec2> window_side = to_window(view_projection, middle + glm::vec3(reach, 0.0f, 0.0f));
+		if (!window_middle || !window_side) continue;
+		const float size = glm::length(*window_side - *window_middle);
+		const float distance = glm::length(*window_middle - window_position) / std::max(click_radius * Ui::get_scale(), size);
 		if (distance > best_distance) continue;
 		best = id;
 		best_distance = distance;
@@ -1599,7 +1622,9 @@ void GameView::draw_health_bars()
 		const bool is_selected = std::ranges::contains(selection, id);
 		if (!is_selected && (entity.hit_points >= type.hit_points || entity.ticks_to_build > 0)) continue;
 		const float height = type.size > 0 ? 0.6f + float(type.size) * 0.5f : 0.6f;
-		const glm::vec2 position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, height));
+		const std::optional<glm::vec2> window_position = to_window(view_projection, get_position(entity) + glm::vec3(0.0f, 0.0f, height));
+		if (!window_position) continue;
+		const glm::vec2 position = *window_position;
 		const float width = (type.size > 0 ? 34.0f : 20.0f) * scale;
 		const float part = float(entity.hit_points) / float(type.hit_points);
 		const ImU32 color = part > 0.6f ? IM_COL32(80, 210, 70, 255) : part > 0.3f ? IM_COL32(230, 200, 60, 255) : IM_COL32(220, 60, 40, 255);

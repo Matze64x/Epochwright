@@ -52,6 +52,12 @@ float get_height(const sim::EntityType& type)
 
 BattleEffects::BattleEffects(const GameData& data, ModelLibrary& models, render::Renderer& renderer, const sim::World& world) : data(data), models(models), renderer(renderer), particles(data, renderer)
 {
+	for (const formats::SoundEntry& sound : data.sounds)
+	{
+		std::string path = sound.path;
+		std::ranges::transform(path, path.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; });
+		if (path.contains("laser")) laser_sounds.insert(sound.number);
+	}
 	skip_to(world);
 }
 
@@ -194,7 +200,10 @@ std::optional<render::Muzzle> BattleEffects::find_muzzle(const sim::EntityType& 
 void BattleEffects::show_shot(const sim::Entity& attacker, const sim::World& world, const DrawnEntity& drawn, glm::vec3 target_position)
 {
 	const sim::EntityType& type = world.get_type(attacker);
-	const bool is_laser = is_weapon(type, formats::WeaponType::Laser);
+	// Late tanks and helicopters have guns for the damage, but sound like lasers. What has something to shoot shows that.
+	const bool sounds_like_laser = drawn.graphics->attack_sound && laser_sounds.contains(*drawn.graphics->attack_sound);
+	const bool has_projectile = attacker.type < data.objects.size() && data.objects[attacker.type].projectile_id;
+	const bool is_laser = is_weapon(type, formats::WeaponType::Laser) || (sounds_like_laser && !has_projectile);
 	if (!is_weapon(type, formats::WeaponType::Gun) && !is_laser) return;
 	const glm::vec3 position = glm::vec3(drawn.instance.transform[3]) + glm::vec3(0.0f, 0.0f, get_height(type) * 0.8f);
 	const glm::vec3 way = target_position - position;

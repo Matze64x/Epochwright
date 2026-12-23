@@ -125,6 +125,8 @@ private:
 	std::vector<Confirmation> confirmations;
 	// of the selected ones, as of a certain tick
 	std::map<sim::EntityId, std::vector<sim::Vec2>> ways;
+	// of planes that haven't started yet
+	std::map<sim::EntityId, std::vector<sim::Vec2>> planned_flights;
 	uint64_t ways_tick = UINT64_MAX;
 	std::string message;
 	float message_end = 0.0f;
@@ -192,6 +194,7 @@ private:
 	// where the selected ones go and what they work on
 	void add_target_rings();
 	// and the lines along which they get there
+	std::vector<sim::Vec2> find_shown_flight(sim::EntityId plane);
 	void draw_ways();
 	void add_ring(glm::vec3 position, float radius, glm::vec3 color);
 	void add_ring(sim::EntityId id, glm::vec3 color);

@@ -3,6 +3,7 @@
 #include <functional>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -119,6 +120,8 @@ private:
 	const GameData& data;
 	ModelLibrary& models;
 	const render::Renderer& renderer;
+	// formats::SoundEntry::number
+	std::set<uint32_t> laser_sounds;
 	ParticleEffects particles;
 	std::vector<Known> known;
 	std::vector<Projectile> projectiles;

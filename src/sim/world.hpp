@@ -453,6 +453,7 @@ private:
 	void attack_from_air(Entity& plane);
 	void drop_bombs(Entity& plane);
 	// these three only change the plane
+	void prepare_for_takeoff(Entity& plane, const Entity& hangar) const;
 	void take_off(Entity& plane) const;
 	void fly_to(Entity& plane, Vec2 target) const;
 	void fly_home(EntityId id);

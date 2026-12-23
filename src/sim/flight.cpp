@@ -115,13 +115,19 @@ void World::update_hangar(EntityId id)
 	std::erase(hangar.passengers, *next);
 	Entity& plane = entities[*next];
 	plane.carrier.reset();
-	plane.flight_phase = FlightPhase::TakingOff;
-	plane.phase_distance = Fixed();
-	plane.facing = get_type(hangar).runway_length > 0 ? get_runway_direction(hangar.facing) : hangar.facing;
+	prepare_for_takeoff(plane, hangar);
 	plane.previous_position = plane.position;
 	plane.previous_facing = plane.facing;
 	// it is still there if it came back in this tick
 	if (!std::ranges::contains(movable_entities, *next)) movable_entities.push_back(*next);
+}
+
+void World::prepare_for_takeoff(Entity& plane, const Entity& hangar) const
+{
+	plane.position = hangar.position;
+	plane.flight_phase = FlightPhase::TakingOff;
+	plane.phase_distance = Fixed();
+	plane.facing = get_type(hangar).runway_length > 0 ? get_runway_direction(hangar.facing) : hangar.facing;
 }
 
 void World::fly_ahead(Entity& plane, Fixed speed_factor) const
@@ -177,7 +183,8 @@ std::vector<Vec2> World::get_flight_path(const Entity& entity) const
 {
 	constexpr uint32_t max_ticks = 90 * ticks_per_second;
 	constexpr uint32_t ticks_between_points = 4;
-	if (!entity.is_on_map()) return {};
+	const bool is_inside = is_in_hangar(entity);
+	if (!entity.is_on_map() && !is_inside) return {};
 	const bool is_landing = entity.is_going_home && entity.home;
 	Vec2 goal;
 	Fixed reach = one;
@@ -193,6 +200,7 @@ std::vector<Vec2> World::get_flight_path(const Entity& entity) const
 	else return {};
 	std::vector<Vec2> path;
 	Entity plane = entity;
+	if (is_inside) prepare_for_takeoff(plane, entities[*entity.carrier]);
 	for (uint32_t i = 0; i < max_ticks && plane.flight_phase != FlightPhase::Landing && get_length(goal - plane.position) > reach; i++)
 	{
 		if (plane.flight_phase == FlightPhase::TakingOff) take_off(plane);

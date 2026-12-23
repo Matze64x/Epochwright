@@ -337,3 +337,29 @@ TEST_CASE("aircraft don't push each other away in flight")
 	// they have passed each other
 	CHECK(world.get_entities()[first].position.x > world.get_entities()[second].position.x);
 }
+
+TEST_CASE("the shown path of a plane in its hangar is the one that it flies")
+{
+	sim::Setup setup = make_airfield();
+	const EntityId base = add_entity(setup, airport, {Fixed::from_int(30), Fixed::from_int(20)});
+	World world(setup);
+	run(world, {sim::TrainCommand{.player = 1, .building = base, .tech = train_fighter}}, 6);
+	const EntityId aircraft = base + 1;
+	CHECK(world.get_flight_path(get(world, aircraft)).empty());
+	world.tick({{sim::MoveCommand{.player = 1, .entities = {aircraft}, .target = at(10, 40)}}});
+	// it is still inside, as the building was updated already or has to wait
+	sim::Entity waiting = get(world, aircraft);
+	waiting.carrier = base;
+	const std::vector<sim::Vec2> path = world.get_flight_path(waiting);
+	REQUIRE(path.size() > 10);
+	CHECK(path.back() == at(10, 40));
+	Fixed largest;
+	for (int i = 0; i < 2000 && sim::get_length(get(world, aircraft).position - at(10, 40)) > Fixed::from_int(2); i++)
+	{
+		world.tick({});
+		Fixed closest = Fixed::from_int(100);
+		for (const sim::Vec2 point : path) closest = std::min(closest, sim::get_length(point - get(world, aircraft).position));
+		largest = std::max(largest, closest);
+	}
+	CHECK(largest < Fixed::from_int(1));
+}

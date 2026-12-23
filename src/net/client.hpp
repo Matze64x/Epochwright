@@ -36,6 +36,7 @@ public:
 	// has to be called often, also while nothing happens
 	void update();
 	State get_state() const { return state; }
+	void close(std::string reason);
 	// why it is closed
 	const std::string& get_error() const { return error; }
 
@@ -77,6 +78,5 @@ private:
 
 	void send(const Message& message);
 	void handle(Message message);
-	void close(std::string reason);
 };
 } // namespace net

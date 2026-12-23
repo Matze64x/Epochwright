@@ -297,6 +297,49 @@ TEST_CASE("everybody plays the same game")
 	}
 }
 
+TEST_CASE("nobody can send so much that the others lose the game")
+{
+	Session session;
+	session.add_client("Ben");
+	REQUIRE(session.are_in_lobby());
+	session.add_client("Carl");
+	REQUIRE(session.are_in_lobby());
+	session.host.start();
+	const sim::PlayerId player = session.clients[0]->get_lobby().player;
+	for (int i = 0; i < 3; i++) session.clients[0]->send_commands({sim::StopCommand{.player = player, .entities = std::vector<sim::EntityId>(500000)}});
+	for (int i = 0; i < 3000; i++) session.clients[0]->send_commands({make_move(player, 1, 5)});
+	const sim::PlayerId other = session.clients[1]->get_lobby().player;
+	session.clients[1]->send_commands({make_move(other, 2, 5)});
+	// as if the game was paused
+	const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+	while (std::chrono::steady_clock::now() < end) session.update();
+	const std::vector<sim::Command> commands = session.host.take_commands();
+	CHECK(std::ranges::contains(commands, sim::Command(make_move(other, 2, 5))));
+	session.host.send_tick(commands);
+	REQUIRE(session.wait_for([&] { return session.clients[0]->get_waiting_tick_count() == 1 && session.clients[1]->get_waiting_tick_count() == 1; }));
+	CHECK(session.count<net::Host::Left>() == 0);
+}
+
+TEST_CASE("a port can be used again although somebody doesn't notice that the last game is over")
+{
+	std::optional<net::Listener> listener(std::in_place, uint16_t(0), true);
+	const uint16_t port = listener->get_port();
+	net::Connector connector("127.0.0.1:" + std::to_string(port));
+	std::optional<net::Connection> accepted;
+	const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while ((!connector.is_done() || !accepted) && std::chrono::steady_clock::now() < end)
+	{
+		if (!accepted) accepted = listener->accept();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	const std::optional<net::Connection> guest = connector.take();
+	REQUIRE(accepted);
+	REQUIRE(guest);
+	accepted->close();
+	listener.reset();
+	CHECK_NOTHROW(net::Listener(port, true));
+}
+
 TEST_CASE("another edition of the game is noticed")
 {
 	Session session;

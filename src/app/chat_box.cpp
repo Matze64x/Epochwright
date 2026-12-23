@@ -55,8 +55,8 @@ void ChatBox::draw(NetGame& game, std::span<const uint32_t> colors, ImVec2 size)
 	const float field_height = ImGui::GetFrameHeightWithSpacing();
 	ImGui::BeginChild("lines", ImVec2(size.x, size.y - field_height));
 	for (const NetGame::ChatLine& line : game.get_chat()) draw_line(line, colors);
-	if (shown_lines != game.get_chat().size()) ImGui::SetScrollHereY(1.0f);
-	shown_lines = game.get_chat().size();
+	if (shown_lines != game.get_chat_count()) ImGui::SetScrollHereY(1.0f);
+	shown_lines = game.get_chat_count();
 	ImGui::EndChild();
 	// the next message can be written at once
 	if (draw_field(game, size.x) && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) wants_focus = true;

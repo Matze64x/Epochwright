@@ -90,8 +90,6 @@ void Updater::check(const std::stop_token& stop)
 		remove_other_files("");
 		return;
 	}
-	remove_other_files(manifest.file_name);
-
 	const std::filesystem::path path = get_path(manifest);
 	if (!is_intact(path, manifest))
 	{
@@ -115,8 +113,12 @@ void Updater::check(const std::stop_token& stop)
 		}
 		std::filesystem::rename(partial_path, path);
 	}
-	const std::scoped_lock lock(mutex);
-	status.release = manifest;
+	{
+		const std::scoped_lock lock(mutex);
+		status.release = manifest;
+	}
+	// until now, the last one could be installed
+	remove_other_files(manifest.file_name);
 }
 
 // installers of older releases

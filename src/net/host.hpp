@@ -73,7 +73,7 @@ public:
 	std::vector<std::string> get_loading_names() const;
 
 	// what the others want to do, only for their own players
-	std::vector<sim::Command> take_commands() { return std::exchange(commands, {}); }
+	std::vector<sim::Command> take_commands();
 	// what happens in the next tick, in all games
 	void send_tick(const std::vector<sim::Command>& tick_commands);
 	// of the own world, to compare it with those of the others
@@ -102,6 +102,9 @@ private:
 		bool is_loaded = false;
 		uint64_t loaded_hash = 0;
 		uint64_t tick_count = 0;
+		// what of its commands waits for the next tick
+		std::size_t waiting_commands = 0;
+		std::size_t waiting_bytes = 0;
 		// how long nothing came from it, in seconds
 		float silence = 0.0f;
 		// it only has to get the last message
@@ -128,7 +131,7 @@ private:
 	void send_lobby();
 	void refuse(Peer& peer, const std::string& reason);
 	void drop(Peer& peer);
-	void handle(Peer& peer, const Message& message);
+	void handle(Peer& peer, const Message& message, std::size_t size);
 	void welcome(Peer& peer, const Hello& hello);
 	void check(Peer& peer, const Progress& progress);
 };

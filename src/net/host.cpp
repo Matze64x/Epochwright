@@ -15,7 +15,9 @@ constexpr float max_silence = 20.0f;
 // for the last message, or until somebody says who it is
 constexpr float max_visit = 5.0f;
 constexpr std::size_t max_peer_count = 16;
-constexpr std::size_t max_waiting_commands = 4096;
+// of one player; those of everybody together still fit into a message
+constexpr std::size_t max_waiting_commands = 1024;
+constexpr std::size_t max_waiting_bytes = max_message_size / 16;
 // if this machine itself did something else, it isn't the others' fault
 constexpr float max_update_seconds = 0.25f;
 
@@ -73,7 +75,7 @@ void Host::update()
 			peer.silence = 0.0f;
 			try
 			{
-				handle(peer, read_message(*data));
+				handle(peer, read_message(*data), data->size());
 			}
 			catch (const std::runtime_error&)
 			{
@@ -81,6 +83,8 @@ void Host::update()
 				drop(peer);
 			}
 		}
+		// nobody reads them anymore
+		while (peer.is_leaving && peer.connection.take_message()) {}
 		const float limit = peer.is_leaving || peer.player == 0 ? max_visit : is_started && !peer.is_loaded ? max_loading_silence : max_silence;
 		if (!peer.connection.is_open() || peer.silence > limit) drop(peer);
 		else peer.connection.update();
@@ -111,7 +115,17 @@ void Host::refuse(Peer& peer, const std::string& reason)
 	if (!is_started) send_lobby();
 }
 
-void Host::handle(Peer& peer, const Message& message)
+std::vector<sim::Command> Host::take_commands()
+{
+	for (Peer& peer : peers)
+	{
+		peer.waiting_commands = 0;
+		peer.waiting_bytes = 0;
+	}
+	return std::exchange(commands, {});
+}
+
+void Host::handle(Peer& peer, const Message& message, std::size_t size)
 {
 	if (const Hello* const hello = std::get_if<Hello>(&message))
 	{
@@ -137,7 +151,10 @@ void Host::handle(Peer& peer, const Message& message)
 	else if (const Commands* const wanted = std::get_if<Commands>(&message))
 	{
 		if (!is_started) return;
-		if (commands.size() + wanted->commands.size() > max_waiting_commands) throw std::runtime_error("Somebody does too much");
+		// the rest is ignored, as during a long pause
+		if (peer.waiting_commands + wanted->commands.size() > max_waiting_commands || peer.waiting_bytes + size > max_waiting_bytes) return;
+		peer.waiting_commands += wanted->commands.size();
+		peer.waiting_bytes += size;
 		for (const sim::Command& command : wanted->commands)
 		{
 			// nobody plays for others or cheats

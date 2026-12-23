@@ -31,7 +31,7 @@ private:
 	std::array<char, net::max_chat_size + 1> text{};
 	bool is_writing = false;
 	bool wants_focus = false;
-	std::size_t shown_lines = 0;
+	uint64_t shown_lines = 0;
 
 	// returns whether the player is done with it
 	bool draw_field(NetGame& game, float width);

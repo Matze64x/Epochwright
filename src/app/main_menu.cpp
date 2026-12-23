@@ -667,12 +667,12 @@ bool MainMenu::update_lobby()
 		draw_connecting();
 		return false;
 	}
-	settings = net_game->get_settings();
-	if (settings.version == formats::GameVersion::Expansion && !has_expansion)
+	if (net_game->get_settings().version == formats::GameVersion::Expansion && !has_expansion)
 	{
 		leave_lobby("The host plays The Art of Conquest, which isn't installed here");
 		return false;
 	}
+	settings = net_game->get_settings();
 	// the other one is loaded first
 	if (settings.version != ui.get_data().version) return false;
 	// what others wish for may not exist
@@ -947,9 +947,12 @@ void MainMenu::draw_skirmish()
 	uint32_t kind = std::min(uint32_t(settings.map.kind), map_kind_count - 1);
 	draw_choice(data.get_text(map_type_text, "Map Type"), kind, map_kind_count, [&](uint32_t i) { return data.get_text(map_kind_texts[i], map_kind_names[i]); });
 	settings.map.kind = MapKind(kind);
-	uint32_t map_size = uint32_t(std::ranges::find(map_sizes, settings.map.side_length, &MapSize::side_length) - map_sizes.begin());
+	// others can be given with --map or by a host; the closest one is shown
+	const auto get_difference = [&](const MapSize& size) { return std::max(size.side_length, settings.map.side_length) - std::min(size.side_length, settings.map.side_length); };
+	const uint32_t closest_size = uint32_t(std::ranges::min_element(map_sizes, {}, get_difference) - map_sizes.begin());
+	uint32_t map_size = closest_size;
 	draw_choice(data.get_text(map_size_text, "Map Size"), map_size, uint32_t(map_sizes.size()), [&](uint32_t i) { return data.get_text(map_sizes[i].text, map_sizes[i].fallback); });
-	settings.map.side_length = map_sizes[map_size].side_length;
+	if (map_size != closest_size) settings.map.side_length = map_sizes[map_size].side_length;
 	uint32_t opponents = settings.map.player_count - 2;
 	draw_choice("Other players", opponents, 7, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;

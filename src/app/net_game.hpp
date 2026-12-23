@@ -63,7 +63,10 @@ public:
 	bool take_start() { return std::exchange(is_starting, false); }
 
 	void send_chat(const std::string& text);
+	// only the last ones
 	const std::vector<ChatLine>& get_chat() const { return chat; }
+	// with those that aren't kept anymore
+	uint64_t get_chat_count() const { return chat_count; }
 
 	// during the game
 	void set_loaded(uint64_t hash);
@@ -105,6 +108,7 @@ private:
 	std::vector<std::string> addresses;
 	SkirmishSettings settings;
 	std::vector<ChatLine> chat;
+	uint64_t chat_count = 0;
 	std::vector<sim::PlayerId> leavers;
 	bool is_starting = false;
 	bool has_started = false;

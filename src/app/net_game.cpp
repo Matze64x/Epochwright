@@ -44,6 +44,7 @@ std::string NetGame::get_name(sim::PlayerId player) const
 
 void NetGame::add_line(std::string text, sim::PlayerId player)
 {
+	chat_count++;
 	chat.push_back({.text = std::move(text), .player = player, .time = std::chrono::steady_clock::now()});
 	if (chat.size() > max_chat_lines) chat.erase(chat.begin());
 }
@@ -79,9 +80,17 @@ void NetGame::update()
 	}
 	if (const std::optional<std::string> game = client->take_start())
 	{
-		settings = read_unfinished_skirmish(*game);
-		is_starting = true;
 		has_started = true;
+		try
+		{
+			settings = read_unfinished_skirmish(*game);
+			if (get_player() > settings.map.player_count) throw std::runtime_error("There is no such player");
+			is_starting = true;
+		}
+		catch (const std::runtime_error&)
+		{
+			client->close("The host has started a game that isn't possible");
+		}
 	}
 	paused = client->is_paused();
 	speed = int(client->get_speed());

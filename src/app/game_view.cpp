@@ -256,8 +256,8 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		else is_menu_open = !is_menu_open;
 		selection_start.reset();
 	}
-	if (mission && keys.was_pressed(KeyAction::Objectives)) mission->toggle_objectives();
-	if (keys.was_pressed(KeyAction::Diplomacy)) diplomacy.toggle();
+	if (mission && keys.was_pressed(KeyAction::Objectives) && !is_menu_open) mission->toggle_objectives();
+	if (keys.was_pressed(KeyAction::Diplomacy) && !is_menu_open) diplomacy.toggle();
 	if (is_watching())
 	{
 		stop_placing();
@@ -828,7 +828,9 @@ void GameView::run_net_ticks(float seconds)
 {
 	is_paused = net->is_paused();
 	speed = net->get_speed();
-	if (net->is_closed()) return;
+	// what has already arrived still counts
+	const bool is_closed = net->is_closed();
+	if (is_closed && net->get_waiting_tick_count() == 0) return;
 	net->send_commands(net->is_host() ? std::vector<sim::Command>() : std::exchange(pending_commands, {}));
 	const std::string waiting_text = net->get_waiting_text();
 	waiting_seconds = waiting_text.empty() ? 0.0f : waiting_seconds + seconds;
@@ -839,8 +841,15 @@ void GameView::run_net_ticks(float seconds)
 		{
 			// everybody has had the same commands, so this one is enough to look for the reason
 			const std::filesystem::path path = start.save_directory.parent_path() / "difference.rep";
-			save_replay(game.get_replay(), path.string());
-			spdlog::error("The game of somebody differs. The replay is in {}", path.string());
+			try
+			{
+				save_replay(game.get_replay(), path.string());
+				spdlog::error("The game of somebody differs. The replay is in {}", path.string());
+			}
+			catch (const std::exception& e)
+			{
+				spdlog::error("The game of somebody differs, and there is no replay: {}", e.what());
+			}
 		}
 		is_starved = !waiting_text.empty();
 		if (is_paused || is_starved) return;
@@ -859,7 +868,7 @@ void GameView::run_net_ticks(float seconds)
 	// They don't arrive evenly. After a gap it waits for some more, and it goes a little faster if there are many.
 	const std::size_t waiting_ticks = net->get_waiting_tick_count();
 	const std::size_t usual_ticks = std::size_t(speed) + 1;
-	if (is_starved && waiting_ticks < usual_ticks) return;
+	if (is_starved && waiting_ticks < usual_ticks && !is_closed) return;
 	is_starved = false;
 	const float surplus = waiting_ticks > 3 * usual_ticks ? float(waiting_ticks - 3 * usual_ticks) : 0.0f;
 	tick_seconds = std::min(tick_seconds + seconds * float(speed) * (1.0f + 0.1f * surplus), seconds_per_tick * float(max_ticks_per_frame));
@@ -1837,7 +1846,7 @@ void GameView::draw_overlay()
 	if (cheat_actions.reveals_map) fog.disable();
 	if (saved_games.is_open()) draw_saved_games();
 	else if (options.is_open()) options.draw();
-	else if (net && net->is_closed()) draw_lost_game();
+	else if (net && net->is_closed() && net->get_waiting_tick_count() == 0 && !get_world().get_winner()) draw_lost_game();
 	else if (is_menu_open) draw_menu();
 	else draw_result();
 	if (net && !net->is_closed()) draw_waiting();
@@ -1971,9 +1980,10 @@ void GameView::draw_lost_game()
 	ImGui::End();
 	ImGui::PopStyleColor();
 	if (!goes_on) return;
+	// those of the host have done it until now
+	match.computers.clear();
 	for (sim::PlayerId player = 1; player < get_world().get_players().size(); player++)
 	{
-		// only the host has had computers
 		if (player != match.human) replace_person(match, player, uint32_t(get_world().get_tick_count()));
 	}
 	net = nullptr;
@@ -2013,7 +2023,8 @@ void GameView::draw_result()
 	else if (winner) text = std::string("Team ") + std::to_string(*winner) + " wins";
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(720.0f * scale, 260.0f * scale);
+	const bool ends_for_all = net && net->is_host() && !winner;
+	const ImVec2 size(720.0f * scale, (ends_for_all ? 300.0f : 260.0f) * scale);
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.35f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
 	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 235));
@@ -2027,6 +2038,13 @@ void GameView::draw_result()
 	ImGui::SetCursorPos(ImVec2(size.x - button.x - 30.0f * scale, 145.0f * scale));
 	if (ui.draw_button("To the menu", button)) is_closing = true;
 	ImGui::PopFont();
+	if (ends_for_all)
+	{
+		ImGui::PushFont(ui.get_text_font());
+		ImGui::SetCursorPosX(30.0f * scale);
+		ImGui::TextUnformatted("The others are still playing. The game ends for everybody if you leave.");
+		ImGui::PopFont();
+	}
 	ImGui::End();
 	ImGui::PopStyleColor();
 }

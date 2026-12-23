@@ -12,6 +12,7 @@
 
 #include <glm/glm.hpp>
 
+#include "app/chat_box.hpp"
 #include "app/animator.hpp"
 #include "app/battle_effects.hpp"
 #include "app/fog_of_war.hpp"
@@ -23,6 +24,7 @@
 #include "app/mission_view.hpp"
 #include "app/diplomacy_window.hpp"
 #include "app/music_box.hpp"
+#include "app/net_game.hpp"
 #include "app/options_window.hpp"
 #include "app/rts_camera.hpp"
 #include "app/saved_games.hpp"
@@ -56,6 +58,8 @@ public:
 		bool has_fog = true;
 		// of a mission
 		std::optional<CampaignFiles> campaign_files;
+		// The game with other people that this is a part of, which has to outlive the view. Its state comes from there.
+		NetGame* net = nullptr;
 	};
 
 	GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start);
@@ -136,6 +140,13 @@ private:
 	uint32_t building_direction = 0;
 	int speed;
 	bool is_paused = false;
+	// none if the player is alone, also after the others are gone
+	NetGame* net;
+	const bool is_net_game;
+	ChatBox chat;
+	// too few ticks have arrived from the host to go on smoothly
+	bool is_starved = false;
+	float waiting_seconds = 0.0f;
 	bool is_menu_open = false;
 	// under the mouse
 	FoundOrder hovered_order;
@@ -252,6 +263,12 @@ private:
 	// of a part of a gate, by the direction in which it goes on
 	static std::pair<uint32_t, float> get_gate_look(sim::Vec2 facing, bool is_tower);
 	void run_ticks(float seconds);
+	void run_net_ticks(float seconds);
+	void run_tick(std::vector<sim::Command> commands);
+	std::vector<sim::Command> take_computer_commands();
+	bool is_stopped() const { return is_paused || (is_menu_open && !net); }
+	void toggle_pause();
+	void change_speed(int new_speed);
 	// throws a std::runtime_error if it leads to a different game
 	void resume(const sim::Replay& saved_game);
 	void select_idle_worker();
@@ -288,6 +305,8 @@ private:
 	void draw_power_area();
 	void draw_menu();
 	void draw_result();
+	void draw_waiting();
+	void draw_lost_game();
 	void draw_mission_result(bool is_won);
 	bool is_watching() const { return mission && mission->is_cinematic(); }
 	void update_mission(bool is_watched);

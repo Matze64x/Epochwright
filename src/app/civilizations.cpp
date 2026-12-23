@@ -275,11 +275,16 @@ std::vector<GameCivilization> make_civilizations(const GameData& data, const sim
 	return civilizations;
 }
 
-std::vector<uint32_t> choose_civilizations(const std::vector<GameCivilization>& civilizations, std::optional<uint32_t> first, uint32_t player_count, uint32_t epoch, uint32_t seed)
+std::vector<uint32_t> choose_civilizations(const std::vector<GameCivilization>& civilizations, std::span<const std::optional<uint32_t>> wishes, uint32_t epoch, uint32_t seed)
 {
 	std::vector<uint32_t> chosen;
-	if (first) chosen.push_back(*first);
 	if (civilizations.empty()) return chosen;
+	// also those that come later
+	std::vector<uint32_t> taken;
+	for (const std::optional<uint32_t>& wish : wishes)
+	{
+		if (wish) taken.push_back(*wish);
+	}
 	uint32_t state = seed;
 	// the same on every machine
 	const auto get_random = [&](std::size_t count)
@@ -288,18 +293,24 @@ std::vector<uint32_t> choose_civilizations(const std::vector<GameCivilization>& 
 		return std::size_t(state >> 16) % count;
 	};
 	const auto is_suitable = [&](uint32_t i) { return civilizations[i].first_epoch <= epoch && epoch <= civilizations[i].last_epoch; };
-	while (chosen.size() < player_count)
+	for (const std::optional<uint32_t>& wish : wishes)
 	{
+		if (wish)
+		{
+			chosen.push_back(*wish);
+			continue;
+		}
 		std::vector<uint32_t> candidates;
 		for (const bool has_to_suit : {true, false})
 		{
 			for (uint32_t i = 0; i < civilizations.size() && (has_to_suit || candidates.empty()); i++)
 			{
-				if (!std::ranges::contains(chosen, i) && (!has_to_suit || is_suitable(i))) candidates.push_back(i);
+				if (!std::ranges::contains(taken, i) && (!has_to_suit || is_suitable(i))) candidates.push_back(i);
 			}
 		}
 		if (candidates.empty()) candidates.push_back(uint32_t(get_random(civilizations.size())));
 		chosen.push_back(candidates[get_random(candidates.size())]);
+		taken.push_back(chosen.back());
 	}
 	return chosen;
 }

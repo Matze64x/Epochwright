@@ -1,13 +1,16 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "app/chat_box.hpp"
 #include "app/campaigns.hpp"
 #include "app/match.hpp"
+#include "app/net_game.hpp"
 #include "app/options_window.hpp"
 #include "app/saved_games.hpp"
 #include "app/sound_player.hpp"
@@ -17,12 +20,21 @@
 
 namespace app
 {
-// The title screen, and the settings for a game against the computer.
+// what the player has entered for multiplayer games, see Settings
+struct NetIdentity
+{
+	std::string name;
+	std::string host_address;
+	// only for trying it out on one machine
+	bool is_local = false;
+};
+
+// The title screen, and the settings for a game against the computer or with other people.
 class MainMenu : public Viewer
 {
 public:
-	// where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
-	MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion);
+	// The net game exists from when the player hosts or joins one, and starts with take_start(). Then where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
+	MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, std::unique_ptr<NetGame>& net_game, NetIdentity& identity, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -41,10 +53,13 @@ public:
 	void show_missions_with(const std::string& match_name);
 	// as if the player had chosen it here
 	void load(std::filesystem::path game);
-	// opens the settings for a skirmish
+	// opens the settings for a skirmish, or for the net game
 	void show_skirmish() { screen = Screen::Skirmish; }
 	// the settings if the player has chosen the game that isn't loaded
 	std::optional<SkirmishSettings> get_settings_for_other_version() const;
+	// throws a std::runtime_error if that isn't possible
+	void host(const SkirmishSettings& new_settings);
+	void join();
 	// something that went wrong
 	void show_message(std::string new_message) { message = std::move(new_message); }
 	bool is_done() const override { return is_quitting || is_changing_game; }
@@ -56,6 +71,8 @@ private:
 	{
 		Title,
 		Skirmish,
+		// hosts or joins a game
+		Multiplayer,
 		Campaigns,
 		Briefing,
 		Load,
@@ -68,6 +85,9 @@ private:
 	OptionsWindow& options;
 	const GameRules& rules;
 	Updates* updates;
+	std::unique_ptr<NetGame>& net_game;
+	NetIdentity& identity;
+	ChatBox chat;
 	bool has_expansion;
 	Screen screen = Screen::Title;
 	SkirmishSettings settings;
@@ -91,6 +111,15 @@ private:
 	void draw_title();
 	void draw_installation();
 	void draw_updates();
+	void draw_message();
+	void draw_multiplayer();
+	void draw_connecting();
+	// takes what has changed; returns whether the settings can be shown
+	bool update_lobby();
+	void leave_lobby(std::string reason);
+	void start_alone(bool is_demo);
+	void draw_chat(ImVec2 center, ImVec2 size);
+	void draw_addresses(float x, float width);
 	void draw_skirmish();
 	void draw_players(ImVec2 center, ImVec2 size);
 	void draw_civilization(ImVec2 center, ImVec2 size);

@@ -48,6 +48,10 @@ add_executable(engine
 	mission.hpp
 	mission_view.cpp
 	mission_view.hpp
+	chat_box.cpp
+	chat_box.hpp
+	net_game.cpp
+	net_game.hpp
 	mouse_pointer.cpp
 	mouse_pointer.hpp
 	music_box.cpp
@@ -86,7 +90,7 @@ add_executable(engine
 	updates.hpp
 	viewer.hpp
 )
-target_link_libraries(engine PRIVATE render sim ai music update engine_options)
+target_link_libraries(engine PRIVATE render sim ai music net update engine_options)
 set_target_properties(engine PROPERTIES OUTPUT_NAME "${ENGINE_ID}")
 configure_file(product.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/include/app/product.hpp" @ONLY)
 target_include_directories(engine PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")

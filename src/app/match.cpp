@@ -66,20 +66,22 @@ AllPlayerSettings make_usual_players(ai::Difficulty difficulty)
 
 bool SkirmishSettings::has_opponents() const
 {
-	return std::ranges::any_of(std::span(players).first(map.player_count), [&](const PlayerSettings& player) { return player.team != players[0].team; });
+	return std::ranges::any_of(get_active(), [&](const PlayerSettings& player) { return player.team != players[0].team; });
 }
 
-std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
+SkirmishSettings read_unfinished_skirmish(std::string_view name)
 {
-	if (!name.starts_with(skirmish_prefix)) return std::nullopt;
-	name.remove_prefix(skirmish_prefix.size());
 	const auto check = [](bool is_valid)
 	{
 		if (!is_valid) throw std::runtime_error("The name of the skirmish is invalid");
 	};
-	// Difficulty, color and team of each player come after these. Without them, everyone has the same difficulty, and the teams are a usual way.
+	check(name.starts_with(skirmish_prefix));
+	name.remove_prefix(skirmish_prefix.size());
+	// Difficulty, color and team of each player come after these, later also the kind and the civilization. Without them, everyone has the same
+	// difficulty, and the teams are a usual way.
 	constexpr std::size_t common_count = 12;
-	constexpr std::size_t values_per_player = 3;
+	constexpr std::size_t old_values_per_player = 3;
+	constexpr std::size_t values_per_player = 5;
 	// the teams, the fog, the civilizations and the expansion were added later
 	constexpr std::size_t min_value_count = 8;
 	std::array<uint32_t, common_count + values_per_player * max_player_count> values{};
@@ -108,29 +110,53 @@ std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
 		.players = make_usual_players(ai::Difficulty(difficulty)),
 		.is_demo = is_demo != 0,
 		.has_fog = has_fog != 0,
-		.civilization = civilization
+		.has_civilizations = civilization != 0
 	};
 	set_teams(settings.players, Teams(teams));
+	// that of the first one, once
+	if (civilization > random_civilization) settings.players[0].civilization = civilization;
 	if (count <= common_count)
 	{
 		check(count >= min_value_count);
 		return settings;
 	}
-	check(count == common_count + values_per_player * player_count);
+	const std::size_t size = count == common_count + old_values_per_player * player_count ? old_values_per_player : values_per_player;
+	check(count == common_count + size * player_count);
 	for (uint32_t i = 0; i < player_count; i++)
 	{
-		const std::span<const uint32_t> player = std::span(values).subspan(common_count + values_per_player * i, values_per_player);
+		const std::span<const uint32_t> player = std::span(values).subspan(common_count + size * i, size);
 		check(player[0] <= 2 && player[1] < player_color_count && player[2] >= 1 && player[2] <= max_player_count);
-		settings.players[i] = {.difficulty = ai::Difficulty(player[0]), .color = player[1], .team = player[2]};
+		PlayerSettings& result = settings.players[i];
+		result.difficulty = ai::Difficulty(player[0]);
+		result.color = player[1];
+		result.team = player[2];
+		if (size == old_values_per_player) continue;
+		check(player[3] <= uint32_t(PlayerSettings::Kind::Open) && player[4] >= random_civilization);
+		result.kind = PlayerSettings::Kind(player[3]);
+		result.civilization = player[4];
 	}
-	check(settings.has_opponents());
 	return settings;
+}
+
+std::optional<SkirmishSettings> parse_skirmish(std::string_view name)
+{
+	if (!name.starts_with(skirmish_prefix)) return std::nullopt;
+	SkirmishSettings settings = read_unfinished_skirmish(name);
+	if (!settings.has_opponents() || std::ranges::contains(settings.get_active(), PlayerSettings::Kind::Open, &PlayerSettings::kind)) throw std::runtime_error("The name of the skirmish is invalid");
+	return settings;
+}
+
+std::string write_skirmish(const SkirmishSettings& settings)
+{
+	// what follows the epoch and whether it is a demo was once the same for everyone
+	std::string name = std::format("{}{},{},{},{},{},{},0,{},0,{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.is_demo), uint32_t(settings.has_fog), uint32_t(settings.has_civilizations), uint32_t(settings.version));
+	for (const PlayerSettings& player : settings.get_active()) name += std::format(",{},{},{},{},{}", uint32_t(player.difficulty), player.color, player.team, uint32_t(player.kind), player.civilization);
+	return name;
 }
 
 formats::GameVersion get_version(std::string_view name)
 {
-	const std::optional<SkirmishSettings> skirmish = parse_skirmish(name);
-	return skirmish ? skirmish->version : parse_mission(name).version;
+	return name.starts_with(skirmish_prefix) ? read_unfinished_skirmish(name).version : parse_mission(name).version;
 }
 
 MissionName parse_mission(std::string_view name)
@@ -148,31 +174,33 @@ bool is_mission(std::string_view name)
 	return !name.starts_with(skirmish_prefix);
 }
 
-Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules)
+Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules, sim::PlayerId human)
 {
-	if (settings.civilization >= first_civilization + rules.civilizations.size()) throw std::runtime_error("There is no such civilization");
+	const std::span<const PlayerSettings> players = settings.get_active();
+	if (settings.has_civilizations && std::ranges::any_of(players, [&](const PlayerSettings& player) { return player.civilization >= first_civilization + rules.civilizations.size(); })) throw std::runtime_error("There is no such civilization");
 	Match match;
-	// what follows the epoch and whether it is a demo was once the same for everyone
-	match.name = std::format("{}{},{},{},{},{},{},0,{},0,{},{},{}", skirmish_prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.is_demo), uint32_t(settings.has_fog), settings.civilization, uint32_t(settings.version));
-	const std::span<const PlayerSettings> players = std::span(settings.players).first(settings.map.player_count);
-	for (const PlayerSettings& player : players) match.name += std::format(",{},{},{}", uint32_t(player.difficulty), player.color, player.team);
+	match.name = write_skirmish(settings);
 	match.has_fog = settings.has_fog;
 	match.scenario = make_random_map(settings.map);
 	// nature
 	match.players.emplace_back();
 	match.colors.push_back(0);
+	match.difficulties.push_back(ai::Difficulty::Normal);
+	if (!settings.is_demo) match.human = human;
 	for (uint32_t i = 1; i <= players.size(); i++)
 	{
 		const PlayerSettings& player = players[i - 1];
 		match.players.push_back({.team = player.team, .epoch = settings.epoch, .resources = starting_resources[settings.resources].resources});
 		match.colors.push_back(player.color);
-		if (i > 1 || settings.is_demo) match.computers.emplace_back(sim::PlayerId(i), player.difficulty, settings.map.seed + i);
+		match.difficulties.push_back(player.difficulty);
+		const bool is_person = !settings.is_demo && (i == human || player.kind == PlayerSettings::Kind::Person);
+		if (!is_person) match.computers.push_back(make_computer(settings.map.seed, sim::PlayerId(i), player.difficulty));
 	}
-	if (!settings.is_demo) match.human = sim::PlayerId(1);
 	match.civilizations.resize(match.players.size());
-	if (settings.civilization == no_civilizations) return match;
-	const std::optional<uint32_t> first = settings.civilization == random_civilization ? std::nullopt : std::optional(settings.civilization - first_civilization);
-	const std::vector<uint32_t> civilizations = choose_civilizations(rules.civilizations, first, settings.map.player_count, settings.epoch, settings.map.seed);
+	if (!settings.has_civilizations) return match;
+	std::vector<std::optional<uint32_t>> wishes;
+	for (const PlayerSettings& player : players) wishes.push_back(player.civilization < first_civilization ? std::nullopt : std::optional(player.civilization - first_civilization));
+	const std::vector<uint32_t> civilizations = choose_civilizations(rules.civilizations, wishes, settings.epoch, settings.map.seed);
 	for (std::size_t i = 0; i < civilizations.size(); i++)
 	{
 		match.civilizations[i + 1] = civilizations[i];
@@ -181,12 +209,22 @@ Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules)
 	return match;
 }
 
+ai::ComputerPlayer make_computer(uint32_t seed, sim::PlayerId player, ai::Difficulty difficulty)
+{
+	return ai::ComputerPlayer(player, difficulty, seed + player);
+}
+
+void replace_person(Match& match, sim::PlayerId player, uint32_t seed)
+{
+	match.computers.push_back(make_computer(seed, player, match.difficulties.at(player)));
+}
+
 Match make_match(const GameData& data, const GameRules& rules, std::string_view name)
 {
 	if (const std::optional<SkirmishSettings> skirmish = parse_skirmish(name)) return make_skirmish(*skirmish, rules);
 	const MissionName mission = parse_mission(name);
 	FoundScenario found = load_scenario(mission.version == formats::GameVersion::Expansion ? data.expansion_directory.value_or(data.game_directory) : data.game_directory, mission);
-	Match match{.name = std::move(found.name), .scenario = std::move(found.scenario), .players = {}, .human = std::nullopt, .computers = {}, .civilizations = {}, .colors = {}, .script = std::nullopt};
+	Match match{.name = std::move(found.name), .scenario = std::move(found.scenario), .players = {}, .human = std::nullopt, .computers = {}, .difficulties = {}, .civilizations = {}, .colors = {}, .script = std::nullopt};
 	match.colors.push_back(0);
 	for (uint32_t i = 0; i < player_color_count; i++) match.colors.push_back(i);
 	if (!match.scenario.script || match.scenario.players.empty()) return match;

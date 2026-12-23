@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,6 @@ std::vector<uint32_t> find_types_in_set(const GameData& data, uint32_t set_numbe
 
 // Without the bonuses that make no difference in these rules. Their order only depends on the game's table, as skirmishes refer to it.
 std::vector<GameCivilization> make_civilizations(const GameData& data, const sim::Rules& rules);
-// One for each player, all different as long as there are enough, and suitable for the epoch. The first players can have a certain one.
-std::vector<uint32_t> choose_civilizations(const std::vector<GameCivilization>& civilizations, std::optional<uint32_t> first, uint32_t player_count, uint32_t epoch, uint32_t seed);
+// One for each player. Whoever has no wish gets one that nobody else has, as long as there are enough, and that is suitable for the epoch.
+std::vector<uint32_t> choose_civilizations(const std::vector<GameCivilization>& civilizations, std::span<const std::optional<uint32_t>> wishes, uint32_t epoch, uint32_t seed);
 } // namespace app

@@ -32,6 +32,8 @@ struct RandomMapSettings
 	// of the map's sides, see formats::TerrainMap
 	uint32_t side_length = 60;
 	uint32_t player_count = 2;
+
+	bool operator==(const RandomMapSettings&) const = default;
 };
 
 // A map with the town of every player, who are 1 and up. All of them have the same resources close by. The same settings lead to

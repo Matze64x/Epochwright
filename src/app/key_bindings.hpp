@@ -22,6 +22,7 @@ enum class KeyAction : uint8_t
 	Cheats,
 	Objectives,
 	Diplomacy,
+	// also writes to the others in a multiplayer game
 	SkipCinematic,
 	DebugWindow,
 	MoveUp,

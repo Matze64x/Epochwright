@@ -61,7 +61,15 @@ void begin_window(const char* name, ImVec2 center, ImVec2 size)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion) : ui(ui), options(options), rules(rules), updates(updates), has_expansion(has_expansion), saved_games(ui, std::move(save_directory)), sound_player(sound_player), campaigns(campaigns), progress(progress)
+namespace
+{
+void forget_civilizations(SkirmishSettings& settings)
+{
+	for (PlayerSettings& player : settings.players) player.civilization = random_civilization;
+}
+} // namespace
+
+MainMenu::MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, std::unique_ptr<NetGame>& net_game, NetIdentity& identity, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion) : ui(ui), options(options), rules(rules), updates(updates), net_game(net_game), identity(identity), chat(ui), has_expansion(has_expansion), saved_games(ui, std::move(save_directory)), sound_player(sound_player), campaigns(campaigns), progress(progress)
 {
 	const uint32_t seed = std::random_device()();
 	if (last_settings)
@@ -69,13 +77,12 @@ MainMenu::MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, co
 		settings = *last_settings;
 		settings.map.seed = seed;
 		// the games have different epochs and civilizations
-		if (settings.version != ui.get_data().version && settings.civilization >= first_civilization) settings.civilization = random_civilization;
+		if (settings.version != ui.get_data().version) forget_civilizations(settings);
 		settings.version = ui.get_data().version;
 		settings.epoch = std::min(settings.epoch, uint32_t(ui.get_data().epochs.size()) - 1);
 		return;
 	}
 	settings.map = {.seed = seed, .kind = MapKind::Continental, .side_length = 70, .player_count = 2};
-	settings.civilization = random_civilization;
 	settings.version = ui.get_data().version;
 }
 
@@ -87,7 +94,7 @@ std::optional<SkirmishSettings> MainMenu::get_settings_for_other_version() const
 void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
 {
 	sound_player.update();
-	if (event_handler.was_key_pressed(vkte::Key::Escape))
+	if (event_handler.was_key_pressed(vkte::Key::Escape) && !(net_game && ImGui::GetIO().WantTextInput))
 	{
 		if (screen == Screen::Options)
 		{
@@ -99,7 +106,8 @@ void MainMenu::handle_input(const vkte::EventHandler& event_handler, float)
 			sound_player.stop_voice();
 			screen = Screen::Campaigns;
 		}
-		else if (screen == Screen::Skirmish || screen == Screen::Load || screen == Screen::Campaigns) screen = Screen::Title;
+		else if (screen == Screen::Skirmish && net_game) leave_lobby("");
+		else if (screen == Screen::Skirmish || screen == Screen::Multiplayer || screen == Screen::Load || screen == Screen::Campaigns) screen = Screen::Title;
 		else if (screen == Screen::Title) is_quitting = true;
 	}
 }
@@ -205,6 +213,9 @@ void MainMenu::draw_overlay()
 	case Screen::Skirmish:
 		draw_skirmish();
 		break;
+	case Screen::Multiplayer:
+		draw_multiplayer();
+		break;
 	case Screen::Load:
 		draw_load();
 		break;
@@ -255,11 +266,13 @@ void MainMenu::draw_title()
 	}
 	if (ui.draw_button("Demo", button))
 	{
-		settings.is_demo = true;
-		settings.map.player_count = std::max(settings.map.player_count, 2u);
-		screen = Screen::Loading;
+		start_alone(true);
 	}
-	ui.draw_button(data.get_text(multiplayer_text, "Multiplayer").c_str(), button, false);
+	if (ui.draw_button(data.get_text(multiplayer_text, "Multiplayer").c_str(), button))
+	{
+		message.clear();
+		screen = Screen::Multiplayer;
+	}
 	if (ui.draw_button("Options", button))
 	{
 		options.open();
@@ -270,7 +283,14 @@ void MainMenu::draw_title()
 	ImGui::End();
 	draw_installation();
 	if (updates) draw_updates();
+	draw_message();
+}
+
+// what went wrong, at the bottom
+void MainMenu::draw_message()
+{
 	if (message.empty()) return;
+	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
 	ImGui::PushFont(ui.get_text_font());
 	ImDrawList* const list = ImGui::GetForegroundDrawList();
 	const ImVec2 text_size = ImGui::CalcTextSize(message.c_str());
@@ -487,7 +507,7 @@ void MainMenu::draw_briefing()
 void MainMenu::draw_civilization(ImVec2 center, ImVec2 size)
 {
 	const float scale = Ui::get_scale();
-	const GameCivilization& civilization = rules.civilizations[settings.civilization - first_civilization];
+	const GameCivilization& civilization = rules.civilizations[settings.players[0].civilization - first_civilization];
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
 	begin_window("civilization", center, size);
 	ImGui::PushFont(ui.get_title_font());
@@ -509,7 +529,203 @@ void MainMenu::draw_civilization(ImVec2 center, ImVec2 size)
 	ImGui::End();
 }
 
-// difficulty, color and team of everyone
+void MainMenu::start_alone(bool is_demo)
+{
+	settings.is_demo = is_demo;
+	for (PlayerSettings& player : settings.players) player.kind = PlayerSettings::Kind::Computer;
+	screen = Screen::Loading;
+}
+
+void MainMenu::host(const SkirmishSettings& new_settings)
+{
+	net_game = std::make_unique<NetGame>(identity.name, new_settings, identity.is_local);
+	message.clear();
+	screen = Screen::Skirmish;
+}
+
+void MainMenu::join()
+{
+	net_game = std::make_unique<NetGame>(identity.name, identity.host_address);
+	message.clear();
+	screen = Screen::Skirmish;
+}
+
+void MainMenu::leave_lobby(std::string reason)
+{
+	net_game.reset();
+	message = std::move(reason);
+	screen = Screen::Multiplayer;
+}
+
+void MainMenu::draw_multiplayer()
+{
+	ui.draw_background("textures/singleplayer");
+	const float scale = Ui::get_scale();
+	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
+	const ImVec2 size(900.0f * scale, 640.0f * scale);
+	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
+	begin_window("multiplayer", center, size);
+	const float margin = 40.0f * scale;
+	const float field_x = 300.0f * scale;
+	const ImVec2 button(360.0f * scale, 84.0f * scale);
+	const auto draw_field = [&](const char* label, const char* hint, std::string& value, std::size_t max_size)
+	{
+		std::array<char, 128> text{};
+		value.copy(text.data(), std::min(value.size(), text.size() - 1));
+		ImGui::PushFont(ui.get_text_font());
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f * scale, 11.0f * scale));
+		ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(70, 52, 30, 230));
+		ImGui::SetCursorPosX(margin);
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(label);
+		ImGui::SameLine(field_x);
+		ImGui::SetNextItemWidth(size.x - field_x - margin);
+		const bool is_entered = ImGui::InputTextWithHint((std::string("##") + label).c_str(), hint, text.data(), std::min(text.size(), max_size + 1), ImGuiInputTextFlags_EnterReturnsTrue);
+		value = text.data();
+		ImGui::PopStyleColor();
+		ImGui::PopStyleVar();
+		ImGui::PopFont();
+		return is_entered;
+	};
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(margin, 26.0f * scale));
+	ImGui::TextUnformatted(ui.get_data().get_text(multiplayer_text, "Multiplayer").c_str());
+	ImGui::PopFont();
+	ImGui::SetCursorPosY(115.0f * scale);
+	draw_field("Your name", "Player", identity.name, net::max_name_size);
+	ImGui::SetCursorPosY(205.0f * scale);
+	const bool is_entered = draw_field("Address of the host", "such as 192.168.1.20", identity.host_address, 100);
+	ImGui::PushFont(ui.get_title_font());
+	ImGui::SetCursorPos(ImVec2(size.x - margin - button.x, 285.0f * scale));
+	const bool has_address = !identity.host_address.empty();
+	const bool joins = ui.draw_button("Join a game", button, has_address) || (is_entered && has_address);
+	ImGui::SetCursorPos(ImVec2(margin, 285.0f * scale));
+	const bool hosts = ui.draw_button("Host a game", button);
+	ImGui::SetCursorPos(ImVec2(margin, size.y - button.y - 30.0f * scale));
+	if (ui.draw_button(ui.get_data().get_text(cancel_text, "Cancel").c_str(), button))
+	{
+		message.clear();
+		screen = Screen::Title;
+	}
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPos(ImVec2(margin, 400.0f * scale));
+	ImGui::PushTextWrapPos(size.x - margin);
+	ImGui::TextUnformatted("One player hosts the game, and the others connect to that address. In the same network this works right away; over the internet, a virtual network such as Tailscale connects you. If Windows asks the host whether others may connect, allow it.");
+	ImGui::PopTextWrapPos();
+	ImGui::PopFont();
+	ImGui::End();
+	draw_message();
+	try
+	{
+		if (joins) join();
+		else if (hosts)
+		{
+			// everybody can come until the host decides otherwise
+			SkirmishSettings new_settings = settings;
+			for (PlayerSettings& player : new_settings.players) player.kind = PlayerSettings::Kind::Open;
+			host(new_settings);
+		}
+	}
+	catch (const std::exception& e)
+	{
+		leave_lobby(e.what());
+	}
+}
+
+void MainMenu::draw_connecting()
+{
+	const float scale = Ui::get_scale();
+	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
+	const ImVec2 size(720.0f * scale, 250.0f * scale);
+	const ImVec2 center(screen_size.x / 2.0f, screen_size.y / 2.0f);
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
+	begin_window("connecting", center, size);
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPos(ImVec2(40.0f * scale, 40.0f * scale));
+	ImGui::Text("Connecting to %s...", identity.host_address.c_str());
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_title_font());
+	const ImVec2 button(360.0f * scale, 84.0f * scale);
+	ImGui::SetCursorPos(ImVec2((size.x - button.x) / 2.0f, size.y - button.y - 30.0f * scale));
+	const bool is_cancelled = ui.draw_button(ui.get_data().get_text(cancel_text, "Cancel").c_str(), button);
+	ImGui::PopFont();
+	ImGui::End();
+	if (is_cancelled) leave_lobby("");
+}
+
+bool MainMenu::update_lobby()
+{
+	if (net_game->is_closed())
+	{
+		leave_lobby(net_game->get_error());
+		return false;
+	}
+	if (net_game->is_connecting())
+	{
+		draw_connecting();
+		return false;
+	}
+	settings = net_game->get_settings();
+	if (settings.version == formats::GameVersion::Expansion && !has_expansion)
+	{
+		leave_lobby("The host plays The Art of Conquest, which isn't installed here");
+		return false;
+	}
+	// the other one is loaded first
+	if (settings.version != ui.get_data().version) return false;
+	// what others wish for may not exist
+	for (PlayerSettings& player : settings.players)
+	{
+		if (player.civilization >= first_civilization + rules.civilizations.size()) player.civilization = random_civilization;
+	}
+	if (!net_game->take_start()) return true;
+	screen = Screen::Loading;
+	return false;
+}
+
+void MainMenu::draw_chat(ImVec2 center, ImVec2 size)
+{
+	const float margin = 24.0f * Ui::get_scale();
+	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
+	begin_window("lobby chat", center, size);
+	ImGui::PushFont(ui.get_text_font());
+	std::vector<uint32_t> colors{0};
+	for (const PlayerSettings& player : settings.players) colors.push_back(player.color);
+	ImGui::SetCursorPos(ImVec2(margin, margin));
+	ImGui::BeginGroup();
+	chat.draw(*net_game, colors, ImVec2(size.x - 2.0f * margin, size.y - 2.0f * margin));
+	ImGui::EndGroup();
+	ImGui::PopFont();
+	ImGui::End();
+}
+
+// where the others can connect to
+void MainMenu::draw_addresses(float x, float width)
+{
+	ImGui::SetCursorPosX(x);
+	ImGui::PushTextWrapPos(x + width);
+	if (!net_game->is_host()) ImGui::TextUnformatted("The host chooses the settings and starts the game.");
+	else if (net_game->get_addresses().empty()) ImGui::TextUnformatted("This computer isn't connected to a network.");
+	else
+	{
+		std::string text = "Others can join at ";
+		// there can be many of virtual machines
+		constexpr std::size_t max_count = 4;
+		const std::vector<std::string>& addresses = net_game->get_addresses();
+		for (std::size_t i = 0; i < std::min(addresses.size(), max_count); i++)
+		{
+			if (i > 0) text += i + 1 == std::min(addresses.size(), max_count) ? " or " : ", ";
+			text += addresses[i];
+			if (net::is_tailscale_address(addresses[i])) text += " (Tailscale)";
+		}
+		ImGui::TextUnformatted(text.c_str());
+	}
+	ImGui::PopTextWrapPos();
+}
+
+// Who plays, and color, team and civilization of everyone. In a net game, the host decides for all, and others for themselves.
 void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 {
 	const GameData& data = ui.get_data();
@@ -531,40 +747,60 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 	const float row_height = 52.0f * scale;
 	const float swatch = 36.0f * scale;
 	const float column_gap = 12.0f * scale;
-	const float first_field = margin + swatch + 150.0f * scale;
-	const float field_width = (size.x - first_field - margin - 2.0f * column_gap) / 3.0f;
+	const float first_field = margin + swatch + (net_game ? 200.0f : 130.0f) * scale;
+	// of the whole width
+	constexpr std::array<float, 4> column_parts{0.2f, 0.21f, 0.18f, 0.41f};
+	const float fields_width = size.x - first_field - margin - float(column_parts.size() - 1) * column_gap;
+	const uint32_t own_index = net_game ? net_game->get_player() - 1u : 0;
+	const bool is_host = !net_game || net_game->is_host();
+	const std::array<std::string, net::max_player_count> names = net_game ? net_game->get_names() : std::array<std::string, net::max_player_count>();
 	const auto get_color = [&](uint32_t index)
 	{
 		const glm::vec3 color = get_player_color(data, std::array{0u, index}, 1);
 		return ImVec4(color.x, color.y, color.z, 1.0f);
 	};
 	constexpr ImGuiColorEditFlags swatch_flags = ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop;
-	const std::span<PlayerSettings> players = std::span(settings.players).first(settings.map.player_count);
+	const std::span<PlayerSettings> players = settings.get_active();
 	for (uint32_t i = 0; i < players.size(); i++)
 	{
 		PlayerSettings& player = players[i];
 		const float y = 96.0f * scale + float(i) * row_height;
 		const auto start_field = [&](uint32_t column)
 		{
-			ImGui::SetCursorPos(ImVec2(first_field + float(column) * (field_width + column_gap), y));
-			ImGui::SetNextItemWidth(field_width);
+			float x = first_field;
+			for (uint32_t j = 0; j < column; j++) x += column_parts[j] * fields_width + column_gap;
+			ImGui::SetCursorPos(ImVec2(x, y));
+			ImGui::SetNextItemWidth(column_parts[column] * fields_width);
 		};
 		ImGui::PushID(int(i));
 		ImGui::SetCursorPos(ImVec2(margin, y));
 		ImGui::ColorButton("swatch", get_color(player.color), swatch_flags, ImVec2(swatch, swatch));
 		ImGui::SetCursorPos(ImVec2(margin + swatch + column_gap, y));
 		ImGui::AlignTextToFramePadding();
-		ImGui::TextUnformatted(i == 0 ? "You" : std::format("Player {}", i + 1).c_str());
+		// long names end at the first field
+		const ImVec2 corner = ImGui::GetCursorScreenPos();
+		ImGui::PushClipRect(corner, ImVec2(corner.x + first_field - margin - swatch - 1.5f * column_gap, corner.y + row_height), true);
+		ImGui::TextUnformatted(!names[i].empty() ? names[i].c_str() : i == own_index ? "You" : std::format("Player {}", i + 1).c_str());
+		ImGui::PopClipRect();
+		ImGui::BeginDisabled(!is_host && i != own_index);
 		start_field(0);
 		const auto get_difficulty = [&](uint32_t difficulty) { return data.get_text(difficulty_texts[difficulty], "?"); };
-		if (i > 0 && ImGui::BeginCombo("##difficulty", get_difficulty(uint32_t(player.difficulty)).c_str()))
+		using Kind = PlayerSettings::Kind;
+		const bool is_computer = !net_game || player.kind == Kind::Computer;
+		ImGui::BeginDisabled(!is_host);
+		if (i > 0 && ImGui::BeginCombo("##kind", is_computer ? get_difficulty(uint32_t(player.difficulty)).c_str() : player.kind == Kind::Person ? "Person" : "Open"))
 		{
+			// whoever is there already stays
+			if (net_game && ImGui::Selectable(player.kind == Kind::Person ? "Person" : "Open", !is_computer) && is_computer) player.kind = Kind::Open;
 			for (uint32_t j = 0; j < difficulty_texts.size(); j++)
 			{
-				if (ImGui::Selectable(get_difficulty(j).c_str(), j == uint32_t(player.difficulty))) player.difficulty = ai::Difficulty(j);
+				if (!ImGui::Selectable(get_difficulty(j).c_str(), is_computer && j == uint32_t(player.difficulty))) continue;
+				player.difficulty = ai::Difficulty(j);
+				player.kind = Kind::Computer;
 			}
 			ImGui::EndCombo();
 		}
+		ImGui::EndDisabled();
 		start_field(1);
 		if (ImGui::BeginCombo("##color", get_color_name(data, player.color).c_str(), ImGuiComboFlags_HeightLargest))
 		{
@@ -593,18 +829,36 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 			}
 			ImGui::EndCombo();
 		}
+		start_field(3);
+		const auto get_civilization = [&](uint32_t civilization)
+		{
+			if (civilization < first_civilization || civilization - first_civilization >= rules.civilizations.size()) return std::string("Random civilization");
+			const GameCivilization& found = rules.civilizations[civilization - first_civilization];
+			return std::format("{} ({})", found.name, found.period);
+		};
+		if (settings.has_civilizations && ImGui::BeginCombo("##civilization", get_civilization(player.civilization).c_str(), ImGuiComboFlags_HeightLarge))
+		{
+			for (uint32_t j = random_civilization; j < first_civilization + rules.civilizations.size(); j++)
+			{
+				if (ImGui::Selectable(get_civilization(j).c_str(), j == player.civilization)) player.civilization = j;
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::EndDisabled();
 		ImGui::PopID();
 	}
 	ImGui::SetCursorPos(ImVec2(margin, 104.0f * scale + float(players.size()) * row_height));
-	for (std::size_t i = 0; i < teams_names.size(); i++)
+	for (std::size_t i = 0; i < teams_names.size() && is_host; i++)
 	{
 		if (i > 0) ImGui::SameLine(0.0f, column_gap);
 		if (ImGui::Button(teams_names[i])) set_teams(settings.players, Teams(i));
 	}
-	if (!settings.has_opponents())
+	const std::ptrdiff_t open_count = net_game ? std::ranges::count(players, PlayerSettings::Kind::Open, &PlayerSettings::kind) : 0;
+	const std::string problem = !settings.has_opponents() ? (net_game ? "Everybody is in the same team" : "You need an opponent") : open_count > 0 ? std::format("{} {} open", open_count, open_count == 1 ? "place is" : "places are") : "";
+	if (!problem.empty())
 	{
-		ImGui::SameLine(0.0f, column_gap);
-		ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f), "You need an opponent");
+		if (is_host) ImGui::SameLine(0.0f, column_gap);
+		ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f), "%s", problem.c_str());
 	}
 	ImGui::PopStyleColor(5);
 	ImGui::PopStyleVar();
@@ -615,6 +869,8 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 void MainMenu::draw_skirmish()
 {
 	ui.draw_background("textures/singleplayer");
+	if (net_game && !update_lobby()) return;
+	const bool is_host = !net_game || net_game->is_host();
 	const GameData& data = ui.get_data();
 	const float scale = Ui::get_scale();
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
@@ -625,18 +881,26 @@ void MainMenu::draw_skirmish()
 	const ImVec2 center((screen_size.x - width - gap) / 2.0f, screen_size.y / 2.0f);
 	const float right_x = center.x + (size.x + width) / 2.0f + gap;
 	const float top = center.y - size.y / 2.0f;
-	const float players_height = settings.civilization >= first_civilization ? (190.0f + 52.0f * float(settings.map.player_count)) * scale : size.y;
+	const uint32_t civilization = settings.has_civilizations && settings.players[0].civilization >= first_civilization ? settings.players[0].civilization : 0;
+	const bool has_lower_part = net_game || civilization > 0;
+	const float players_height = has_lower_part ? (190.0f + 52.0f * float(settings.map.player_count)) * scale : size.y;
+	const PlayerSettings own = net_game ? settings.players.at(net_game->get_player() - 1u) : PlayerSettings();
 	draw_players(ImVec2(right_x, top + players_height / 2.0f), ImVec2(width, players_height));
-	if (settings.civilization >= first_civilization)
+	if (net_game && !is_host)
+	{
+		if (const PlayerSettings& wanted = settings.players.at(net_game->get_player() - 1u); wanted != own) net_game->wish(wanted);
+	}
+	if (has_lower_part)
 	{
 		const float height = size.y - players_height - gap;
-		draw_civilization(ImVec2(right_x, top + size.y - height / 2.0f), ImVec2(width, height));
+		if (net_game) draw_chat(ImVec2(right_x, top + size.y - height / 2.0f), ImVec2(width, height));
+		else draw_civilization(ImVec2(right_x, top + size.y - height / 2.0f), ImVec2(width, height));
 	}
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(center.x - size.x / 2.0f, center.y - size.y / 2.0f), ImVec2(center.x + size.x / 2.0f, center.y + size.y / 2.0f), IM_COL32(25, 18, 10, 235), 18.0f);
 	begin_window("skirmish", center, size);
 	ImGui::PushFont(ui.get_title_font());
 	ImGui::SetCursorPos(ImVec2(40.0f * scale, 26.0f * scale));
-	ImGui::Text("%s", data.get_text(random_map_text, "Random Map").c_str());
+	ImGui::Text("%s", net_game ? data.get_text(multiplayer_text, "Multiplayer").c_str() : data.get_text(random_map_text, "Random Map").c_str());
 	ImGui::PopFont();
 	ImGui::PushFont(ui.get_text_font());
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f * scale, 11.0f * scale));
@@ -648,6 +912,7 @@ void MainMenu::draw_skirmish()
 	const float label_x = 40.0f * scale;
 	const float field_x = 330.0f * scale;
 	ImGui::SetCursorPosY(100.0f * scale);
+	ImGui::BeginDisabled(!is_host);
 	const auto draw_choice = [&](const std::string& label, uint32_t& value, uint32_t count, const auto& get_name)
 	{
 		ImGui::SetCursorPosX(label_x);
@@ -666,7 +931,16 @@ void MainMenu::draw_skirmish()
 	{
 		uint32_t version = uint32_t(settings.version);
 		draw_choice("Game", version, 2, [](uint32_t i) { return std::string(i == 0 ? "Empire Earth" : "The Art of Conquest"); });
-		settings.version = formats::GameVersion(version);
+		if (settings.version != formats::GameVersion(version))
+		{
+			settings.version = formats::GameVersion(version);
+			forget_civilizations(settings);
+			if (settings.version == formats::GameVersion::Original)
+			{
+				settings.epoch = std::min(settings.epoch, space_epoch - 1);
+				if (settings.map.kind == MapKind::Space) settings.map.kind = MapKind::Continental;
+			}
+		}
 	}
 	// the last one is in space
 	const uint32_t map_kind_count = uint32_t(map_kind_names.size()) - (settings.version == formats::GameVersion::Expansion ? 0 : 1);
@@ -679,13 +953,9 @@ void MainMenu::draw_skirmish()
 	uint32_t opponents = settings.map.player_count - 2;
 	draw_choice("Other players", opponents, 7, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;
-	draw_choice("Civilization", settings.civilization, first_civilization + uint32_t(rules.civilizations.size()), [&](uint32_t i)
-	{
-		if (i == no_civilizations) return std::string("None, for nobody");
-		if (i == random_civilization) return std::string("Random");
-		const GameCivilization& civilization = rules.civilizations[i - first_civilization];
-		return std::format("{} ({})", civilization.name, civilization.period);
-	});
+	uint32_t has_civilizations = settings.has_civilizations ? 1 : 0;
+	draw_choice("Civilizations", has_civilizations, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
+	settings.has_civilizations = has_civilizations == 1;
 	draw_choice(data.get_text(resources_text, "Resources"), settings.resources, uint32_t(starting_resources.size()), [&](uint32_t i) { return data.get_text(starting_resources_texts[i], starting_resources[i].name); });
 	if (settings.map.kind == MapKind::Space)
 	{
@@ -703,21 +973,32 @@ void MainMenu::draw_skirmish()
 	ImGui::SameLine(field_x);
 	ImGui::SetNextItemWidth(size.x - field_x - label_x);
 	ImGui::InputScalar("##seed", ImGuiDataType_U32, &settings.map.seed);
+	ImGui::EndDisabled();
+	if (net_game) draw_addresses(label_x, size.x - 2.0f * label_x);
 	ImGui::PopStyleColor(4);
 	ImGui::PopStyleVar(2);
 	ImGui::PopFont();
 
 	ImGui::PushFont(ui.get_title_font());
 	const ImVec2 button(360.0f * scale, 84.0f * scale);
+	bool is_cancelled = false;
 	ImGui::SetCursorPos(ImVec2(label_x, size.y - button.y - 30.0f * scale));
-	if (ui.draw_button(data.get_text(cancel_text, "Cancel").c_str(), button)) screen = Screen::Title;
-	ImGui::SameLine(size.x - button.x - label_x);
-	if (ui.draw_button(data.get_text(start_text, "Start Game").c_str(), button, settings.has_opponents()))
+	if (ui.draw_button(data.get_text(cancel_text, "Cancel").c_str(), button)) is_cancelled = true;
+	bool starts = false;
+	if (is_host)
 	{
-		settings.is_demo = false;
-		screen = Screen::Loading;
+		if (net_game) net_game->set_settings(settings);
+		ImGui::SameLine(size.x - button.x - label_x);
+		starts = ui.draw_button(data.get_text(start_text, "Start Game").c_str(), button, net_game ? net_game->can_start() : settings.has_opponents());
 	}
 	ImGui::PopFont();
 	ImGui::End();
+	if (is_cancelled)
+	{
+		if (net_game) leave_lobby("");
+		else screen = Screen::Title;
+	}
+	else if (starts && net_game) net_game->start();
+	else if (starts) start_alone(false);
 }
 } // namespace app

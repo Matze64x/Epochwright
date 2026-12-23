@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -15,6 +16,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 
 #include "app/replay_file.hpp"
 
@@ -176,6 +178,9 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	music_box(music_box),
 	sounds(sound_player, ui.get_data(), game.get_world()),
 	speed(start.speed),
+	net(start.net),
+	is_net_game(start.net != nullptr),
+	chat(ui),
 	options(options),
 	saved_games(ui, start.save_directory),
 	selection_model_index(renderer.add_model(make_ring()))
@@ -186,6 +191,12 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	{
 		for (const formats::ScenarioPlayer& player : match.scenario.players) player_names.push_back(player.name);
 		mission.emplace(ui, sound_player, *match.scenario.script, std::move(start.campaign_files), get_player());
+	}
+	if (net)
+	{
+		const std::array<std::string, net::max_player_count> names = net->get_names();
+		player_names.assign(1, "");
+		player_names.insert(player_names.end(), names.begin(), names.end());
 	}
 	player_names.resize(match.players.size());
 	for (std::size_t i = 0; i < player_names.size(); i++)
@@ -211,6 +222,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	fog.update(get_world());
 	fog.animate(1.0f);
 	update_instances(0.0f);
+	if (net) net->set_loaded(get_world().get_hash());
 }
 
 GameView::~GameView()
@@ -250,7 +262,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	{
 		stop_placing();
 		selection_start.reset();
-		if (keys.was_pressed(KeyAction::Pause)) is_paused = !is_paused;
+		if (keys.was_pressed(KeyAction::Pause)) toggle_pause();
 		if (keys.was_pressed(KeyAction::SkipCinematic) && !is_menu_open) is_skipping = true;
 	}
 	else if (!is_menu_open)
@@ -259,12 +271,12 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		give_commands(event_handler);
 	}
 	run_ticks(seconds);
-	if (mission) mission->animate(get_world(), camera, seconds * float(speed), is_paused || is_menu_open);
+	if (mission) mission->animate(get_world(), camera, seconds * float(speed), is_stopped());
 	hovered_order = !is_menu_open && !is_watching() && !building_tech && !is_choosing_ability_target && !cheats.get_creation() && !selection_start && can_command() && !ImGui::GetIO().WantCaptureMouse ? find_order(mouse_position, keys.is_down(KeyAction::Add)) : FoundOrder();
 	fog.animate(seconds);
 	sound_player.update();
 	music_box.set_mood(sounds.get_mood());
-	update_instances(is_paused || is_menu_open ? 0.0f : seconds * float(speed));
+	update_instances(is_stopped() || is_starved ? 0.0f : seconds * float(speed));
 }
 
 sim::PlayerId GameView::get_player() const
@@ -307,13 +319,14 @@ void GameView::move_camera(const vkte::EventHandler& event_handler, float second
 
 void GameView::give_commands(const vkte::EventHandler& event_handler)
 {
-	if (keys.was_pressed(KeyAction::Pause)) is_paused = !is_paused;
-	if (keys.was_pressed(KeyAction::Faster)) speed = std::min(speed * 2, max_speed);
-	if (keys.was_pressed(KeyAction::Slower)) speed = std::max(speed / 2, 1);
+	if (keys.was_pressed(KeyAction::Pause)) toggle_pause();
+	if (keys.was_pressed(KeyAction::Faster)) change_speed(std::min(speed * 2, max_speed));
+	if (keys.was_pressed(KeyAction::Slower)) change_speed(std::max(speed / 2, 1));
+	if (net && keys.was_pressed(KeyAction::SkipCinematic)) chat.open();
 
 	if (keys.was_pressed(KeyAction::IdleCitizen)) select_idle_worker();
 	// a replay has its own commands
-	if (keys.was_pressed(KeyAction::Cheats) && !start.replay) cheats.toggle();
+	if (keys.was_pressed(KeyAction::Cheats) && !start.replay && !is_net_game) cheats.toggle();
 
 	const bool is_shift_down = keys.is_down(KeyAction::Add);
 	for (std::size_t i = 0; i < groups.size(); i++)
@@ -787,8 +800,91 @@ void GameView::select_idle_worker()
 	}
 }
 
+void GameView::toggle_pause()
+{
+	if (net) net->toggle_pause();
+	else is_paused = !is_paused;
+}
+
+void GameView::change_speed(int new_speed)
+{
+	if (!net) speed = new_speed;
+	else if (net->is_host()) net->set_speed(new_speed);
+	else show_message("Only the host can change the speed");
+}
+
+std::vector<sim::Command> GameView::take_computer_commands()
+{
+	std::vector<sim::Command> commands;
+	for (ai::ComputerPlayer& computer : match.computers)
+	{
+		for (sim::Command& command : computer.play(get_world())) commands.push_back(std::move(command));
+	}
+	return commands;
+}
+
+// Everybody runs the ticks that the host sends. The commands of whoever is here go to the host first, unless it is here.
+void GameView::run_net_ticks(float seconds)
+{
+	is_paused = net->is_paused();
+	speed = net->get_speed();
+	if (net->is_closed()) return;
+	net->send_commands(net->is_host() ? std::vector<sim::Command>() : std::exchange(pending_commands, {}));
+	const std::string waiting_text = net->get_waiting_text();
+	waiting_seconds = waiting_text.empty() ? 0.0f : waiting_seconds + seconds;
+	if (net->is_host())
+	{
+		for (const sim::PlayerId player : net->take_leavers()) replace_person(match, player, uint32_t(get_world().get_tick_count()));
+		if (net->take_difference())
+		{
+			// everybody has had the same commands, so this one is enough to look for the reason
+			const std::filesystem::path path = start.save_directory.parent_path() / "difference.rep";
+			save_replay(game.get_replay(), path.string());
+			spdlog::error("The game of somebody differs. The replay is in {}", path.string());
+		}
+		is_starved = !waiting_text.empty();
+		if (is_paused || is_starved) return;
+		tick_seconds = std::min(tick_seconds + seconds * float(speed), seconds_per_tick * float(max_ticks_per_frame));
+		for (; tick_seconds >= seconds_per_tick; tick_seconds -= seconds_per_tick)
+		{
+			std::vector<sim::Command> commands = std::exchange(pending_commands, {});
+			std::ranges::move(net->take_commands(), std::back_inserter(commands));
+			std::ranges::move(take_computer_commands(), std::back_inserter(commands));
+			net->send_tick(commands);
+			run_tick(std::move(commands));
+			net->report(get_world().get_tick_count(), [&] { return get_world().get_hash(); });
+		}
+		return;
+	}
+	// They don't arrive evenly. After a gap it waits for some more, and it goes a little faster if there are many.
+	const std::size_t waiting_ticks = net->get_waiting_tick_count();
+	const std::size_t usual_ticks = std::size_t(speed) + 1;
+	if (is_starved && waiting_ticks < usual_ticks) return;
+	is_starved = false;
+	const float surplus = waiting_ticks > 3 * usual_ticks ? float(waiting_ticks - 3 * usual_ticks) : 0.0f;
+	tick_seconds = std::min(tick_seconds + seconds * float(speed) * (1.0f + 0.1f * surplus), seconds_per_tick * float(max_ticks_per_frame));
+	for (; tick_seconds >= seconds_per_tick; tick_seconds -= seconds_per_tick)
+	{
+		std::optional<std::vector<sim::Command>> commands = net->take_tick();
+		if (!commands)
+		{
+			// everything stays where the last tick has brought it
+			tick_seconds = seconds_per_tick;
+			is_starved = !is_paused;
+			return;
+		}
+		run_tick(std::move(*commands));
+		net->report(get_world().get_tick_count(), [&] { return get_world().get_hash(); });
+	}
+}
+
 void GameView::run_ticks(float seconds)
 {
+	if (net)
+	{
+		run_net_ticks(seconds);
+		return;
+	}
 	if (is_paused || (is_menu_open && match.human)) return;
 	if (is_skipping && !is_watching()) is_skipping = false;
 	tick_seconds = std::min(tick_seconds + seconds * float(speed), seconds_per_tick * float(max_ticks_per_frame));
@@ -811,15 +907,8 @@ void GameView::run_ticks(float seconds)
 				commands.insert(commands.begin(), tick.commands.begin(), tick.commands.end());
 			}
 		}
-		else
-		{
-			for (ai::ComputerPlayer& computer : match.computers)
-			{
-				for (sim::Command& command : computer.play(get_world())) commands.push_back(std::move(command));
-			}
-		}
-		game.tick(std::move(commands));
-		update_mission(!is_skipping);
+		else std::ranges::move(take_computer_commands(), std::back_inserter(commands));
+		run_tick(std::move(commands));
 		if (was_skipping && !is_watching())
 		{
 			// the player goes on from here
@@ -827,10 +916,16 @@ void GameView::run_ticks(float seconds)
 			fog.update(get_world());
 			break;
 		}
-		if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
-		effects.update(get_world(), fog, drawn_entities, [&](glm::vec2 position) { return std::max(get_height(position), 0.0f); });
-		sounds.update(get_world(), get_listener(), fog.get_visible_entities());
 	}
+}
+
+void GameView::run_tick(std::vector<sim::Command> commands)
+{
+	game.tick(std::move(commands));
+	update_mission(!is_skipping);
+	if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
+	effects.update(get_world(), fog, drawn_entities, [&](glm::vec2 position) { return std::max(get_height(position), 0.0f); });
+	sounds.update(get_world(), get_listener(), fog.get_visible_entities());
 }
 
 void GameView::update_mission(bool is_watched)
@@ -1698,6 +1793,7 @@ void GameView::draw_overlay()
 	draw_confirmations();
 	draw_message();
 	draw_destruction();
+	if (net) chat.draw_in_game(*net, match.colors, hud.get_top() - 12.0f * Ui::get_scale());
 	ui.show_pointer(find_pointer());
 	if (selection_start)
 	{
@@ -1741,8 +1837,10 @@ void GameView::draw_overlay()
 	if (cheat_actions.reveals_map) fog.disable();
 	if (saved_games.is_open()) draw_saved_games();
 	else if (options.is_open()) options.draw();
+	else if (net && net->is_closed()) draw_lost_game();
 	else if (is_menu_open) draw_menu();
 	else draw_result();
+	if (net && !net->is_closed()) draw_waiting();
 }
 
 // where the power would do something
@@ -1794,7 +1892,8 @@ void GameView::draw_menu()
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 button(460.0f * scale, 84.0f * scale);
-	const ImVec2 size(button.x + 60.0f * scale, 5.0f * button.y + 90.0f * scale);
+	const bool ends_for_all = net && net->is_host();
+	const ImVec2 size(button.x + 60.0f * scale, 5.0f * button.y + (ends_for_all ? 135.0f : 90.0f) * scale);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
@@ -1805,16 +1904,83 @@ void GameView::draw_menu()
 	ImGui::SetCursorPos(ImVec2(30.0f * scale, 30.0f * scale));
 	if (ui.draw_button("Continue", button)) is_menu_open = false;
 	ImGui::SetCursorPosX(30.0f * scale);
-	if (ui.draw_button("Save the game", button, !match.computers.empty())) saved_games.open_for_saving(suggest_name(start.save_directory, match.name, get_world().get_tick_count()));
+	if (ui.draw_button("Save the game", button, !match.computers.empty() && !is_net_game)) saved_games.open_for_saving(suggest_name(start.save_directory, match.name, get_world().get_tick_count()));
 	ImGui::SetCursorPosX(30.0f * scale);
-	if (ui.draw_button("Load a game", button)) saved_games.open_for_loading();
+	if (ui.draw_button("Load a game", button, !is_net_game)) saved_games.open_for_loading();
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Options", button)) options.open();
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
 	ImGui::PopFont();
+	if (ends_for_all)
+	{
+		ImGui::PushFont(ui.get_text_font());
+		ImGui::SetCursorPosX(30.0f * scale);
+		ImGui::TextUnformatted("This ends the game for everybody.");
+		ImGui::PopFont();
+	}
 	ImGui::End();
 	ImGui::PopStyleColor();
+}
+
+// who the others wait for
+void GameView::draw_waiting()
+{
+	// not for every delay
+	constexpr float min_seconds = 1.0f;
+	const std::string text = is_paused ? "The game is paused" : waiting_seconds >= min_seconds ? net->get_waiting_text() : "";
+	if (text.empty()) return;
+	const float scale = Ui::get_scale();
+	ImGui::PushFont(ui.get_title_font());
+	const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+	const ImVec2 position((ImGui::GetIO().DisplaySize.x - size.x) / 2.0f, 110.0f * scale);
+	const ImVec2 margin(26.0f * scale, 12.0f * scale);
+	ImDrawList* const list = ImGui::GetBackgroundDrawList();
+	list->AddRectFilled(ImVec2(position.x - margin.x, position.y - margin.y), ImVec2(position.x + size.x + margin.x, position.y + size.y + margin.y), IM_COL32(30, 22, 14, 225), 8.0f * scale);
+	list->AddText(position, IM_COL32(255, 225, 155, 255), text.c_str());
+	ImGui::PopFont();
+}
+
+// the host is gone or doesn't want this player anymore
+void GameView::draw_lost_game()
+{
+	const float scale = Ui::get_scale();
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	const ImVec2 button(330.0f * scale, 80.0f * scale);
+	const float margin = 30.0f * scale;
+	const ImVec2 size(2.0f * button.x + 3.0f * margin, 280.0f * scale);
+	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.4f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowSize(size);
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 235));
+	ImGui::Begin("lost game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PushFont(ui.get_text_font());
+	ImGui::SetCursorPos(ImVec2(margin, 36.0f * scale));
+	ImGui::PushTextWrapPos(size.x - margin);
+	ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", net->get_error().c_str());
+	ImGui::SetCursorPosX(margin);
+	ImGui::TextUnformatted("You can go on without the others. The computer plays for them.");
+	ImGui::PopTextWrapPos();
+	ImGui::PopFont();
+	ImGui::PushFont(ui.get_title_font());
+	const float y = size.y - button.y - margin;
+	ImGui::SetCursorPos(ImVec2(margin, y));
+	const bool goes_on = ui.draw_button("Go on alone", button);
+	ImGui::SetCursorPos(ImVec2(2.0f * margin + button.x, y));
+	if (ui.draw_button("To the menu", button)) is_closing = true;
+	ImGui::PopFont();
+	ImGui::End();
+	ImGui::PopStyleColor();
+	if (!goes_on) return;
+	for (sim::PlayerId player = 1; player < get_world().get_players().size(); player++)
+	{
+		// only the host has had computers
+		if (player != match.human) replace_person(match, player, uint32_t(get_world().get_tick_count()));
+	}
+	net = nullptr;
+	is_paused = false;
+	is_starved = false;
+	speed = 1;
+	tick_seconds = 0.0f;
 }
 
 void GameView::draw_result()
@@ -1841,7 +2007,7 @@ void GameView::draw_result()
 		is_end_known = true;
 		is_result_hidden = false;
 	}
-	if (match.computers.empty() || is_result_hidden || (!winner && !is_lost)) return;
+	if ((match.computers.empty() && !is_net_game) || is_result_hidden || (!winner && !is_lost)) return;
 	std::string text = "You have been defeated";
 	if (winner && match.human && *winner == world.get_players()[*match.human].team) text = "Victory!";
 	else if (winner) text = std::string("Team ") + std::to_string(*winner) + " wins";

@@ -181,7 +181,7 @@ void Host::check(Peer& peer, const Progress& progress)
 	const auto own = hashes.find(progress.tick_count);
 	if (own == hashes.end() || own->second == *progress.hash) return;
 	events.push_back(Differed{.player = peer.player, .tick_count = progress.tick_count});
-	refuse(peer, "Your game isn't the same as the host's anymore. This is a bug; the replay of the game may help to find it.");
+	refuse(peer, "Your game isn't the same as the host's anymore. This is a bug.");
 }
 
 void Host::send_lobby()

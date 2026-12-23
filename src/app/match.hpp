@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,13 +26,27 @@ constexpr uint32_t max_player_count = 8;
 // what players can choose from, the first ones of GameData::colors
 constexpr uint32_t player_color_count = 16;
 
+// PlayerSettings::civilization; higher values are those of the game
+constexpr uint32_t random_civilization = 1;
+constexpr uint32_t first_civilization = 2;
+
 struct PlayerSettings
 {
+	enum class Kind : uint32_t
+	{
+		Computer,
+		Person,
+		// a person can still join
+		Open
+	};
+	// that of the first one doesn't matter in a game with one person
+	Kind kind = Kind::Computer;
 	// of the computer, if it plays
 	ai::Difficulty difficulty = ai::Difficulty::Normal;
 	uint32_t color = 0;
 	// from 1; those with the same one are allies
 	uint32_t team = 1;
+	uint32_t civilization = random_civilization;
 
 	bool operator==(const PlayerSettings&) const = default;
 };
@@ -52,11 +67,6 @@ void set_teams(AllPlayerSettings& players, Teams teams);
 // each with a color of its own, and without allies
 AllPlayerSettings make_usual_players(ai::Difficulty difficulty = ai::Difficulty::Normal);
 
-// SkirmishSettings::civilization; higher values are those of the game
-constexpr uint32_t no_civilizations = 0;
-constexpr uint32_t random_civilization = 1;
-constexpr uint32_t first_civilization = 2;
-
 // only in the expansion
 constexpr uint32_t space_epoch = 14;
 
@@ -72,11 +82,15 @@ struct SkirmishSettings
 	// no human player, to watch
 	bool is_demo = false;
 	bool has_fog = true;
-	// of the human; the computer players get random ones, unless nobody has any
-	uint32_t civilization = no_civilizations;
+	// otherwise nobody has any
+	bool has_civilizations = true;
 
 	// otherwise nobody would have to be beaten
 	bool has_opponents() const;
+	std::span<PlayerSettings> get_active() { return std::span(players).first(map.player_count); }
+	std::span<const PlayerSettings> get_active() const { return std::span(players).first(map.player_count); }
+
+	bool operator==(const SkirmishSettings&) const = default;
 };
 
 // everything that a game starts with
@@ -89,6 +103,8 @@ struct Match
 	// none controls all of them
 	std::optional<sim::PlayerId> human;
 	std::vector<ai::ComputerPlayer> computers;
+	// by player, of the computer that plays or would replace the person
+	std::vector<ai::Difficulty> difficulties;
 	bool has_fog = true;
 	// by player, in GameRules::civilizations
 	std::vector<std::optional<uint32_t>> civilizations;
@@ -100,10 +116,18 @@ struct Match
 
 // what the name of a skirmish stands for; none if it is another name, a std::runtime_error if it is invalid
 std::optional<SkirmishSettings> parse_skirmish(std::string_view name);
+// the opposite; while people still choose, it doesn't have to be a possible game
+std::string write_skirmish(const SkirmishSettings& settings);
+// throws a std::runtime_error if the numbers are invalid
+SkirmishSettings read_unfinished_skirmish(std::string_view name);
 // whose data a match with this name needs; throws like parse_skirmish()
 formats::GameVersion get_version(std::string_view name);
-// against the computer on a random map; the human is player 1
-Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules);
+// on a random map; the human is the one at this machine
+Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules, sim::PlayerId human = 1);
+// one that plays, or that replaces a person who has left
+ai::ComputerPlayer make_computer(uint32_t seed, sim::PlayerId player, ai::Difficulty difficulty);
+// a computer goes on for a person
+void replace_person(Match& match, sim::PlayerId player, uint32_t seed);
 // Which mission a name stands for; those that are too short to tell mean the first one that has them in its name, in the original's campaigns.
 struct MissionName
 {

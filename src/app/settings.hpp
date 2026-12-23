@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
 
 #include "app/key_bindings.hpp"
 
@@ -51,6 +52,9 @@ struct Settings
 	bool updates_automatically = true;
 	// whether the main menu looks like that of the expansion, if there is one
 	bool shows_expansion_title = true;
+	// in multiplayer games: what others see, and where the last game was
+	std::string player_name = "Player";
+	std::string host_address;
 	GraphicsSettings graphics;
 	KeyMap keys = get_usual_keys();
 

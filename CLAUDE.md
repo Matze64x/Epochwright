@@ -44,7 +44,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/render`: owns the window and draws the frames. The sun's direction is in both `light_common.slang` and `shadow_map.cpp`. Only this and `src/app` may use vkte.
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
-  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion; three more per player are difficulty, color and team), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
+  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion; five more per player are difficulty, color, team, kind (computer, person, open) and civilization), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
   mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation,
   `mission_view` shows what it says (camera, dialogues, objectives), and `campaigns` finds the campaigns and keeps which missions are won. Missions need
   `GameRules` of their own, which have what only scenarios use. `--simulate` with a mission lists what of its script isn't supported, and its effects in order, `--model <name>` in a viewer for models. `--record`, `--replay` and `--check-replay`
@@ -54,6 +54,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   What a player can do with a key is a `KeyAction` in `key_bindings`, never a key in the code, so that it can be remapped; texts get the
   key's name from there. In `hud`, what can be trained or built is in a strip above the panel, with each unit's upgrade
   above it and buildings in groups (`find_building_group`), and research is at the right of the screen; in the panel are the behavior (first row) and what improves the selected thing itself (last row). Scripts with `--input` have the usual keys, unless they have `--user-data`.
+  `net_game` is a game with other people from the lobby (in `main_menu`) to its end; `GameView` gets its ticks from there, and `chat_box` shows what they write.
   Saved games (`saved_games`) are replays that are run again, so they only work as long as the rules and the computer player don't change.
 - `dependencies/vkTurboEngine`: vkte, the Vulkan layer.
 
@@ -92,6 +93,9 @@ To see how the computer plays without watching, let it play against itself; the 
 ```sh
 ./build/release/src/app/epochwright --simulate 1800 --map skirmish:1,0,70,2,0,0,1,1
 ```
+
+To try multiplayer out on one machine, start one with `--host --local --map skirmish:...` (with open places) and others with `--join 127.0.0.1`. With
+`--simulate` they play without a window and print the hash of the game, which has to be the same for all. Without `--local`, Windows asks about the firewall.
 
 F4 shows who plays, and gives resources to allies (`diplomacy_window`). F2 opens the cheats in a game (`cheat_window`): resources, epochs, and any unit or building for any player. They are commands, so replays
 and saved games contain them.

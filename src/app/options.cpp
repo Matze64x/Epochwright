@@ -13,6 +13,9 @@ const char* const usage =
 	"  --map <name>         start on the map of the scenario whose name contains <name>, or a skirmish as it is called in replays:\n"
 	"                       skirmish:<number>,<kind>,<size>,<players>,<resources>,<epoch>,<difficulty>,<1 for a demo>\n"
 	"  --simulate <seconds> let the game run that long without a window and tell how it went; needs --map\n"
+	"  --host               host a multiplayer game; --map is then a skirmish with places for people\n"
+	"  --join <address>     join a multiplayer game\n"
+	"  --local              multiplayer games that are hosted can only be joined from this machine\n"
 	"  --speed <factor>     how many times faster than usual the game runs; needs --map\n"
 	"  --distance <cells>   look at the map from this distance; needs --map\n"
 	"  --look-at <x>,<y>    look at this cell instead of the middle of the map; needs --distance\n"
@@ -54,7 +57,9 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else if (name == "--validation") options.validation = true;
 		else if (name == "--reveal-map") options.reveals_map = true;
 		else if (name == "--mute") options.is_muted = true;
-		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
+		else if (name == "--host") options.hosts = true;
+		else if (name == "--local") options.is_local = true;
+		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--join" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
@@ -64,6 +69,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 			else if (name == "--record") options.record_path = value;
 			else if (name == "--replay") options.replay_path = value;
 			else if (name == "--check-replay") options.check_replay_path = value;
+			else if (name == "--join") options.host_address = value;
 			else if (name == "--gpu") options.gpu_name = value;
 			else if (name == "--input") options.input_path = value;
 			else if (name == "--user-data") options.user_directory = value;
@@ -103,9 +109,11 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else return std::unexpected("Unknown option \"" + std::string(name) + "\"");
 	}
 	if (options.screenshot_path && !options.frame_limit) return std::unexpected("--screenshot needs --frames");
-	if ((options.simulated_seconds || options.speed != 1) && options.map_name.empty()) return std::unexpected("--simulate and --speed need --map");
+	if ((options.hosts && options.map_name.empty()) || (options.host_address && !options.map_name.empty())) return std::unexpected("--host needs --map, which --join gets from the host");
+	if (options.simulated_seconds && options.map_name.empty() && !options.host_address) return std::unexpected("--simulate needs --map or --join");
+	if (options.speed != 1 && options.map_name.empty()) return std::unexpected("--speed needs --map");
 	if (options.map_distance && options.map_name.empty()) return std::unexpected("--distance needs --map");
-	if ((options.record_path || options.replay_path) && options.map_name.empty()) return std::unexpected("--record and --replay need --map");
+	if ((options.record_path || options.replay_path) && options.map_name.empty() && !options.host_address) return std::unexpected("--record and --replay need --map or --join");
 	if (options.map_target && !options.map_distance) return std::unexpected("--look-at needs --distance");
 	if (!options.map_name.empty() && !options.model_name.empty()) return std::unexpected("--map and --model exclude each other");
 	return options;

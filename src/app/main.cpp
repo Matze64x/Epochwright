@@ -6,6 +6,7 @@
 #include <expected>
 #include <filesystem>
 #include <memory>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <span>
@@ -34,6 +35,7 @@
 #include "app/match.hpp"
 #include "app/model_viewer.hpp"
 #include "app/music_box.hpp"
+#include "app/net_game.hpp"
 #include "app/options.hpp"
 #include "app/options_window.hpp"
 #include "app/product.hpp"
@@ -287,7 +289,7 @@ std::optional<std::string> find_next_mission(const std::vector<app::Campaign>& c
 }
 
 // the menu and the games that are started from it, or what the options tell
-PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, const app::UiFonts& fonts, Shell& shell, app::Updates* updates, const Continuation& continuation)
+PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, const app::UiFonts& fonts, Shell& shell, app::Updates* updates, std::unique_ptr<app::NetGame>& net_game, bool is_first, const Continuation& continuation)
 {
 	app::Ui ui(data, renderer, fonts, keys);
 	const app::Settings settings = app::load_settings(get_settings_path(options));
@@ -316,6 +318,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		}
 		return std::nullopt;
 	};
+	app::NetIdentity identity{.name = settings.player_name, .host_address = options.host_address.value_or(settings.host_address), .is_local = options.is_local};
 	std::unique_ptr<app::Viewer> viewer;
 	// what the viewer is as well while it is shown
 	app::MainMenu* menu = nullptr;
@@ -329,13 +332,13 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	if (expansion && data.version == formats::GameVersion::Original) ui.add_images(*expansion / "Data" / "data.ssa");
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, sound_player, rules, campaigns, progress, save_directory, skirmish_settings, updates, has_expansion);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, sound_player, net_game, identity, rules, campaigns, progress, save_directory, skirmish_settings, updates, has_expansion);
 		menu = new_menu.get();
 		game_view = nullptr;
 		viewer = std::move(new_menu);
 	};
-	const bool starts_with_menu = options.map_name.empty() && options.model_name.empty();
-	if (!options.map_name.empty())
+	const bool starts_with_menu = (options.map_name.empty() || options.hosts) && options.model_name.empty();
+	if (!options.map_name.empty() && !options.hosts)
 	{
 		const app::GameRules& match_rules = get_rules(options.map_name);
 		app::Match match = app::make_match(data, match_rules, options.map_name);
@@ -354,12 +357,15 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		if (continuation.saved_game) menu->load(*continuation.saved_game);
 		if (continuation.mission) menu->start_mission(*continuation.mission);
 		menu->show_message(continuation.message);
+		if (is_first && options.host_address) menu->join();
+		if (is_first && options.hosts) menu->host(app::read_unfinished_skirmish(options.map_name));
 	}
 	shell.restart_time();
 
 	PlayResult result;
 	while (shell.show(*viewer))
 	{
+		if (net_game) net_game->update();
 		music_box.set_in_game(!menu);
 		music_box.update();
 		if (game_view && game_view->take_victory()) progress.add(game_view->get_match_name());
@@ -370,6 +376,8 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 			result.wants_other_game = menu && menu->wants_other_game();
 			if (menu || !starts_with_menu) break;
 			show_menu();
+			// the view used it until now
+			net_game.reset();
 			if (last_match.starts_with(app::mission_prefix))
 			{
 				if (next == app::GameView::Continuation::SameMission) menu->start_mission(last_match);
@@ -416,9 +424,10 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 			}
 			const std::string match_name = saved_game ? start.saved_game->map_name : mission.value_or(std::string(app::skirmish_prefix));
 			const app::GameRules& match_rules = get_rules(match_name);
-			app::Match match = skirmish ? app::make_skirmish(*skirmish, match_rules) : app::make_match(data, match_rules, match_name);
+			app::Match match = skirmish ? app::make_skirmish(*skirmish, match_rules, net_game ? net_game->get_player() : sim::PlayerId(1)) : app::make_match(data, match_rules, match_name);
 			start.campaign_files = find_files(match.name);
 			start.has_fog = match.has_fog;
+			start.net = net_game.get();
 			std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, match_rules, std::move(match), std::move(start));
 			menu = nullptr;
 			game_view = game.get();
@@ -426,7 +435,8 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		}
 		catch (const std::exception& e)
 		{
-			if (!saved_game && !mission) throw;
+			if (!saved_game && !mission && !net_game) throw;
+			net_game.reset();
 			menu->show_message(e.what());
 		}
 		shell.restart_time();
@@ -437,6 +447,8 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		new_settings.sound_volume = sound_player.get_volume();
 		new_settings.music_volume = music_box.get_volume();
 	}
+	new_settings.player_name = identity.name;
+	if (!options.host_address) new_settings.host_address = identity.host_address;
 	if (uses_graphics_settings(options)) new_settings.graphics = display.get_settings();
 	if (uses_own_keys(options)) new_settings.keys = keys.get_map();
 	new_settings.shows_expansion_title = ui.shows_expansion_title().value_or(settings.shows_expansion_title);
@@ -467,6 +479,9 @@ void run(const app::Options& options, app::Updates* updates)
 	}
 	else directory = get_game_directory(options);
 
+	// from when the player hosts or joins one until it ends, whichever version is loaded
+	std::unique_ptr<app::NetGame> net_game;
+	bool is_first = true;
 	bool asks = !directory;
 	Continuation continuation{.version = app::get_version(options.map_name)};
 	while (true)
@@ -497,6 +512,7 @@ void run(const app::Options& options, app::Updates* updates)
 			{
 				// the game itself may still be fine
 				spdlog::error("The Art of Conquest: {}", e.what());
+				net_game.reset();
 				continuation = Continuation{.skirmish_settings = continuation.skirmish_settings, .message = std::string("The Art of Conquest can't be used: ") + e.what()};
 				continue;
 			}
@@ -514,7 +530,7 @@ void run(const app::Options& options, app::Updates* updates)
 			settings.game_directory = directory;
 			save_settings(settings, options);
 		}
-		PlayResult result = play(options, *data, *rules, *renderer, display, keys, fonts, shell, updates, continuation);
+		PlayResult result = play(options, *data, *rules, *renderer, display, keys, fonts, shell, updates, net_game, std::exchange(is_first, false), continuation);
 		if (!result.wants_other_game && !result.continuation) return;
 		renderer->clear_models();
 		renderer->clear_ui_textures();
@@ -668,6 +684,82 @@ void simulate(const app::Options& options)
 	std::printf("%.2f ms per tick, %.2f ms at most\n", to_ms(std::chrono::steady_clock::now() - start) / double(std::max<uint64_t>(game.get_world().get_tick_count(), 1)), to_ms(longest));
 	if (options.record_path) app::save_replay(game.get_replay(), *options.record_path);
 }
+
+// Plays a net game without a window; the computer plays for whoever is at this machine as well.
+void simulate_net(const app::Options& options)
+{
+	const std::filesystem::path directory = get_game_directory(options);
+	std::unique_ptr<app::NetGame> net = options.hosts ? std::make_unique<app::NetGame>("Host", app::read_unfinished_skirmish(options.map_name), options.is_local) : std::make_unique<app::NetGame>("Guest", *options.host_address);
+	const auto check = [&]
+	{
+		net->update();
+		if (net->is_closed()) throw std::runtime_error(net->get_error());
+	};
+	const auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(1)); };
+	for (; !net->take_start(); wait())
+	{
+		check();
+		net->start();
+	}
+	const app::SkirmishSettings settings = net->get_settings();
+	const app::GameData data = load_data(directory, settings.version);
+	const app::GameRules rules(data);
+	app::Match match = app::make_skirmish(settings, rules, net->get_player());
+	if (!net->is_host()) match.computers.clear();
+	app::replace_person(match, net->get_player(), 1);
+	sim::Recorder game(app::make_setup(match, rules), match.name);
+	net->set_loaded(game.get_world().get_hash());
+	const auto play = [&]
+	{
+		std::vector<sim::Command> commands;
+		for (ai::ComputerPlayer& computer : match.computers) std::ranges::move(computer.play(game.get_world()), std::back_inserter(commands));
+		return commands;
+	};
+	const uint64_t tick_count = uint64_t(*options.simulated_seconds) * uint64_t(sim::ticks_per_second);
+	while (game.get_world().get_tick_count() < tick_count && !game.get_world().get_winner())
+	{
+		check();
+		std::vector<sim::Command> commands;
+		if (net->is_host())
+		{
+			for (const sim::PlayerId player : net->take_leavers()) app::replace_person(match, player, uint32_t(game.get_world().get_tick_count()));
+			if (!net->get_waiting_text().empty())
+			{
+				wait();
+				continue;
+			}
+			commands = play();
+			std::ranges::move(net->take_commands(), std::back_inserter(commands));
+			net->send_tick(commands);
+		}
+		else
+		{
+			std::optional<std::vector<sim::Command>> tick = net->take_tick();
+			if (!tick)
+			{
+				wait();
+				continue;
+			}
+			net->send_commands(play());
+			commands = std::move(*tick);
+		}
+		game.tick(std::move(commands));
+		net->report(game.get_world().get_tick_count(), [&] { return game.get_world().get_hash(); });
+	}
+	// the others still have to get there
+	const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	do
+	{
+		net->update();
+		wait();
+	}
+	while (net->is_host() && net->get_lag() >= app::NetGame::ticks_between_reports && std::chrono::steady_clock::now() < end);
+	print_players(game.get_world());
+	for (const app::NetGame::ChatLine& line : net->get_chat()) std::printf("%s\n", line.text.c_str());
+	if (net->take_difference()) std::printf("The games differ\n");
+	std::printf("%s: %016llx after %llu ticks\n", net->is_host() ? "Host" : "Guest", static_cast<unsigned long long>(game.get_world().get_hash()), static_cast<unsigned long long>(game.get_world().get_tick_count()));
+	if (options.record_path) app::save_replay(game.get_replay(), *options.record_path);
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -687,7 +779,8 @@ int main(int argc, char** argv)
 	try
 	{
 		if (options->check_replay_path) return check_replay(*options);
-		if (options->simulated_seconds) simulate(*options);
+		if (options->simulated_seconds && (options->hosts || options->host_address)) simulate_net(*options);
+		else if (options->simulated_seconds) simulate(*options);
 		else show(*options);
 	}
 	catch (const std::exception& e)

@@ -29,6 +29,11 @@ struct Options
 	std::optional<std::string> record_path;
 	// only checks that a replay leads to the same game, without a window
 	std::optional<std::string> check_replay_path;
+	// starts with a multiplayer game: one that others join, with the settings of the map, or the one at this address
+	bool hosts = false;
+	std::optional<std::string> host_address;
+	// others can only join from this machine
+	bool is_local = false;
 	// for saved games, settings and the log, instead of the usual one
 	std::optional<std::string> user_directory;
 	// Where updates come from instead of the usual address, for trying them out. The program looks for them there even if it isn't

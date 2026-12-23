@@ -7,7 +7,7 @@ A modern engine for playing Empire Earth (2001) on current systems.
 It is an independent project with its own code. It contains nothing of the original game and needs an installed copy of
 it, from which it reads the art, sounds, maps and data. It is not affiliated with the game's owners.
 
-Status: early. The campaigns and skirmishes against the computer on random maps can be played; multiplayer is missing.
+Status: early. The campaigns can be played, and random maps against the computer or with other people, who connect to the one who hosts (TCP port 27750).
 
 ## Building
 

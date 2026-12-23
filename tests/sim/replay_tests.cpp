@@ -117,3 +117,42 @@ TEST_CASE("a damaged replay is read or rejected, but nothing else happens")
 	};
 	for (int i = 0; i < 5000; i++) CHECK_NOTHROW(read_damaged());
 }
+
+TEST_CASE("commands that make no sense are ignored")
+{
+	// they may come from other machines
+	sim::Setup setup = make_battlefield();
+	for (sim::EntityType& type : setup.rules.types) type.hit_points = 100;
+	setup.rules.types[walker].is_worker = true;
+	setup.rules.techs = {{.type = walker, .ticks = 10}, {.type = obstacle, .ticks = 10, .producers = {walker}}};
+	std::mt19937_64 random(11);
+	const auto get_number = [&](uint64_t usual) { return random() % 8 == 0 ? UINT32_MAX : random() % 8 == 0 ? uint32_t(random()) : uint32_t(random() % usual); };
+	const auto get_coordinate = [&] { return sim::Fixed::from_raw(random() % 4 == 0 ? int64_t(random()) : int64_t(random() % (uint64_t(map_size) << sim::Fixed::fraction_bits))); };
+	const auto get_place = [&] { return sim::Vec2{get_coordinate(), get_coordinate()}; };
+	const auto get_entities = [&] { return std::vector<EntityId>{get_number(400), get_number(400), get_number(400)}; };
+	sim::World world(setup);
+	for (int tick = 0; tick < 500; tick++)
+	{
+		const sim::PlayerId player = sim::PlayerId(random() % 5 == 0 ? random() : random() % 3);
+		const std::vector<Command> commands{
+			sim::MoveCommand{.player = player, .entities = get_entities(), .target = get_place(), .attacks = random() % 2 == 0},
+			sim::StopCommand{.player = player, .entities = get_entities()},
+			sim::InteractCommand{.player = player, .entities = get_entities(), .target = get_number(400)},
+			sim::BuildCommand{.player = player, .entities = get_entities(), .tech = get_number(3), .position = get_place(), .direction = get_number(8)},
+			sim::TrainCommand{.player = player, .building = get_number(400), .tech = get_number(3)},
+			sim::CancelCommand{.player = player, .building = get_number(400)},
+			sim::RallyCommand{.player = player, .building = get_number(400), .target = get_place()},
+			sim::ImproveCommand{.player = player, .type = get_number(5), .stat = get_number(20)},
+			sim::UnloadCommand{.player = player, .entities = get_entities(), .target = get_place()},
+			sim::StanceCommand{.player = player, .entities = get_entities(), .stance = sim::Stance(get_number(5))},
+			sim::LockCommand{.player = player, .entities = get_entities(), .is_locked = random() % 2 == 0},
+			sim::ExchangeCommand{.player = player, .market = get_number(400), .resource = get_number(6), .is_sale = random() % 2 == 0},
+			sim::AbilityCommand{.player = player, .entities = get_entities(), .target = get_place()},
+			sim::TributeCommand{.player = player, .receiver = sim::PlayerId(random()), .resource = get_number(6), .amount = get_number(1000)},
+			sim::SelectCommand{.player = player, .entities = get_entities()},
+			sim::PowerCommand{.player = player, .entities = get_entities(), .power = get_number(4), .target = get_place()}
+		};
+		world.tick(commands);
+	}
+	CHECK(world.get_tick_count() == 500);
+}

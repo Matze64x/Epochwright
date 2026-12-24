@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <print>
 #include <span>
@@ -27,6 +28,7 @@
 #include "formats/nif.hpp"
 #include "formats/object_table.hpp"
 #include "formats/scenario.hpp"
+#include "formats/second_map.hpp"
 #include "formats/ssa.hpp"
 #include "formats/sst.hpp"
 #include "formats/tech_tree.hpp"
@@ -44,6 +46,7 @@ constexpr std::string_view usage =
 	"  info <archive>                          show the properties of an SSA archive\n"
 	"  extract <archive> <directory> [prefix]  unpack the entries whose names start with <prefix>\n"
 	"  verify <archive>...                     unpack every entry and parse the known formats\n"
+	"  verify-map <map>...                     read maps of the second game (maps/*.map, scenario/*.scn) and tell what is in them\n"
 	"  music <archive> <name> <file> [moods]   write a piece of music from the directory next to the archive as a WAV file; each mood\n"
 	"                                          (0 calm, 1 tense, 2 battle) lasts a minute, and by default it plays until its end\n";
 
@@ -150,6 +153,23 @@ std::size_t verify(const std::filesystem::path& path, const Archive& archive)
 	return failure_count;
 }
 
+std::size_t verify_map(const std::filesystem::path& path)
+{
+	std::ifstream file(path, std::ios::binary);
+	std::vector<char> data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	try
+	{
+		const formats::SecondMap map = formats::read_second_map(std::as_bytes(std::span(data)));
+		std::println("{}: {}x{}, {}, {} cliffs, {} territories, {} starts, {} units, {} trees", path.filename().string(), map.width, map.height, map.climate, map.cliffs.size(), map.territory_count, map.start_positions.size(), map.units.size(), map.trees.size());
+		return 0;
+	}
+	catch (const std::exception& e)
+	{
+		std::println(stderr, "{}: {}", path.string(), e.what());
+		return 1;
+	}
+}
+
 void write_wav(const std::filesystem::path& path, std::span<const float> samples, uint32_t sample_rate)
 {
 	std::ofstream file(path, std::ios::binary);
@@ -210,6 +230,12 @@ int run(std::span<const char* const> arguments)
 	else if (command == "info" && arguments.size() == 2) show_info(formats::SsaArchive(arguments[1]));
 	else if (command == "extract" && (arguments.size() == 3 || arguments.size() == 4)) with_archive(arguments[1], [&](const auto& archive) { extract(archive, arguments[2], arguments.size() == 4 ? arguments[3] : ""); });
 	else if (command == "music" && (arguments.size() == 4 || arguments.size() == 5)) render_music(arguments[1], arguments[2], arguments[3], arguments.size() == 5 ? arguments[4] : "");
+	else if (command == "verify-map" && arguments.size() >= 2)
+	{
+		std::size_t failure_count = 0;
+		for (const char* const path : arguments.subspan(1)) failure_count += verify_map(path);
+		if (failure_count > 0) return EXIT_FAILURE;
+	}
 	else if (command == "verify" && arguments.size() >= 2)
 	{
 		std::size_t failure_count = 0;

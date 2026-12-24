@@ -32,6 +32,7 @@ add_executable(formats_tests
 	formats/object_table_tests.cpp
 	formats/scenario_script_tests.cpp
 	formats/scenario_tests.cpp
+	formats/second_map_tests.cpp
 	formats/sound_table_tests.cpp
 	formats/ssa_tests.cpp
 	formats/sst_tests.cpp

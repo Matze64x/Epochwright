@@ -62,6 +62,8 @@ add_library(formats STATIC
 	scenario.hpp
 	scenario_script.cpp
 	scenario_script.hpp
+	second_map.cpp
+	second_map.hpp
 	sound_table.cpp
 	sound_table.hpp
 	ssa.cpp

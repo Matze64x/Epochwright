@@ -103,6 +103,7 @@ private:
 	void advance(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void train_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	// prophets
+	void train_traders(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void train_casters(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void improve_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void fight(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);

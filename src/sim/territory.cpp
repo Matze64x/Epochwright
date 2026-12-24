@@ -53,12 +53,18 @@ World::TerritoryCheck World::check_territory(PlayerId player, const EntityType& 
 	{
 		if (!territory) return TerritoryCheck::Unclaimable;
 		if (owner != 0) return TerritoryCheck::Claimed;
+		const bool is_held = std::ranges::any_of(buildings, [&](EntityId id)
+		{
+			const Entity& other = entities[id];
+			return other.is_alive && other.ticks_to_build == 0 && rules.types[other.type].holds_territory && are_enemies(other.player, player) && get_territory(other.position) == territory;
+		});
+		if (is_held) return TerritoryCheck::Held;
 		// somebody may be about to claim it
 		const bool is_taken = std::ranges::any_of(buildings, [&](EntityId id) { return entities[id].is_alive && rules.types[entities[id].type].claims_territory && get_territory(entities[id].position) == territory; });
 		return is_taken ? TerritoryCheck::Claimed : TerritoryCheck::Allowed;
 	}
 	if (owner != 0) return is_friendly ? TerritoryCheck::Allowed : TerritoryCheck::Foreign;
 	// the coast is open to everybody, and roads may lead anywhere
-	return type.medium == Medium::Water || type.is_road || type.is_bridge ? TerritoryCheck::Allowed : territory ? TerritoryCheck::Unclaimed : TerritoryCheck::Unclaimable;
+	return type.medium == Medium::Water || type.is_road || type.is_bridge || (type.holds_territory && territory) ? TerritoryCheck::Allowed : territory ? TerritoryCheck::Unclaimed : TerritoryCheck::Unclaimable;
 }
 } // namespace sim

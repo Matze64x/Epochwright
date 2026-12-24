@@ -91,6 +91,8 @@ public:
 	virtual void count_kill(PlayerId, const Entity&) {}
 	// before it belongs to the player
 	virtual void count_conversion(PlayerId, const Entity&) {}
+	// one of its traders has come from or to a market of somebody, who can be the same
+	virtual void count_trade(PlayerId, PlayerId) {}
 	// whether a building that claims a territory goes to who has defeated it, instead of falling down; the last one is the owner
 	virtual bool is_captured(PlayerId, EntityId, PlayerId) const { return false; }
 	virtual uint64_t get_hash() const = 0;

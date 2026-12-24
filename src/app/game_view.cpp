@@ -186,6 +186,7 @@ Pointer get_pointer(sim::Order order)
 	{
 	case sim::Order::AttackMove: return Pointer::AttackMove;
 	case sim::Order::Attack: return Pointer::Attack;
+	case sim::Order::Trade:
 	case sim::Order::Gather: return Pointer::Gather;
 	case sim::Order::Build: return Pointer::Build;
 	case sim::Order::Board: return Pointer::Board;
@@ -676,6 +677,12 @@ std::optional<GameView::FoundOrder> GameView::find_target_order(sim::EntityId ta
 			best = FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = "It is full"};
 		}
 		if (own_type.is_plane && target.player == player && type.hangar_capacity > 0 && target.ticks_to_build == 0) return FoundOrder{.pointer = Pointer::Board, .target = target_id, .problem = {}};
+		if (own_type.gold_per_trip > 0 && world.can_trade_at(entity, target))
+		{
+			if (world.find_trade_partner(entity, target_id)) return FoundOrder{.pointer = Pointer::Gather, .target = target_id, .problem = {}};
+			best = FoundOrder{.pointer = Pointer::Invalid, .target = target_id, .problem = "There has to be another market that is farther away, of you or an ally"};
+			continue;
+		}
 		if (!own_type.is_worker && world.can_hurt(entity, target)) return FoundOrder{.pointer = Pointer::Attack, .target = target_id, .problem = {}};
 		if (!own_type.is_worker) continue;
 		const bool is_own_building = target.player == player && type.is_building;
@@ -954,6 +961,7 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 	case Allowed: break;
 	case Foreign: return "This territory belongs to " + player_names[world.get_territory_owners()[*world.get_territory(place)]];
 	case Unclaimed: return "Nobody owns this territory yet. A city center claims it.";
+	case Held: return "An outpost of an enemy holds this territory";
 	case Claimed: return "There can only be one city center in a territory";
 	case Unclaimable: return "Nobody can build here";
 	}
@@ -1972,6 +1980,7 @@ void GameView::add_target_rings()
 		case sim::Order::Unload: add_place(entity.unload_target, get_order_color(Pointer::Unload)); break;
 		// buildings shoot at whatever comes close
 		case sim::Order::Attack: if (entity.is_target_automatic || world.get_type(entity).is_building) break; targets[entity.target] = get_order_color(Pointer::Attack); break;
+		case sim::Order::Trade:
 		case sim::Order::Gather: targets[entity.target] = get_order_color(Pointer::Gather); break;
 		case sim::Order::Build: targets[entity.target] = get_order_color(Pointer::Build); break;
 		case sim::Order::Guard:

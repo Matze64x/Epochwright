@@ -94,6 +94,9 @@ uint64_t hash_setup(const Setup& setup)
 		if (type.replaces_walls) hash.add(true);
 		if (type.is_road) hash.add(true);
 		if (type.is_bridge) hash.add(true);
+		if (type.gold_per_trip > 0) hash.add(type.gold_per_trip);
+		if (type.detection_range > Fixed()) hash.add(type.detection_range);
+		if (type.holds_territory) hash.add(true);
 		if (type.is_market) hash.add(true);
 		if (type.ticks_per_food > 0) hash.add(type.ticks_per_food);
 		add_skills(hash, setup.rules, type.skills);
@@ -1062,6 +1065,7 @@ uint64_t World::get_hash() const
 		}
 		if (entity.launch_ticks > 0) hash.add(entity.launch_ticks);
 		if (entity.span != Vec2()) hash.add(entity.span);
+		if (entity.trade_partner) hash.add(uint64_t(*entity.trade_partner) << 1 | uint64_t(entity.has_goods));
 		if (entity.gate_group)
 		{
 			for (const uint32_t value : {*entity.gate_group, uint32_t(entity.is_gate_tower), uint32_t(entity.is_locked)}) hash.add(value);

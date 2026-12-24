@@ -391,6 +391,12 @@ struct EntityType
 	bool is_wonder = false;
 	// sells and buys resources for gold
 	bool is_market = false;
+	// Goes from one market to another for gold. How much it gets per trip for each 100 cells between them.
+	uint32_t gold_per_trip = 0;
+	// from how far away it sees enemies that hide
+	Fixed detection_range{};
+	// Can be built in territories that nobody owns, which enemies can't claim as long as it is there.
+	bool holds_territory = false;
 	// a farm without workers brings one food every that many ticks; 0 for all others
 	uint32_t ticks_per_food = 0;
 	Skills skills{};

@@ -132,6 +132,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	rebalance(world, overview);
 	assign_workers(world, overview, commands);
 	train_aircraft(world, overview, commands);
+	train_traders(world, overview, commands);
 	train_casters(world, overview, commands);
 	train_soldiers(world, overview, commands);
 	improve_soldiers(world, overview, commands);
@@ -672,6 +673,8 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		}
 		else if ((type.resource || type.ticks_per_food > 0) && farm_count < (type.ticks_per_food > 0 ? max_robotic_farm_count : farm_goal)) priority = needs_farms ? 70 : 50;
 		else if (type.is_market && count == 0 && military_count > 0) priority = 35;
+		// the other end of a trade route
+		else if (type.is_market && count == 1 && military_count > 2 && difficulty != Difficulty::Easy && std::ranges::any_of(types, [](const EntityType& other) { return other.gold_per_trip > 0; })) priority = 22;
 		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
 		else if ((type.damage > 0 || type.converts) && !type.replaces_walls && tower_count < epoch) priority = 20;
 		else if (type.skills.ability == sim::Ability::LaunchMissile && count == 0 && military_count > 0) priority = 18;
@@ -684,7 +687,21 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 	if (!best || !can_pay(world, techs[*best])) return;
 	const bool is_dock = types[*techs[*best].type].medium != sim::Medium::Land;
 	const bool claims = types[*techs[*best].type].claims_territory && territory_place;
-	const std::optional<Vec2> place = is_dock ? dock_place : claims ? territory_place : find_place(world, types[*techs[*best].type], town, min_town_radius, overview.home_area);
+	std::optional<Vec2> place = is_dock ? dock_place : claims ? territory_place : std::nullopt;
+	if (!is_dock && !claims)
+	{
+		const EntityType& type = types[*techs[*best].type];
+		const auto market = type.is_market ? std::ranges::find_if(overview.buildings, [&](EntityId id) { return types[entities[id].type].is_market; }) : overview.buildings.end();
+		if (market == overview.buildings.end()) place = find_place(world, type, town, min_town_radius, overview.home_area);
+		// as far away from the first one as the town allows
+		for (int attempt = 0; attempt < 8 && market != overview.buildings.end(); attempt++)
+		{
+			constexpr int64_t min_radius = 14;
+			const std::optional<Vec2> other = find_place(world, type, town, min_radius, overview.home_area);
+			const auto get_gap = [&](Vec2 position) { return sim::get_length(position - entities[*market].position); };
+			if (other && (!place || get_gap(*other) > get_gap(*place))) place = other;
+		}
+	}
 	if (!place) return;
 	const std::optional<EntityId> worker = take_worker(*place, [&](EntityId id) { return get_land_area(world, entities[id].position) == overview.home_area; });
 	if (!worker) return;
@@ -886,6 +903,37 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 		const uint32_t choice = choices[skipped + get_random(uint32_t(choices.size() - skipped))];
 		commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = choice});
 		pay(world, techs[choice]);
+	}
+}
+
+void ComputerPlayer::train_traders(const World& world, const Overview& overview, std::vector<Command>& commands)
+{
+	const std::vector<Tech>& techs = world.get_rules().techs;
+	const std::vector<EntityType>& types = world.get_rules().types;
+	const std::size_t goal = difficulty == Difficulty::Easy ? 0 : difficulty == Difficulty::Normal ? 4 : 8;
+	std::size_t count = 0;
+	for (const Entity& entity : world.get_entities())
+	{
+		if (entity.player != player || !entity.is_alive) continue;
+		count += types[entity.type].gold_per_trip > 0 ? 1 : 0;
+		count += std::size_t(std::ranges::count_if(entity.queue, [&](uint32_t tech) { return techs[tech].type && types[*techs[tech].type].gold_per_trip > 0; }));
+	}
+	if (count >= goal) return;
+	for (const EntityId id : overview.buildings)
+	{
+		const Entity& building = world.get_entities()[id];
+		if (!types[building.type].is_market || !building.queue.empty()) continue;
+		// somewhere to go to
+		constexpr Fixed min_distance = Fixed::from_int(10);
+		const bool has_partner = std::ranges::any_of(world.get_entities(), [&](const Entity& other) { return other.is_alive && other.ticks_to_build == 0 && types[other.type].is_market && other.player != 0 && world.are_friends(player, other.player) && sim::get_length(other.position - building.position) >= min_distance; });
+		if (!has_partner) continue;
+		for (uint32_t i = 0; i < techs.size(); i++)
+		{
+			if (!techs[i].type || types[*techs[i].type].gold_per_trip == 0 || !world.is_available(player, i, building.type) || !can_pay(world, techs[i])) continue;
+			commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = i});
+			pay(world, techs[i]);
+			return;
+		}
 	}
 }
 

@@ -25,6 +25,7 @@ add_library(sim STATIC
 	script.hpp
 	statistics.cpp
 	territory.cpp
+	trade.cpp
 	turn.hpp
 	world.cpp
 	world.hpp

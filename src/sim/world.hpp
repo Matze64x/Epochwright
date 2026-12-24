@@ -41,7 +41,9 @@ enum class Order : uint8_t
 	// stays close to somebody and attacks who comes close
 	Guard,
 	// goes to all places where nobody of its player has been
-	Scout
+	Scout,
+	// goes back and forth between two markets
+	Trade
 };
 
 // one that an entity has in its queue
@@ -123,6 +125,9 @@ struct Entity
 	uint32_t hit_points = 0;
 	// of a bridge, from its middle to one of its ends
 	Vec2 span;
+	// of a trader: the market that it goes to next, and whether it brings something from there
+	std::optional<EntityId> trade_partner;
+	bool has_goods = false;
 
 	Order order = Order::Idle;
 	// of Attack, Gather, Build and Board
@@ -441,6 +446,8 @@ public:
 		Unclaimed,
 		// for a building that would claim it: somebody has it, or is about to
 		Claimed,
+		// also for such a building: an outpost of an enemy is there
+		Held,
 		// can never be claimed
 		Unclaimable
 	};
@@ -482,6 +489,10 @@ public:
 	Fixed get_distance(const Entity& from, const Entity& to) const;
 	// whether there is a way on its kind of terrain, or through the air, to a place next to the target
 	bool can_reach(const Entity& entity, const Entity& target) const;
+	// whether it is a trader who can come to this market, and what a trip between two of them brings
+	bool can_trade_at(const Entity& trader, const Entity& market) const;
+	uint32_t get_trade_gains(const Entity& trader, const Entity& start, const Entity& goal) const;
+	std::optional<EntityId> find_trade_partner(const Entity& trader, EntityId market) const;
 	// or convert, for those who do
 	// what it does on its own as well
 	bool can_attack(const Entity& attacker, const Entity& target) const;
@@ -606,6 +617,9 @@ private:
 	bool is_blocking(const Entity& entity) const;
 	std::optional<EntityId> find_wall(PlayerId player, Vec2 position) const;
 	void add_road(CellIndex cell);
+	bool start_trade(EntityId id, EntityId market);
+	void look_for_trade(EntityId id);
+	void update_trade(EntityId id);
 	EntityId add_bridge(uint32_t type, PlayerId player, const Bridge& bridge);
 	bool is_under_bridge(CellIndex cell) const;
 	void open_bridge(const Entity& bridge, bool is_open);

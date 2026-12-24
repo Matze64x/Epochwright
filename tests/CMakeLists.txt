@@ -67,6 +67,7 @@ add_executable(sim_tests
 	sim/script_tests.cpp
 	sim/skill_tests.cpp
 	sim/territory_tests.cpp
+	sim/trade_tests.cpp
 	sim/transport_tests.cpp
 	sim/upgrade_tests.cpp
 	sim/test_map.cpp

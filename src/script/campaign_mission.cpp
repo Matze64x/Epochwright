@@ -419,6 +419,17 @@ struct MissionFunctions
 		}));
 	}
 
+	// how many of the first one's traders go to a market of the other one
+	static double count_routes(Mission& mission, PlayerId player, PlayerId other)
+	{
+		const std::span<const sim::Entity> entities = mission.get_world().get_entities();
+		return double(std::ranges::count_if(entities, [&](const sim::Entity& entity)
+		{
+			if (!entity.is_on_map() || entity.player != player || entity.order != sim::Order::Trade || !entity.trade_partner) return false;
+			return entities[*entity.trade_partner].player == other || entities[entity.target].player == other;
+		}));
+	}
+
 	static double prefer(Mission& mission, const Arguments& arguments, std::optional<Vec2> place)
 	{
 		// they are added to priorities of about 10
@@ -902,6 +913,13 @@ const std::unordered_map<std::string_view, MissionFunctions::Function> MissionFu
 	{"GetNumProducedUnitsByAttribute", count_trained<true>},
 	{"GetNumKilledUnitsFromPlayerOfType", count_lost_to<&Mission::killed, false>},
 	{"GetNumKilledUnitsFromPlayerByAttribute", count_lost_to<&Mission::killed, true>},
+	{"HavePlayersTradedRecently", [](Mission& mission, const Arguments& arguments)
+	{
+		const auto trade = mission.trades.find({get_player(mission, arguments, 0), get_player(mission, arguments, 1)});
+		return double(trade != mission.trades.end() && float(mission.now - trade->second) * seconds_per_tick <= arguments.get_float(2));
+	}},
+	{"GetAllTradeRoutesBetweenPlayers", [](Mission& mission, const Arguments& arguments) { return count_routes(mission, get_player(mission, arguments, 0), get_player(mission, arguments, 1)); }},
+	{"GetLandTradeRoutesBetweenPlayers", [](Mission& mission, const Arguments& arguments) { return count_routes(mission, get_player(mission, arguments, 0), get_player(mission, arguments, 1)); }},
 	{"GetNumDeadUnits", [](Mission& mission, const Arguments& arguments) { return count_losses(mission.killed, get_player(mission, arguments, 0), std::nullopt, std::vector<bool>(mission.get_world().get_rules().types.size(), true)); }},
 	{"GetNumDeadUnitsOfType", count_lost<&Mission::killed, false>},
 	{"GetNumDeadUnitsByAttribute", count_lost<&Mission::killed, true>},
@@ -1327,6 +1345,11 @@ void CampaignMission::count_conversion(PlayerId player, const sim::Entity& entit
 	if (!control) converted[{player, entity.player, entity.type}]++;
 }
 
+void CampaignMission::count_trade(PlayerId player, PlayerId other)
+{
+	trades[{player, other}] = now;
+}
+
 bool CampaignMission::is_captured(PlayerId player, EntityId building, PlayerId owner) const
 {
 	// Cities are what many missions are about. That the own ones can be lost for good is what others are about.
@@ -1353,6 +1376,7 @@ uint64_t CampaignMission::get_hash() const
 	for (const auto& [key, amount] : trained) hash.add(uint64_t(amount));
 	for (const auto& [key, amount] : killed) hash.add(uint64_t(amount));
 	for (const auto& [key, amount] : converted) hash.add(uint64_t(amount));
+	for (const auto& [key, tick] : trades) hash.add(tick);
 	hash.add(bodies.size());
 	hash.add(events.size());
 	return hash.get();

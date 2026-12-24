@@ -184,6 +184,16 @@ void Hud::draw_resources(const State& state, Actions& actions)
 	ui.draw_panel(list, ImVec2(0.0f, 0.0f), ImVec2(width, height));
 	const float text_y = (height - ImGui::GetTextLineHeight()) / 2.0f + 2.0f * scale;
 	float x = 16.0f * scale;
+	const uint64_t seconds = state.world.get_tick_count() / uint64_t(sim::ticks_per_second);
+	const std::optional<uint32_t> civilization = state.player < state.civilizations.size() ? state.civilizations[state.player] : std::nullopt;
+	const std::string game_text = std::format("{}{}   {}:{:02}{}", civilization ? rules.civilizations[*civilization].name + "   " : "", ui.get_data().get_epoch_name(player.epoch), seconds / 60, seconds % 60, state.is_paused ? "   paused" : state.speed > 1 ? std::format("   {}x", state.speed) : "");
+	const float game_text_width = ImGui::CalcTextSize(game_text.c_str()).x;
+	// they move closer together if there are too many for the screen
+	const char* const players_label = "Players";
+	const float idle_width = 122.0f * scale;
+	const int item_count = 1 + int(std::ranges::count_if(std::views::iota(std::size_t(0), sim::resource_count), [&](std::size_t resource) { return state.world.get_rules().is_needed(resource, player.epoch); }));
+	const float room = width - x - idle_width - ImGui::CalcTextSize(players_label).x - 24.0f * scale - game_text_width - 48.0f * scale;
+	const float item_width = std::clamp(room / float(item_count), 116.0f * scale, 158.0f * scale);
 	const std::array<uint32_t, sim::resource_count> gatherers = state.world.count_gatherers(state.player);
 	for (std::size_t i = 0; i <= sim::resource_count; i++)
 	{
@@ -192,7 +202,7 @@ void Hud::draw_resources(const State& state, Actions& actions)
 		if (const std::optional<UiImage> icon = ui.find_resource_icon(i)) list->AddImage(icon->texture, ImVec2(x, 5.0f * scale), ImVec2(x + 48.0f * scale, height - 4.0f * scale), icon->first, icon->second);
 		const std::string text = i < sim::resource_count ? std::format("{}", player.resources[i]) : std::format("{} / {}", player.population, state.world.get_max_population(state.player));
 		const ImVec2 corner(x + 52.0f * scale, 8.0f * scale);
-		const ImVec2 end(x + 152.0f * scale, height - 6.0f * scale);
+		const ImVec2 end(x + item_width - 6.0f * scale, height - 6.0f * scale);
 		list->AddRectFilled(corner, end, IM_COL32(18, 14, 10, 225), 4.0f);
 		list->AddText(ImVec2(x + 60.0f * scale, text_y), text_color, text.c_str());
 		if (i < sim::resource_count)
@@ -208,7 +218,7 @@ void Hud::draw_resources(const State& state, Actions& actions)
 			}
 			if (ImGui::IsMouseHoveringRect(ImVec2(x, 0.0f), ImVec2(end.x, height))) ImGui::SetTooltip("%u %s\n%u %s on it", player.resources[i], resource_names[i], gatherers[i], gatherers[i] == 1 ? "citizen works" : "citizens work");
 		}
-		x += 158.0f * scale;
+		x += item_width;
 	}
 	const std::span<const sim::Entity> entities = state.world.get_entities();
 	const auto idle_count = std::ranges::count_if(entities, [&](const sim::Entity& entity) { return entity.is_on_map() && entity.player == state.player && entity.order == sim::Order::Idle && state.world.get_type(entity).is_worker; });
@@ -224,8 +234,8 @@ void Hud::draw_resources(const State& state, Actions& actions)
 	}
 	if (state.world.get_players().size() > 2)
 	{
-		x += 122.0f * scale;
-		const char* const label = "Players";
+		x += idle_width;
+		const char* const label = players_label;
 		const ImVec2 size(ImGui::CalcTextSize(label).x + 24.0f * scale, height - 14.0f * scale);
 		ImGui::SetCursorScreenPos(ImVec2(x, 8.0f * scale));
 		if (ImGui::InvisibleButton("players", size)) actions.wants_diplomacy = true;
@@ -233,13 +243,9 @@ void Hud::draw_resources(const State& state, Actions& actions)
 		list->AddRectFilled(ImVec2(x, 8.0f * scale), ImVec2(x + size.x, 8.0f * scale + size.y), ImGui::IsItemHovered() ? IM_COL32(140, 88, 22, 255) : IM_COL32(70, 48, 22, 245), 4.0f);
 		list->AddText(ImVec2(x + 12.0f * scale, text_y), text_color, label);
 	}
-	const uint64_t seconds = state.world.get_tick_count() / uint64_t(sim::ticks_per_second);
-	const std::optional<uint32_t> civilization = state.player < state.civilizations.size() ? state.civilizations[state.player] : std::nullopt;
-	const std::string text = std::format("{}{}   {}:{:02}{}", civilization ? rules.civilizations[*civilization].name + "   " : "", ui.get_data().get_epoch_name(player.epoch), seconds / 60, seconds % 60, state.is_paused ? "   paused" : state.speed > 1 ? std::format("   {}x", state.speed) : "");
-	const float text_width = ImGui::CalcTextSize(text.c_str()).x;
-	list->AddRectFilled(ImVec2(width - text_width - 36.0f * scale, 8.0f * scale), ImVec2(width - 12.0f * scale, height - 6.0f * scale), IM_COL32(18, 14, 10, 225), 4.0f);
-	list->AddText(ImVec2(width - text_width - 24.0f * scale, text_y), text_color, text.c_str());
-	if (civilization && ImGui::IsMouseHoveringRect(ImVec2(width - text_width - 36.0f * scale, 0.0f), ImVec2(width, height))) draw_civilizations(state);
+	list->AddRectFilled(ImVec2(width - game_text_width - 36.0f * scale, 8.0f * scale), ImVec2(width - 12.0f * scale, height - 6.0f * scale), IM_COL32(18, 14, 10, 225), 4.0f);
+	list->AddText(ImVec2(width - game_text_width - 24.0f * scale, text_y), text_color, game_text.c_str());
+	if (civilization && ImGui::IsMouseHoveringRect(ImVec2(width - game_text_width - 36.0f * scale, 0.0f), ImVec2(width, height))) draw_civilizations(state);
 	ImGui::End();
 }
 

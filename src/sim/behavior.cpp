@@ -112,6 +112,7 @@ void World::update_unit(EntityId id)
 	case Order::Idle:
 		// workers mind their own business
 		if (looks_around && !type.is_worker) look_for_enemy(entity, get_look_range(entity));
+		if (type.gold_per_trip > 0) look_for_trade(id);
 		break;
 	case Order::Move:
 		if (!entity.is_moving) set_order(entity, Order::Idle);
@@ -146,6 +147,9 @@ void World::update_unit(EntityId id)
 		break;
 	case Order::Scout:
 		update_scout(id);
+		break;
+	case Order::Trade:
+		update_trade(id);
 		break;
 	}
 }
@@ -949,7 +953,11 @@ bool World::is_enemy_close(const Entity& entity) const
 			if (std::ranges::any_of(get_movable_in_cell(grid.get_index(uint32_t(x), uint32_t(y))), is_close)) return true;
 		}
 	}
-	return false;
+	return std::ranges::any_of(buildings, [&](EntityId id)
+	{
+		const Fixed detection_range = get_type(entities[id]).detection_range;
+		return detection_range > Fixed() && entities[id].is_alive && entities[id].ticks_to_build == 0 && are_enemies(entities[id].player, entity.player) && get_length(entities[id].position - entity.position) <= detection_range;
+	});
 }
 
 void World::update_hiding()

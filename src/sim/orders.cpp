@@ -141,6 +141,10 @@ void World::interact(EntityId id, EntityId target_id)
 		entity.is_going_home = true;
 		entity.home = target_id;
 	}
+	else if (type.gold_per_trip > 0)
+	{
+		if (can_trade_at(entity, target)) start_trade(id, target_id);
+	}
 	else if (!type.is_worker) return;
 	else if (target.player == entity.player && target_type.is_building && (target.ticks_to_build > 0 || target.hit_points < target_type.hit_points)) set_order(entity, Order::Build, target_id);
 	else if (target_type.resource && (target_type.medium == Medium::Water) == (type.medium == Medium::Water) && (target.player == 0 || target.player == entity.player)) start_gathering(id, target_id);

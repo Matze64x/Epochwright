@@ -165,6 +165,7 @@ public:
 	void count_training(const sim::Entity& entity) override;
 	void count_kill(sim::PlayerId player, const sim::Entity& victim) override;
 	void count_conversion(sim::PlayerId player, const sim::Entity& entity) override;
+	void count_trade(sim::PlayerId player, sim::PlayerId other) override;
 	bool is_captured(sim::PlayerId player, sim::EntityId building, sim::PlayerId owner) const override;
 	uint64_t get_hash() const override;
 
@@ -234,6 +235,8 @@ private:
 	// by player, victim and type
 	std::map<std::tuple<sim::PlayerId, sim::PlayerId, uint32_t>, uint32_t> killed;
 	std::map<std::tuple<sim::PlayerId, sim::PlayerId, uint32_t>, uint32_t> converted;
+	// when two players last traded with each other
+	std::map<std::pair<sim::PlayerId, sim::PlayerId>, uint64_t> trades;
 	// those that were killed not long ago
 	struct Body
 	{

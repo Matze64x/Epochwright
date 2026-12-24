@@ -28,6 +28,7 @@ constexpr auto pictures = std::to_array<Pair>({
 	{"textures/ub_scout_up", "icon_stance_holdfire"},
 	{"textures/ub_scout_down", "icon_stance_holdfire"},
 	{"textures/ub_stand ground_up", "icon_stance_holdposition"},
+	{"textures/but_icbm_15t", "icon_unitact_nuke"},
 	// mouse pointers
 	{"textures/normal pointer.tga", "cursor_normal"},
 	{"textures/attack pointer.tga", "cursor_attack"},

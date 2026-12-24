@@ -212,6 +212,7 @@ public:
 		add_types();
 		add_production();
 		add_leaders();
+		add_missiles();
 		add_civilizations();
 		add_research();
 		add_rest();
@@ -413,6 +414,26 @@ private:
 		type.auras.push_back({.kind = leader->aura, .range = leader_range, .amount = leader->aura_amount});
 	}
 
+	void add_missiles()
+	{
+		const auto silos = versions.find("missile_silo");
+		const auto missile = versions.find("icbm");
+		const auto row = std::ranges::find_if(tech_rows, [](const Row& other) { return formats::is_same_name(other[std::size_t(TechColumn::Produced)], "ICBM"); });
+		if (silos == versions.end() || missile == versions.end() || row == tech_rows.end()) return;
+		for (const uint32_t silo : silos->second)
+		{
+			// The table has the missile's damage at the silo, which would shoot like a tower. It is made when it is launched.
+			sim::EntityType& type = rules.types[silo];
+			sim::EntityType& load = rules.types[missile->second[0]];
+			load.damage = std::exchange(type.damage, 0);
+			load.splash_radius = std::exchange(type.splash_radius, sim::Fixed());
+			load.weapon = type.weapon;
+			load.attack_class = type.attack_class;
+			type.skills = {.ability = sim::Ability::LaunchMissile, .ability_type = missile->second[0], .ability_costs = get_costs(*row, std::size_t(TechColumn::Costs))};
+			data.objects[missile->second[0]].projectile_id = data.objects[silo].projectile_id;
+		}
+	}
+
 	// The game gives them to whoever holds a crown. Here, they are for whoever has researched all of their branch in an epoch.
 	void add_leaders()
 	{
@@ -607,10 +628,18 @@ private:
 		if (type.is_wall || type.is_gate || type.replaces_walls || type.is_road || type.is_bridge) type.size = object.tile_count = 1;
 		type.is_market = is_a("Market");
 		type.is_wonder = is_a("Wonder");
+		// more than in the game, where it is hardly worth it
+		if (is_a("TradeCart")) type.gold_per_trip = 60;
+		if (formats::is_same_name(name, "Outpost"))
+		{
+			type.detection_range = sim::Fixed::from_int(12);
+			type.holds_territory = true;
+		}
 		type.improvement = (type.damage > 0 && is_mobile) || type.is_worker ? std::optional(0u) : std::nullopt;
 		add_resources(name, type);
 		add_garrison(name, type);
 		add_unit_powers(name, type);
+		if (formats::is_same_name(name, "HercRepair")) type.auras.push_back({.kind = sim::Aura::Kind::Healing, .range = sim::Fixed::from_int(5), .amount = 10});
 		if (is_a("Medic")) type.auras.push_back({.kind = sim::Aura::Kind::Healing, .range = sim::Fixed::from_int(4), .amount = 4});
 		if (is_a("Dock")) type.auras.push_back({.kind = sim::Aura::Kind::Healing, .range = sim::Fixed::from_int(6), .amount = 5, .medium = sim::Medium::Water});
 		if (is_a(city_center)) type.auras.push_back({.kind = sim::Aura::Kind::TownMorale, .range = sim::Fixed::from_int(14)});
@@ -675,8 +704,7 @@ private:
 		type.damage = tower_attack ? uint32_t(get("damage")) : version.damage.value_or(uint32_t(get("damage")));
 		// buildings that only defend themselves after some research would shoot from the start
 		const formats::DdfValue* const latent = attack ? attack->find("latent") : nullptr;
-		// nobody wants nuclear missiles that start on their own
-		if (latent || tables.is_a(version.type, "LandAnimal") || tables.is_a(version.type, "Missile_Silo")) type.damage = 0;
+		if (latent || tables.is_a(version.type, "LandAnimal")) type.damage = 0;
 		if (type.damage == 0) return;
 		const float range = std::max(has_row ? parse_number(version.get(VersionColumn::Range)) : get("range"), 0.3f);
 		const float reload = std::max(has_row ? parse_number(version.get(VersionColumn::Reload)) : get("reloadTime"), 0.1f);
@@ -754,13 +782,13 @@ private:
 	bool is_wanted(uint32_t type) const
 	{
 		const std::string& name = objects[type].type;
-		constexpr std::array<std::string_view, 7> unwanted{"Road_Elbow", "Outpost2", "Missile_Silo", "UraniumMine", "OilRig", "TradeCart", "ObservationBalloon"};
+		constexpr std::array<std::string_view, 5> unwanted{"Road_Elbow", "Outpost2", "UraniumMine", "OilRig", "ObservationBalloon"};
 		if (std::ranges::any_of(unwanted, [&](std::string_view other) { return formats::is_same_name(name, other); })) return false;
 		// parts of walls that aren't built on their own
 		if (name.ends_with("_Connector") || name.ends_with("_Fragment")) return false;
 		const sim::EntityType& rule = rules.types[type];
 		if (!data.objects[type].graphics_index && !name.starts_with("Farm") && !rule.is_road && !rule.is_bridge) return false;
-		return rule.is_building || rule.is_worker || rule.damage > 0 || rule.converts || !rule.powers.empty() || rule.capacity > 0 || rule.hangar_capacity > 0 || !rule.auras.empty();
+		return rule.is_building || rule.is_worker || rule.damage > 0 || rule.converts || !rule.powers.empty() || rule.gold_per_trip > 0 || rule.capacity > 0 || rule.hangar_capacity > 0 || !rule.auras.empty();
 	}
 
 	void add_tech(sim::Tech tech, formats::TechEntry entry, uint32_t epoch)

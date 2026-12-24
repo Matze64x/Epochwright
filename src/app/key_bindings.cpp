@@ -10,7 +10,7 @@ namespace app
 {
 const std::array<KeyActionInfo, key_action_count> key_actions{{
 	{"menu", "Menu, or cancel", "Game", {SDLK_ESCAPE}},
-	{"pause", "Pause", nullptr, {SDLK_P}},
+	{"pause", "Pause", nullptr, {SDLK_PAUSE, SDLK_F10}},
 	{"faster", "Faster", nullptr, {SDLK_KP_PLUS}},
 	{"slower", "Slower", nullptr, {SDLK_KP_MINUS}},
 	{"fullscreen", "Full screen or window", nullptr, {SDLK_F11}},

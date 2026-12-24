@@ -58,6 +58,7 @@ add_executable(sim_tests
 	sim/fixed_tests.cpp
 	sim/flight_tests.cpp
 	sim/gate_tests.cpp
+	sim/mission_tests.cpp
 	sim/nav_grid_tests.cpp
 	sim/order_tests.cpp
 	sim/power_tests.cpp

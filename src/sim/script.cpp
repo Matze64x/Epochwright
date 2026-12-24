@@ -604,6 +604,7 @@ void World::change_owner(EntityId id, PlayerId player)
 {
 	Entity& entity = entities[id];
 	if (entity.player == player) return;
+	if (mission) mission->count_conversion(player, entity);
 	const uint32_t population = get_type(entity).population;
 	players[entity.player].population -= population;
 	// what it was working on is paid back

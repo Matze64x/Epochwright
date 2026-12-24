@@ -36,6 +36,10 @@ void World::update_territories()
 		const std::optional<uint32_t> territory = get_territory(entity.position);
 		if (territory && (new_owners[*territory] == 0 || entity.player == territory_owners[*territory])) new_owners[*territory] = entity.player;
 	}
+	for (const auto& [territory, player] : given_territories)
+	{
+		if (new_owners[territory] == 0) new_owners[territory] = player;
+	}
 	territory_owners = std::move(new_owners);
 }
 
@@ -44,7 +48,7 @@ World::TerritoryCheck World::check_territory(PlayerId player, const EntityType& 
 	if (territories.empty()) return TerritoryCheck::Allowed;
 	const std::optional<uint32_t> territory = get_territory(position);
 	const PlayerId owner = territory ? territory_owners[*territory] : PlayerId(0);
-	const bool is_friendly = owner != 0 && (owner == player || players[owner].team == players[player].team);
+	const bool is_friendly = owner != 0 && are_friends(player, owner);
 	if (type.claims_territory)
 	{
 		if (!territory) return TerritoryCheck::Unclaimable;

@@ -44,7 +44,7 @@ Its children `SPos` have a position and the number of the player.
 
 A row of `Plyr`, each followed by what belongs to them, starting with nature as player 0:
 
-- `Unit`: id, position, 1.0, angle in radians (for walls the direction that they run in, which is the second axis of their models), 1.0, the name of its type in the tables, and 32 unknown bits
+- `Unit`: id, whose upper five bits are the player that it belongs to, position, 1.0, angle in radians (for walls the direction that they run in, which is the second axis of their models), 1.0, the name of its type in the tables, and 32 unknown bits
 - `UtFt`: the size of the map in cells and the count of trees; each has its position in two numbers of 16 bits, of which 128 are a cell,
   the name of its type and three unknown bytes
 

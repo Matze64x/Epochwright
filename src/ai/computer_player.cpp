@@ -113,8 +113,8 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	// not all of them at once
 	if ((tick + player * 7) % interval != 0 || world.get_players()[player].is_defeated) return commands;
 	// In a mission, its script says who plays and who attacks when.
-	const bool is_mission = world.get_script() != nullptr;
-	if (is_mission && !world.get_script_state().players[player].is_active) return commands;
+	if (world.get_script() && !world.get_script_state().players[player].is_active) return commands;
+	const bool is_mission = world.get_script() && (!world.get_mission() || world.get_script_state().players[player].is_peaceful);
 
 	budget = world.get_players()[player].resources;
 	if (world.get_players()[player].epoch != known_epoch)
@@ -123,7 +123,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 		last_epoch_tick = tick;
 	}
 	learn_roles(world);
-	if (!is_mission) take_over(world, commands);
+	if (!world.get_script()) take_over(world, commands);
 	Overview overview = look_around(world);
 	train_workers(world, overview, commands);
 	if (!is_mission) advance(world, overview, commands);
@@ -160,7 +160,7 @@ ComputerPlayer::Overview ComputerPlayer::look_around(const World& world) const
 	for (EntityId id = 0; id < entities.size(); id++)
 	{
 		const Entity& entity = entities[id];
-		if (!entity.is_alive) continue;
+		if (!entity.is_alive || (entity.is_reserved && entity.player == player)) continue;
 		const EntityType& type = types[entity.type];
 		if (is_aircraft(type))
 		{

@@ -176,7 +176,7 @@ void read_trees(const Chunk& chunk, SecondMap& map)
 	}
 }
 
-SecondMap::Unit read_unit(const Chunk& chunk, const SecondMap& map, uint32_t player)
+SecondMap::Unit read_unit(const Chunk& chunk, const SecondMap& map)
 {
 	ByteReader reader(chunk.data);
 	SecondMap::Unit unit{};
@@ -189,7 +189,8 @@ SecondMap::Unit read_unit(const Chunk& chunk, const SecondMap& map, uint32_t pla
 	unit.angle = reader.read_f32();
 	reader.read_f32();
 	unit.type = read_text(reader);
-	unit.player = player;
+	constexpr uint32_t player_shift = 27;
+	unit.player = unit.id >> player_shift;
 	return unit;
 }
 
@@ -438,16 +439,14 @@ SecondMap read_map(std::span<const std::byte> data, bool is_scenario)
 	}
 	if (!has_terrain) throw FormatError("The map has no ground");
 	if (const Chunk* const positions = map_chunk.find("SPSL")) read_start_positions(*positions, map);
-	// what is on it; everything belongs to the player before it
-	uint32_t player = 0;
+	// what is on it
 	for (const Chunk& chunk : map_chunk.get("Wrld").children)
 	{
 		if (chunk.name == "Plyr")
 		{
-			player = ByteReader(chunk.data).read_u32();
-			if (player > max_player_count) throw FormatError("The map has too many players");
+			if (ByteReader(chunk.data).read_u32() > max_player_count) throw FormatError("The map has too many players");
 		}
-		else if (chunk.name == "Unit") map.units.push_back(read_unit(chunk, map, player));
+		else if (chunk.name == "Unit") map.units.push_back(read_unit(chunk, map));
 		else if (chunk.name == "UtFt") read_trees(chunk, map);
 	}
 	if (is_scenario) read_scenario(map_chunk, map);

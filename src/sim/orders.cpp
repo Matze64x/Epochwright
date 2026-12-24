@@ -205,7 +205,7 @@ void World::execute(const GuardCommand& command)
 {
 	if (command.target >= entities.size() || command.player >= players.size()) return;
 	const Entity& target = entities[command.target];
-	if (!target.is_on_map() || target.player == 0 || players[target.player].team != players[command.player].team) return;
+	if (!target.is_on_map() || target.player == 0 || !are_friends(command.player, target.player)) return;
 	for (const EntityId id : select_entities(command.player, command.entities))
 	{
 		if (id != command.target && can_guard(entities[id])) add_order(id, {.kind = QueuedOrder::Kind::Guard, .position = target.position, .target = command.target}, command.is_queued);
@@ -225,7 +225,7 @@ void World::update_guard(EntityId id)
 {
 	Entity& entity = entities[id];
 	const Entity& target = entities[entity.target];
-	if (!target.is_on_map() || players[target.player].team != players[entity.player].team)
+	if (!target.is_on_map() || !are_friends(entity.player, target.player))
 	{
 		set_order(entity, Order::Idle);
 		return;

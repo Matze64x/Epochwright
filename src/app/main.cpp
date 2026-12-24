@@ -797,6 +797,25 @@ void print_players(const sim::World& world)
 	}
 }
 
+void print_mission(const script::MissionData& data, const script::CampaignMission& mission)
+{
+	constexpr std::array states{"hidden", "open", "completed", "failed"};
+	constexpr std::array kinds{"Dialog", "Message", "ClearMessages", "Subtitle", "ClearSubtitle", "Objective", "ShowObjective", "Voice", "StopSounds", "Music", "Movie", "Sound", "Alert", "Cinematic", "LookAt", "Heading", "Distance", "Flare", "Reveal", "RevealTerritory", "RevealArea", "RevealAll", "Fog", "UnitTitle", "ControlGroup", "TimeOfDay", "Month", "Alliance"};
+	for (const script::MissionEvent& event : mission.get_events())
+	{
+		const uint64_t seconds = event.tick / sim::ticks_per_second;
+		std::printf("  %llu:%02llu %s %s %s", static_cast<unsigned long long>(seconds / 60), static_cast<unsigned long long>(seconds % 60), kinds.at(std::size_t(event.kind)), event.name.c_str(), event.text.key.c_str());
+		for (const double number : event.numbers) std::printf(" %g", number);
+		std::printf("\n");
+	}
+	for (const script::MissionObjective& objective : mission.get_objectives()) std::printf("Objective %s: %s\n", objective.id.c_str(), states.at(std::size_t(objective.state)));
+	std::size_t missing = 0;
+	for (const formats::SecondMap::Unit& unit : data.map->units) missing += data.units.contains(unit.id) ? 0 : 1;
+	if (missing > 0) std::printf("%zu units of the map are missing\n", missing);
+	for (const std::string& name : mission.get_unsupported()) std::printf("Unsupported: %s\n", name.c_str());
+	if (!mission.get_error().empty()) std::printf("The mission has stopped: %s\n", mission.get_error().c_str());
+}
+
 // what the script of a mission has done
 void print_script(const app::Match& match, const app::GameRules& rules, const sim::World& world)
 {
@@ -804,6 +823,16 @@ void print_script(const app::Match& match, const app::GameRules& rules, const si
 	{
 		const sim::Tech& tech = world.get_rules().techs[i];
 		if (std::ranges::any_of(tech.producers, [&](uint32_t producer) { return world.is_available(*match.human, uint32_t(i), producer); })) std::printf("Can have: %u %s\n", rules.techs[i]->id, rules.techs[i]->name.c_str());
+	}
+	const std::vector<sim::ScriptState::Player>& players = world.get_script_state().players;
+	for (std::size_t i = 0; i < players.size(); i++)
+	{
+		if (players[i].has_won || players[i].has_lost) std::printf("Player %zu has %s\n", i, players[i].has_won ? "won" : "lost");
+	}
+	if (match.mission)
+	{
+		print_mission(*match.mission, static_cast<const script::CampaignMission&>(*world.get_mission()));
+		return;
 	}
 	const formats::ScenarioScript& script = *match.scenario.script;
 	const std::vector<sim::ScriptState::Trigger>& triggers = world.get_script_state().triggers;
@@ -834,11 +863,6 @@ void print_script(const app::Match& match, const app::GameRules& rules, const si
 	{
 		const uint64_t seconds = event.tick / sim::ticks_per_second;
 		std::printf("  %llu:%02llu %s (%zu)\n", static_cast<unsigned long long>(seconds / 60), static_cast<unsigned long long>(seconds % 60), script.effects[event.effect].name.c_str(), event.subjects.size());
-	}
-	const std::vector<sim::ScriptState::Player>& players = world.get_script_state().players;
-	for (std::size_t i = 0; i < players.size(); i++)
-	{
-		if (players[i].has_won || players[i].has_lost) std::printf("Player %zu has %s\n", i, players[i].has_won ? "won" : "lost");
 	}
 }
 

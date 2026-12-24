@@ -8,6 +8,8 @@ add_library(sim STATIC
 	formation.hpp
 	gates.cpp
 	hash.hpp
+	mission.cpp
+	mission.hpp
 	movement.cpp
 	nav_grid.cpp
 	nav_grid.hpp

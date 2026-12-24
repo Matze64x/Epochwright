@@ -224,6 +224,14 @@ const formats::DdfObject* SecondGameModels::find_object(std::string_view type, s
 	return object == other_objects.end() ? nullptr : &object->second;
 }
 
+std::vector<const formats::DdfObject*> SecondGameModels::find_objects(std::string_view type) const
+{
+	std::vector<const formats::DdfObject*> found;
+	const std::string key = formats::normalize_entry_name(type);
+	for (auto object = other_objects.lower_bound({key, {}}); object != other_objects.end() && object->first.first == key; ++object) found.push_back(&object->second);
+	return found;
+}
+
 const formats::DdfValue* SecondGameModels::find_inherited(std::string_view type, const std::function<const formats::DdfValue*(const formats::DdfObject&)>& find) const
 {
 	auto current = types.find(formats::normalize_entry_name(type));

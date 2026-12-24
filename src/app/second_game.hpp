@@ -53,6 +53,8 @@ public:
 	const std::map<std::string, formats::DdfObject>& get_types() const { return types; }
 	// what the tables define besides types and looks, such as an UpgradeRefSet; nullptr if there is none with this name
 	const formats::DdfObject* find_object(std::string_view type, std::string_view name) const;
+	// all of a type
+	std::vector<const formats::DdfObject*> find_objects(std::string_view type) const;
 	// a property of a unit type or what it is based on; nullptr if there is none
 	const formats::DdfValue* find_property(std::string_view type, std::string_view name) const;
 	// the same for one of its abilities, such as "Attack"

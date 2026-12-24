@@ -226,7 +226,7 @@ TEST_CASE("everybody plays the same game")
 	session.host.start();
 	const sim::Setup setup = make_setup();
 	sim::World host_world(setup);
-	std::vector<sim::World> worlds(2, sim::World(setup));
+	std::array<sim::World, 2> worlds{sim::World(setup), sim::World(setup)};
 	for (std::size_t i = 0; i < 2; i++)
 	{
 		REQUIRE(session.wait_for([&] { return session.clients[i]->take_start() == "settings"; }));

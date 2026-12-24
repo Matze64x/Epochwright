@@ -13,6 +13,9 @@
 
 namespace
 {
+// one of player 3
+constexpr uint32_t unit_id = (3u << 27) | 77;
+
 struct TestChunk
 {
 	std::string_view name;
@@ -101,7 +104,7 @@ std::vector<std::byte> make_map(const TestMap& settings = {}, std::vector<TestCh
 	else write_u32(nature, 0, 0);
 	if (player.empty()) append_u32(player, 3);
 	std::vector<std::byte> unit;
-	append_u32(unit, 77);
+	append_u32(unit, unit_id);
 	// partly outside
 	append_f32(unit, {0.25f, 7.0f, 1.0f, 0.5f, 1.0f});
 	append_text(unit, "Stable");
@@ -168,8 +171,8 @@ std::vector<std::byte> make_scenario(std::size_t area_kind = 0)
 
 	std::vector<std::byte> group;
 	append_u32(group, 1);
-	append_u32(group, 77);
-	append_u32(group, 77);
+	append_u32(group, unit_id);
+	append_u32(group, unit_id);
 
 	std::vector<std::byte> diplomacy;
 	for (std::size_t i = 0; i < 256; i++)
@@ -202,7 +205,7 @@ std::vector<std::byte> make_scenario(std::size_t area_kind = 0)
 	append_text(cinematic, "arrival");
 
 	std::vector<std::byte> names = make_list(1, "castle");
-	append_u32(names, 77);
+	append_u32(names, unit_id);
 
 	return make_map({}, {
 		{"ArLs", make_list(2, "north"), {{"Area", circle, {}}, {"Area", rectangle, {}}}, {make_text("south")}},
@@ -234,7 +237,7 @@ TEST_CASE("a map of the second game has a ground, territories and what is on it"
 	CHECK(map.start_positions[0].player == 2);
 	CHECK(map.start_positions[0].position == std::array{1.5f, 0.5f});
 	REQUIRE(map.units.size() == 1);
-	CHECK(map.units[0].id == 77);
+	CHECK(map.units[0].id == unit_id);
 	CHECK(map.units[0].type == "Stable");
 	CHECK(map.units[0].player == 3);
 	CHECK(map.units[0].angle == 0.5f);
@@ -265,10 +268,10 @@ TEST_CASE("a scenario of the second game has what its mission needs")
 	CHECK(map.areas[1].angle == 2.0f);
 	REQUIRE(map.groups.size() == 1);
 	CHECK(map.groups[0].name == "guards");
-	CHECK(map.groups[0].units == std::vector<uint32_t>{77});
+	CHECK(map.groups[0].units == std::vector<uint32_t>{unit_id});
 	REQUIRE(map.unit_names.size() == 1);
 	CHECK(map.unit_names[0].name == "castle");
-	CHECK(map.unit_names[0].id == 77);
+	CHECK(map.unit_names[0].id == unit_id);
 	CHECK(map.diplomacy[1][2] == formats::SecondMap::Diplomacy::Allied);
 	CHECK(map.diplomacy[2][1] == formats::SecondMap::Diplomacy::Hostile);
 	REQUIRE(map.shots.size() == 1);

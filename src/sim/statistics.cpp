@@ -41,6 +41,7 @@ void World::count_loss(const Entity& entity)
 void World::count_kill(PlayerId player, const Entity& victim)
 {
 	if (player == 0 || victim.player == 0 || victim.ticks_to_build > 0 || !are_enemies(player, victim.player)) return;
+	if (mission) mission->count_kill(player, victim);
 	Statistics& statistics = players[player].statistics;
 	if (get_type(victim).is_building) statistics.buildings_destroyed++;
 	else statistics.units_killed++;

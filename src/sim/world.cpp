@@ -295,6 +295,11 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	sort_into_cells();
 	start_territories(setup);
 	if (setup.script) start_script();
+	if (setup.make_mission)
+	{
+		if (!script) throw std::invalid_argument("A mission needs a script, even if it is empty");
+		mission = setup.make_mission();
+	}
 }
 
 void World::tick(std::span<const Command> commands)
@@ -337,6 +342,12 @@ void World::tick(std::span<const Command> commands)
 	add_defectors();
 	if (has_territories()) update_territories();
 	if (script) update_script();
+	if (mission)
+	{
+		MissionControl control(*this);
+		mission->tick(control);
+		remove_dead();
+	}
 	if (has_hiding) update_hiding();
 	separate_entities();
 	if (has_grid_changed)
@@ -552,6 +563,10 @@ Resources World::get_costs(PlayerId player, const Tech& tech) const
 	{
 		for (uint32_t& cost : costs) cost = (cost * (100 - reduction) + 50) / 100;
 	}
+	if (const uint32_t percentage = players[player].cost_percentage; percentage != 100)
+	{
+		for (uint32_t& cost : costs) cost = uint32_t(uint64_t(cost) * percentage / 100);
+	}
 	return costs;
 }
 
@@ -559,7 +574,7 @@ uint32_t World::get_ticks(PlayerId player, const Tech& tech) const
 {
 	const Bonus* const bonus = find_bonus(player, tech);
 	const uint32_t ticks = bonus ? tech.ticks * (100 - bonus->time_reduction) / 100 : tech.ticks;
-	return ticks * (100 - get_reduction(player, tech, &Research::Change::time_reduction)) / 100;
+	return uint32_t(uint64_t(ticks * (100 - get_reduction(player, tech, &Research::Change::time_reduction)) / 100) * players[player].time_percentage / 100);
 }
 
 uint32_t World::get_reduction(PlayerId player, const Tech& tech, uint32_t Research::Change::* reduction) const
@@ -599,7 +614,7 @@ uint32_t World::get_max_population(PlayerId player) const
 	for (const uint32_t research : players[player].research) population += rules.research[research].population;
 	const uint32_t territory_count = uint32_t(std::ranges::count(territory_owners, player));
 	if (territory_count > 1) population += (territory_count - 1) * rules.population_per_territory;
-	return population;
+	return std::min(population, players[player].max_population.value_or(population));
 }
 
 std::optional<Resources> World::get_improvement_costs(PlayerId player, uint32_t type, std::size_t stat) const
@@ -630,7 +645,7 @@ uint32_t World::get_morale(const Entity& entity) const
 	const auto visit = [&](EntityId id)
 	{
 		const Entity& source = entities[id];
-		if (!source.is_on_map() || source.ticks_to_build > 0 || players[source.player].team != players[entity.player].team) return;
+		if (!source.is_on_map() || source.ticks_to_build > 0 || !are_friends(entity.player, source.player)) return;
 		for (const Aura& aura : get_type(source).auras)
 		{
 			const bool is_town = aura.kind == Aura::Kind::TownMorale;
@@ -651,6 +666,11 @@ uint32_t World::get_morale(const Entity& entity) const
 	for (const EntityId id : buildings) visit(id);
 	for (const EntityId id : movable_entities) visit(id);
 	return best;
+}
+
+bool World::are_friends(PlayerId a, PlayerId b) const
+{
+	return players[a].team == players[b].team || (b < players[a].allies.size() && players[a].allies[b]);
 }
 
 bool World::are_enemies(PlayerId a, PlayerId b) const
@@ -886,6 +906,20 @@ uint64_t World::get_hash() const
 		{
 			hash.add(id);
 			for (const uint32_t value : variables) hash.add(value);
+		}
+		if (mission)
+		{
+			hash.add(mission->get_hash());
+			for (const ScriptState::Player& player : script_state.players) hash.add(player.is_peaceful);
+			for (const Player& player : players)
+			{
+				hash.add(player.max_population.value_or(UINT32_MAX));
+				for (const uint32_t percentage : {player.damage_percentage, player.time_percentage, player.cost_percentage}) hash.add(percentage);
+				for (const bool is_ally : player.allies) hash.add(is_ally);
+				for (const bool is_enemy : player.enemies) hash.add(is_enemy);
+			}
+			for (const auto& [territory, player] : given_territories) hash.add(uint64_t(territory) << 8 | player);
+			for (const Entity& entity : entities) hash.add(uint64_t(entity.is_reserved) << 1 | uint64_t(entity.is_invincible));
 		}
 		hash.add(script_state.patrols.size());
 		hash.add(script_state.events.size());

@@ -2,7 +2,9 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -11,6 +13,7 @@
 
 #include "sim/command.hpp"
 #include "sim/fixed.hpp"
+#include "sim/mission.hpp"
 #include "sim/nav_grid.hpp"
 #include "sim/path_search.hpp"
 #include "sim/rules.hpp"
@@ -222,6 +225,9 @@ struct Entity
 	bool is_hidden = false;
 	// by a script: does nothing and can't get any orders
 	bool is_frozen = false;
+	// by a mission: its computer player leaves it alone
+	bool is_reserved = false;
+	bool is_invincible = false;
 	// by a script, only for its looks
 	uint32_t size_percentage = 100;
 
@@ -290,6 +296,13 @@ struct Player
 	std::set<uint32_t> research;
 	// by player, whom it attacks; if it is empty, those of other teams
 	std::vector<bool> enemies;
+	// by player, who is a friend besides those of its team; only in missions
+	std::vector<bool> allies;
+	// by a mission
+	std::optional<uint32_t> max_population;
+	uint32_t damage_percentage = 100;
+	uint32_t time_percentage = 100;
+	uint32_t cost_percentage = 100;
 	// In Rules::techs, what it can't have. What it is allowed to have doesn't need an epoch.
 	std::set<uint32_t> forbidden_techs;
 	std::set<uint32_t> allowed_techs;
@@ -351,6 +364,8 @@ struct Setup
 	std::vector<Entity> entities;
 	// for missions; it decides who wins
 	std::optional<Script> script{};
+	// makes one that does what the script can't; the script still has to be there
+	std::function<std::unique_ptr<Mission>()> make_mission{};
 };
 
 // The state of a game. It only changes with tick(), and the same setup and commands lead to the same state on every machine.
@@ -382,9 +397,13 @@ public:
 	// that the first one attacks the second one
 	bool are_enemies(PlayerId a, PlayerId b) const;
 	// whether the first one sees what the second one does
-	bool shares_sight(PlayerId a, PlayerId b) const { return players[a].team == players[b].team; }
+	bool shares_sight(PlayerId a, PlayerId b) const { return are_friends(a, b); }
+	// of the same team, or allies in a mission
+	bool are_friends(PlayerId a, PlayerId b) const;
 	// none if there is no script
 	const Script* get_script() const { return script ? &*script : nullptr; }
+	// none if there is no such mission
+	const Mission* get_mission() const { return mission.get(); }
 	const ScriptState& get_script_state() const { return script_state; }
 	// of the day, from 0 to 23
 	uint32_t get_hour() const;
@@ -483,6 +502,8 @@ public:
 	uint64_t get_hash() const;
 
 private:
+	friend class MissionControl;
+
 	uint64_t tick_count = 0;
 	uint64_t setup_hash;
 	Rules rules;
@@ -497,6 +518,9 @@ private:
 
 	std::optional<Script> script;
 	ScriptState script_state;
+	std::unique_ptr<Mission> mission;
+	// by a mission, whose they are as long as there is no center
+	std::map<uint32_t, PlayerId> given_territories;
 
 	// the rest can be derived from the above
 	// those that can move and the buildings, as long as they live

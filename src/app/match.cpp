@@ -11,6 +11,7 @@
 
 #include "app/mission.hpp"
 #include "app/second_match.hpp"
+#include "app/second_mission.hpp"
 #include "formats/ssa.hpp"
 
 namespace app
@@ -200,7 +201,7 @@ MissionName parse_mission(std::string_view name)
 	name.remove_prefix(mission_prefix.size());
 	const std::size_t first = name.find(',');
 	const std::size_t second = first == std::string_view::npos ? first : name.find(',', first + 1);
-	if (second == std::string_view::npos || first != 1 || (name[0] != '0' && name[0] != '1')) throw std::runtime_error("The name of the mission is invalid");
+	if (second == std::string_view::npos || first != 1 || (name[0] < '0' || name[0] > '2')) throw std::runtime_error("The name of the mission is invalid");
 	return {.version = formats::GameVersion(name[0] - '0'), .campaign = std::string(name.substr(first + 1, second - first - 1)), .scenario = std::string(name.substr(second + 1))};
 }
 
@@ -285,6 +286,7 @@ Match make_match(const GameData& data, const GameRules& rules, std::string_view 
 {
 	if (const std::optional<SkirmishSettings> skirmish = parse_skirmish(name)) return make_skirmish(*skirmish, data, rules);
 	const MissionName mission = parse_mission(name);
+	if (mission.version == formats::GameVersion::Second) return make_second_mission(data, rules, mission);
 	FoundScenario found = load_scenario(mission.version == formats::GameVersion::Expansion ? data.expansion_directory.value_or(data.game_directory) : data.game_directory, mission);
 	Match match{.name = std::move(found.name), .scenario = std::move(found.scenario), .players = {}, .human = std::nullopt, .computers = {}, .difficulties = {}, .civilizations = {}, .colors = {}, .script = std::nullopt};
 	match.colors.push_back(0);
@@ -302,6 +304,7 @@ sim::Setup make_setup(const Match& match, const GameRules& rules)
 {
 	sim::Setup setup = make_setup(match.scenario, rules, match.players);
 	setup.script = match.script;
+	if (match.mission) setup.make_mission = [data = match.mission] { return std::make_unique<script::CampaignMission>(data); };
 	setup.rules.last_epoch = match.last_epoch;
 	return setup;
 }

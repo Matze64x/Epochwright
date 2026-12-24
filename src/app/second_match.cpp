@@ -85,6 +85,7 @@ formats::TerrainMap make_terrain(const GameData& data, const formats::SecondMap&
 	}
 	return terrain;
 }
+
 float get_distance(std::array<float, 2> a, std::array<float, 2> b)
 {
 	return std::hypot(a[0] - b[0], a[1] - b[1]);
@@ -124,7 +125,86 @@ std::optional<std::array<float, 2>> find_deposit_place(const formats::SecondMap&
 	}
 	return std::nullopt;
 }
+
+void add_territories(const formats::SecondMap& map, formats::TerrainMap& terrain)
+{
+	const uint32_t size = terrain.size;
+	terrain.territories.assign(std::size_t(size) * size, sim::no_territory);
+	for (uint32_t y = 0; y < map.height; y++)
+	{
+		for (uint32_t x = 0; x < map.width; x++)
+		{
+			const int32_t territory = map.territories[std::size_t(y) * map.width + x];
+			if (territory >= 0 && territory < int32_t(sim::no_territory)) terrain.territories[std::size_t(y) * size + x] = uint16_t(territory);
+		}
+	}
+}
+
+// by name; the first one is how it starts
+std::map<std::string, uint32_t> find_first_types(const GameData& data)
+{
+	std::map<std::string, uint32_t> types;
+	for (const formats::ObjectEntry& object : data.objects) types.emplace(formats::normalize_entry_name(object.name), object.id);
+	return types;
+}
+
+// what players of this epoch have of it
+uint32_t find_newest(const GameData& data, const GameRules& rules, uint32_t type, uint32_t epoch)
+{
+	uint32_t newest = type;
+	for (const sim::Tech& tech : rules.rules.techs)
+	{
+		if (tech.type && tech.first_epoch <= epoch && data.objects[*tech.type].name == data.objects[type].name) newest = std::max(newest, *tech.type);
+	}
+	return newest;
+}
+
+formats::MapObject make_object(const formats::SecondMap& map, uint32_t type, uint32_t player, std::array<float, 2> position, float angle)
+{
+	// what is at the edge is still on it
+	constexpr float margin = 0.01f;
+	const float x = std::clamp(position[0], margin, float(map.width) - margin);
+	const float y = std::clamp(position[1], margin, float(map.height) - margin);
+	const uint32_t cell_x = uint32_t(x);
+	const uint32_t cell_y = uint32_t(y);
+	const float height = std::max(map.heights[map.get_corner(cell_x, cell_y)], 0.0f);
+	return {.object_id = type, .owner = player, .cell_x = cell_x, .cell_y = cell_y, .transform = make_transform(x, y, height, angle), .look_index = UINT32_MAX};
+}
+
+float get_tree_angle(std::size_t index)
+{
+	return float(index * 7 % 63) * 0.1f;
+}
 } // namespace
+
+SecondMissionScenario make_second_mission_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, const std::vector<uint32_t>& epochs)
+{
+	SecondMissionScenario result{.scenario = {.terrain = make_terrain(data, map), .objects = {}, .players = {}, .script = std::nullopt}, .units = {}};
+	if (!map.territories.empty()) add_territories(map, result.scenario.terrain);
+	const std::map<std::string, uint32_t> types = find_first_types(data);
+	std::map<std::pair<uint32_t, uint32_t>, uint32_t> newest;
+	for (const formats::SecondMap::Unit& unit : map.units)
+	{
+		const auto type = types.find(formats::normalize_entry_name(unit.type));
+		if (type == types.end() || unit.player >= epochs.size()) continue;
+		uint32_t index = type->second;
+		if (unit.player != 0)
+		{
+			const auto [known, is_new] = newest.try_emplace({index, epochs[unit.player]});
+			if (is_new) known->second = find_newest(data, rules, index, epochs[unit.player]);
+			index = known->second;
+		}
+		// they have the same order in the game, see make_setup()
+		result.units.emplace(unit.id, sim::EntityId(result.scenario.objects.size()));
+		result.scenario.objects.push_back(make_object(map, index, unit.player, unit.position, unit.angle));
+	}
+	for (std::size_t i = 0; i < map.trees.size(); i++)
+	{
+		const auto type = types.find(formats::normalize_entry_name(map.tree_names[map.trees[i].type]));
+		if (type != types.end()) result.scenario.objects.push_back(make_object(map, type->second, 0, map.trees[i].position, get_tree_angle(i)));
+	}
+	return result;
+}
 
 std::vector<SecondMapInfo> find_second_maps(const std::filesystem::path& game_directory)
 {
@@ -162,48 +242,20 @@ formats::Scenario make_second_scenario(const GameData& data, const GameRules& ru
 {
 	if (map.start_positions.size() < player_count) throw std::runtime_error(std::format("The map only has room for {} players", map.start_positions.size()));
 	formats::Scenario scenario{.terrain = make_terrain(data, map), .objects = {}, .players = {}, .script = std::nullopt};
-	if (has_territories)
-	{
-		const uint32_t size = scenario.terrain.size;
-		scenario.terrain.territories.assign(std::size_t(size) * size, sim::no_territory);
-		for (uint32_t y = 0; y < map.height; y++)
-		{
-			for (uint32_t x = 0; x < map.width; x++)
-			{
-				const int32_t territory = map.territories[std::size_t(y) * map.width + x];
-				if (territory >= 0 && territory < int32_t(sim::no_territory)) scenario.terrain.territories[std::size_t(y) * size + x] = uint16_t(territory);
-			}
-		}
-	}
-	// the first one is how it starts
-	std::map<std::string, uint32_t> types;
-	for (const formats::ObjectEntry& object : data.objects) types.emplace(formats::normalize_entry_name(object.name), object.id);
+	if (has_territories) add_territories(map, scenario.terrain);
+	const std::map<std::string, uint32_t> types = find_first_types(data);
 	Random random(seed);
 	const auto add = [&](std::string_view name, uint32_t player, std::array<float, 2> position, float angle)
 	{
 		const auto type = types.find(formats::normalize_entry_name(name));
-		if (type == types.end()) return;
-		uint32_t newest = type->second;
-		// players start with what their epoch has
-		for (const sim::Tech& tech : rules.rules.techs)
-		{
-			if (player != 0 && tech.type && tech.first_epoch <= epoch && data.objects[*tech.type].name == data.objects[type->second].name) newest = std::max(newest, *tech.type);
-		}
-		// what is at the edge is still on it
-		constexpr float margin = 0.01f;
-		const float x = std::clamp(position[0], margin, float(map.width) - margin);
-		const float y = std::clamp(position[1], margin, float(map.height) - margin);
-		const uint32_t cell_x = uint32_t(x);
-		const uint32_t cell_y = uint32_t(y);
-		const float height = std::max(map.heights[map.get_corner(cell_x, cell_y)], 0.0f);
-		scenario.objects.push_back({.object_id = newest, .owner = player, .cell_x = cell_x, .cell_y = cell_y, .transform = make_transform(x, y, height, angle), .look_index = UINT32_MAX});
+		if (type != types.end()) scenario.objects.push_back(make_object(map, player == 0 ? type->second : find_newest(data, rules, type->second, epoch), player, position, angle));
 	};
 	// what belongs to players is only for scenarios
 	for (const formats::SecondMap::Unit& unit : map.units)
 	{
 		if (unit.player == 0) add(unit.type, 0, unit.position, unit.angle);
 	}
-	for (std::size_t i = 0; i < map.trees.size(); i++) add(map.tree_names[map.trees[i].type], 0, map.trees[i].position, float(i * 7 % 63) * 0.1f);
+	for (std::size_t i = 0; i < map.trees.size(); i++) add(map.tree_names[map.trees[i].type], 0, map.trees[i].position, get_tree_angle(i));
 
 	std::vector<std::array<float, 2>> places;
 	for (const formats::SecondMap::StartPosition& start : map.start_positions) places.push_back(start.position);

@@ -15,6 +15,7 @@
 #include "app/random_map.hpp"
 #include "formats/scenario.hpp"
 #include "formats/second_map.hpp"
+#include "script/campaign_mission.hpp"
 #include "sim/world.hpp"
 
 namespace app
@@ -23,7 +24,7 @@ namespace app
 inline constexpr std::string_view skirmish_prefix = "skirmish:";
 // Those in Empire Earth II, followed by the name of the map, another colon and the numbers of a skirmish.
 inline constexpr std::string_view second_skirmish_prefix = "second:";
-// and those of missions, followed by the version of the game, the name of the campaign's file and that of the scenario
+// and those of missions, followed by the version of the game (2 for Empire Earth II), the name of the campaign's file and that of the scenario
 inline constexpr std::string_view mission_prefix = "mission:";
 
 constexpr uint32_t max_player_count = 8;
@@ -125,6 +126,8 @@ struct Match
 	std::optional<sim::Script> script;
 	// what the scenario is made from in Empire Earth II, for the look of its ground
 	std::shared_ptr<const formats::SecondMap> second_map{};
+	// for its missions; the script is empty then
+	std::shared_ptr<const script::MissionData> mission{};
 };
 
 // what the name of a skirmish stands for; none if it is another name, a std::runtime_error if it is invalid

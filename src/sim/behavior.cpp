@@ -246,7 +246,7 @@ bool World::is_seen_by_team(PlayerId player, const Entity& target) const
 	const auto sees = [&](EntityId id)
 	{
 		const Entity& entity = entities[id];
-		return entity.is_on_map() && entity.player != 0 && players[entity.player].team == players[player].team && get_distance(entity, target) <= get_type(entity).sight_range;
+		return entity.is_on_map() && entity.player != 0 && are_friends(player, entity.player) && get_distance(entity, target) <= get_type(entity).sight_range;
 	};
 	return std::ranges::any_of(movable_entities, sees) || std::ranges::any_of(buildings, sees);
 }
@@ -266,7 +266,7 @@ void World::call_for_help(const Entity& victim, EntityId attacker)
 			{
 				Entity& entity = entities[id];
 				const EntityType& type = get_type(entity);
-				if (!entity.is_on_map() || entity.player == 0 || players[entity.player].team != players[victim.player].team) continue;
+				if (!entity.is_on_map() || entity.player == 0 || !are_friends(victim.player, entity.player)) continue;
 				const bool guards_victim = entity.order == Order::Guard && &entities[entity.target] == &victim;
 				if ((entity.order != Order::Idle && !guards_victim) || type.is_worker || type.is_plane || type.converts || !can_hurt(entity, entities[attacker]) || !fits_stance(entity, entities[attacker]) || !can_get_in_range(entity, entities[attacker])) continue;
 				attack_on_its_own(entity, attacker);
@@ -593,6 +593,7 @@ void World::update_production(EntityId id)
 			const EntityId plane = add_entity(type_index, player_id, entities[id].position, entities[id].facing);
 			park(plane, id);
 			player.statistics.units_trained++;
+			if (mission) mission->count_training(entities[plane]);
 			if (const std::optional<Vec2> rally_point = entities[id].rally_point)
 			{
 				set_order(entities[plane], Order::Move);
@@ -617,6 +618,7 @@ void World::update_production(EntityId id)
 		else if (!grid.find_cell(position)) position = building.position;
 		const EntityId unit = add_entity(type_index, player_id, position, direction == Vec2() ? Vec2{Fixed::from_int(1), Fixed()} : direction);
 		player.statistics.units_trained++;
+		if (mission) mission->count_training(entities[unit]);
 		go_to_rally_point(unit, id);
 	}
 	entities[id].queue.erase(entities[id].queue.begin());
@@ -787,7 +789,7 @@ void World::land(const Shot& shot)
 void World::hurt(const Entity& attacker, const EntityType& type, EntityId target_id)
 {
 	Entity& target = entities[target_id];
-	if (target.warp_ticks > 0) return;
+	if (target.warp_ticks > 0 || target.is_invincible) return;
 	const EntityType& target_type = get_type(target);
 	uint64_t percentage = 100;
 	if (target_type.family < rules.family_percentages.size() && type.attack_class < rules.family_percentages[target_type.family].size()) percentage = rules.family_percentages[target_type.family][type.attack_class];
@@ -802,6 +804,7 @@ void World::hurt(const Entity& attacker, const EntityType& type, EntityId target
 	if (attacker.fear_ticks > 0) full_damage = full_damage * fear_damage / 100;
 	if (target.fear_ticks > 0) full_damage = full_damage * 100 / fear_damage;
 	if (target.shield_ticks > 0) full_damage = full_damage * shield_damage / 100;
+	full_damage = full_damage * players[attacker.player].damage_percentage / 100;
 	const uint32_t damage = uint32_t(full_damage);
 	const uint32_t armor = std::min(target_type.armor[type.weapon], damage - damage / min_damage_divisor);
 	const uint32_t taken = std::max(damage - armor, 1u);
@@ -811,6 +814,13 @@ void World::hurt(const Entity& attacker, const EntityType& type, EntityId target
 		set_order(target, Order::Idle);
 		target.is_carcass = true;
 		target.hit_points = target_type.hit_points;
+		return;
+	}
+	if (target.hit_points <= taken && mission && attacker.player != 0 && target_type.claims_territory && mission->is_captured(attacker.player, target_id, target.player))
+	{
+		constexpr uint32_t captured_part = 4;
+		change_owner(target_id, attacker.player);
+		target.hit_points = std::max(target_type.hit_points / captured_part, 1u);
 		return;
 	}
 	if (target.hit_points <= taken)
@@ -981,7 +991,7 @@ void World::heal_around(const Entity& healer)
 		{
 			Entity& entity = entities[id];
 			const EntityType& type = get_type(entity);
-			if (!entity.is_on_map() || entity.hit_points >= type.hit_points || type.medium != aura.medium || entity.player == 0 || players[entity.player].team != players[healer.player].team) continue;
+			if (!entity.is_on_map() || entity.hit_points >= type.hit_points || type.medium != aura.medium || entity.player == 0 || !are_friends(healer.player, entity.player)) continue;
 			if (get_distance(entity, healer) <= aura.range) entity.hit_points = std::min(entity.hit_points + aura.amount, type.hit_points);
 		}
 	}
@@ -1023,6 +1033,7 @@ void World::work_on_conversion(Entity& entity)
 		const std::set<uint32_t> known = players[target.player].research;
 		for (const uint32_t research : known) finish_research(entity.player, research);
 	}
+	if (mission) mission->count_conversion(entity.player, target);
 	target.player = entity.player;
 	players[target.player].population += population;
 	target.hit_points = std::min(target.hit_points, get_type(target).hit_points);
@@ -1038,7 +1049,7 @@ bool World::is_protected(const Entity& entity) const
 	return std::ranges::any_of(buildings, [&](EntityId id)
 	{
 		const Entity& building = entities[id];
-		if (!building.is_alive || building.ticks_to_build > 0 || players[building.player].team != players[entity.player].team) return false;
+		if (!building.is_alive || building.ticks_to_build > 0 || !are_friends(entity.player, building.player)) return false;
 		return std::ranges::any_of(get_type(building).auras, [&](const Aura& aura) { return aura.kind == Aura::Kind::Protection && get_distance(entity, building) <= aura.range; });
 	});
 }

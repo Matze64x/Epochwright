@@ -335,6 +335,8 @@ struct ScriptState
 		bool has_won = false;
 		bool has_lost = false;
 		bool is_active = false;
+		// in a mission of its own: the computer doesn't attack anybody
+		bool is_peaceful = false;
 		std::vector<EntityId> selection;
 	};
 

@@ -33,12 +33,14 @@ struct RegionInfo
 	std::string_view name;
 	std::string_view tech_table;
 	std::string_view description;
+	// of its soldiers, in percent of those in the tables, so that all of them win about as often
+	uint32_t hit_points;
 };
 // their numbers are those of the groups of techs, and of the regions that the interface looks different in
 constexpr std::array<RegionInfo, 3> regions{{
-	{"WST_", "Western", "db/techtree/western_techs.csv", "Few, but strong and expensive soldiers"},
-	{"MID_", "Middle Eastern", "db/techtree/mideastern_techs.csv", "Fast attacks, spies and cheap machines"},
-	{"EST_", "Far Eastern", "db/techtree/fareastern_techs.csv", "Many cheap soldiers, and priests who convert enemies"}
+	{"WST_", "Western", "db/techtree/western_techs.csv", "Few, but strong and expensive soldiers", 130},
+	{"MID_", "Middle Eastern", "db/techtree/mideastern_techs.csv", "Fast attacks, spies and cheap machines", 110},
+	{"EST_", "Far Eastern", "db/techtree/fareastern_techs.csv", "Many cheap soldiers, and priests who convert enemies", 90}
 }};
 
 constexpr uint32_t epoch_count = 5;
@@ -59,6 +61,8 @@ constexpr double seconds_per_worker = 12.0;
 constexpr uint32_t warehouse_price = 150;
 // it has to be there for those who are out of gold
 constexpr uint32_t market_price = 400;
+// they give more room in the game, but only raise the morale here, and only one civilization has them
+constexpr uint32_t house_price = 80;
 constexpr uint32_t trader_price = 100;
 constexpr uint32_t gold_per_trip = 60;
 constexpr uint32_t transport_price = 200;
@@ -259,7 +263,9 @@ private:
 			std::optional<std::string> name = find_product(row, region);
 			if (!name || std::ranges::contains(units, *name, &Unit::name)) continue;
 			const uint32_t obsolete_epoch = parse_count(get(row, Column::ObsoleteEpoch));
-			const uint32_t epoch = std::clamp(parse_count(get(row, Column::Epoch)), 1u, epoch_count) - 1;
+			uint32_t epoch = std::clamp(parse_count(get(row, Column::Epoch)), 1u, epoch_count) - 1;
+			// a medieval gun that this civilization has from the start in the game, when others have nothing like it
+			if (formats::is_same_name(*name, "EST_field_gun2")) epoch = std::max(epoch, 1u);
 			indices.emplace(&row, units.size());
 			units.push_back({.row = &row, .name = std::move(*name), .region = region, .first_epoch = epoch, .last_epoch = obsolete_epoch > epoch + 1 ? std::min(obsolete_epoch - 2, last_epoch) : last_epoch});
 		}
@@ -386,6 +392,7 @@ private:
 		type.fires_on_the_move = type.damage > 0 && is_mobile && !type.is_plane && (movement == "wheeled" || type.medium != sim::Medium::Land);
 		if (is_mobile) type.population = std::max(uint32_t(get_property(name, "popCount")), 1u);
 		if (type.is_plane) type.population = 1;
+		if (is_mobile && type.damage > 0 && !type.is_worker) type.hit_points = type.hit_points * regions[unit.region].hit_points / 100;
 		type.improvement = (type.damage > 0 && is_mobile) || type.is_worker ? std::optional(0u) : std::nullopt;
 		add_roles(simple, name, type);
 		add_look(name, type, object);
@@ -765,6 +772,7 @@ private:
 		if (!unit.row) return make_costs(worker_price, 0);
 		if (type.is_plane) return simple.contains("fighter") ? make_costs(fighter_price, fighter_price) : make_costs(bomber_price, bomber_price);
 		if (simple.contains("warehouse")) return make_costs(warehouse_price, 0);
+		if (type.is_house) return make_costs(house_price, 0);
 		if (type.is_market) return make_costs(market_price, 0);
 		if (type.gold_per_trip > 0) return make_costs(trader_price, 0);
 		if (type.capacity > 0) return make_costs(transport_price, 0);

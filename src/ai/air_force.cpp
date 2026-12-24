@@ -43,6 +43,7 @@ bool has_one_bomb(const EntityType& type)
 {
 	return type.is_plane && type.ammunition == 1;
 }
+} // namespace
 
 uint32_t get_damage_percentage(const sim::Rules& rules, const EntityType& attacker, const EntityType& target)
 {
@@ -50,7 +51,6 @@ uint32_t get_damage_percentage(const sim::Rules& rules, const EntityType& attack
 	const std::vector<uint32_t>& percentages = rules.family_percentages[target.family];
 	return attacker.attack_class < percentages.size() ? percentages[attacker.attack_class] : 100;
 }
-} // namespace
 
 bool is_aircraft(const EntityType& type)
 {

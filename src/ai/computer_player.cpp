@@ -267,6 +267,16 @@ std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(c
 		else if (amount > 4 * goals[i]) weights[i] = 0;
 		else if (amount > 2 * goals[i]) weights[i] /= 4;
 	}
+	// with only two of them, who has a lot of one could have had more of the other
+	const std::size_t main = get_main_resource(world.get_rules());
+	const sim::Resources& stock = world.get_players()[player].resources;
+	if (main != std::size_t(Resource::Food) && stock[main] < 3 * scarce_amount)
+	{
+		for (std::size_t i = 0; i < resource_count; i++)
+		{
+			if (i != main && stock[i] > plentiful_amount / 2) weights[i] /= 4;
+		}
+	}
 	// machines do it
 	if (std::ranges::any_of(world.get_entities(), [&](const Entity& entity) { return entity.is_alive && entity.player == player && world.get_type(entity).ticks_per_food > 0; })) weights[std::size_t(Resource::Food)] = 0;
 	return weights;
@@ -888,6 +898,29 @@ void ComputerPlayer::assign_workers(const World& world, Overview& overview, std:
 	overview.idle_workers.clear();
 }
 
+// How much a soldier does for its price against these enemies: twice as many are four times as strong, so the price counts twice.
+uint64_t ComputerPlayer::get_worth(const World& world, const Tech& tech, const std::map<uint32_t, uint32_t>& enemy_counts) const
+{
+	const sim::Rules& rules = world.get_rules();
+	const EntityType& type = rules.types[*tech.type];
+	uint64_t percentages = 0;
+	uint64_t count = 0;
+	for (const auto& [enemy, enemy_count] : enemy_counts)
+	{
+		percentages += uint64_t(get_damage_percentage(rules, type, rules.types[enemy])) * enemy_count;
+		count += enemy_count;
+	}
+	const uint64_t percentage = count > 0 ? percentages / count : 100;
+	const uint64_t costs = std::max<uint64_t>(std::ranges::fold_left(world.get_costs(player, tech), uint64_t(0), std::plus()), 1);
+	// whoever shoots hits first, and splashes hit some more
+	constexpr uint64_t cells_for_double = 12;
+	const uint64_t range = uint64_t(std::max<int64_t>(type.attack_range.get_raw() >> Fixed::fraction_bits, 0));
+	const uint64_t splash = uint64_t(std::max<int64_t>(type.splash_radius.get_raw() >> Fixed::fraction_bits, 0));
+	constexpr uint64_t precision = 1000000;
+	const uint64_t strength = uint64_t(type.hit_points) * type.damage * percentage / std::max(type.ticks_between_attacks, 1u);
+	return strength * (cells_for_double + range) / cells_for_double * (1 + splash) * precision / (costs * costs);
+}
+
 void ComputerPlayer::train_soldiers(const World& world, const Overview& overview, std::vector<Command>& commands)
 {
 	const std::vector<Tech>& techs = world.get_rules().techs;
@@ -895,6 +928,12 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 	// workers first
 	const std::size_t worker_count = overview.workers.size();
 	if (worker_count < 6) return;
+	// whom they will meet
+	std::map<uint32_t, uint32_t> enemy_counts;
+	for (const Entity& entity : world.get_entities())
+	{
+		if (entity.is_on_map() && entity.player != 0 && !world.are_friends(player, entity.player) && is_soldier(types[entity.type]) && types[entity.type].medium == sim::Medium::Land) enemy_counts[entity.type]++;
+	}
 	const std::size_t food = get_main_resource(world.get_rules());
 	if (worker_count < std::size_t(std::min(get_worker_goal(world), min_worker_count))) budget[food] -= std::min(budget[food], 2 * food_for_worker);
 	for (const EntityId id : overview.buildings)
@@ -920,7 +959,24 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 		if (choices.empty()) continue;
 		// mostly the newest ones
 		const std::size_t skipped = choices.size() > 3 ? choices.size() - 3 : 0;
-		const uint32_t choice = choices[skipped + get_random(uint32_t(choices.size() - skipped))];
+		uint32_t choice = choices[skipped + get_random(uint32_t(choices.size() - skipped))];
+		if (difficulty != Difficulty::Easy)
+		{
+			// better ones more often, but not always, so that the enemy can't prepare for a single kind
+			std::vector<uint64_t> worths;
+			for (const uint32_t i : choices) worths.push_back(get_worth(world, techs[i], enemy_counts));
+			const uint64_t best = std::ranges::max(worths);
+			uint32_t sum = 0;
+			// in percent of the best one
+			for (uint64_t& worth : worths) sum += uint32_t(worth = best > 0 ? 1 + worth * 100 / best : 1);
+			uint32_t number = get_random(sum);
+			for (std::size_t i = 0; i < choices.size(); i++)
+			{
+				choice = choices[i];
+				if (number < worths[i]) break;
+				number -= uint32_t(worths[i]);
+			}
+		}
 		commands.push_back(sim::TrainCommand{.player = player, .building = id, .tech = choice});
 		pay(world, techs[choice]);
 	}

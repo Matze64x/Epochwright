@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -19,6 +20,8 @@ enum class Difficulty
 
 // what flies and attacks
 bool is_aircraft(const sim::EntityType& type);
+// before the armor
+uint32_t get_damage_percentage(const sim::Rules& rules, const sim::EntityType& attacker, const sim::EntityType& target);
 
 // Plays for a player with the same commands that a human has. It sees the whole map, but follows all other rules.
 class ComputerPlayer
@@ -128,6 +131,7 @@ private:
 	// sends out transports that are full, or for which nobody is left
 	void send_transports(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void sail(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
+	uint64_t get_worth(const sim::World& world, const sim::Tech& tech, const std::map<uint32_t, uint32_t>& enemy_counts) const;
 	void learn_roles(const sim::World& world);
 	uint32_t get_anti_air_goal(const Overview& overview) const;
 	uint32_t get_hangar_goal() const;

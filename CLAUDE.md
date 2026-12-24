@@ -12,8 +12,9 @@ the engine.
   translated from the disassembly.
 - The original is a reference, not a specification. Improving behavior, physics or AI is welcome, as is designing our own
   solution where the original can't be worked out.
-- The first game and its expansion, The Art of Conquest, are targets, not the sequels. The expansion stays optional: everything has to
-  work without it.
+- The first game and its expansion, The Art of Conquest, come first, and the expansion stays optional: everything has to work without it.
+  Empire Earth II is a target as well (then maybe III), but as a source of art and data for our own rules, not as a copy: mechanics that
+  aren't fun are left out or replaced. The first game must keep working as it does.
 
 ## Committing
 
@@ -42,7 +43,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   takes over. `Pacer` decides how far a client stays behind the host, so that ticks that arrive unevenly are run evenly.
 - `src/update`: how an installed program updates itself (Windows only): reads the newest release's signed manifest, loads the installer
   and starts it when the program ends. `src/app/updates` decides when. `cmake/installer.iss.in` is the installer's part of it.
-- `src/tools`: `asset_tool` lists, unpacks and verifies archives. `asset_tool music` writes a piece of music as a WAV file.
+- `src/tools`: `asset_tool` lists, unpacks and verifies archives, also the ZIP files of the second game. `asset_tool music` writes a piece of music as a WAV file.
 - `tests`: Catch2 tests. They build their own data; none of the game's files go in here.
 - `src/render`: owns the window and draws the frames. The sun's direction is in both `light_common.slang` and `shadow_map.cpp`. Only this and `src/app` may use vkte.
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,

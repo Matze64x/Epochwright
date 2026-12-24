@@ -1,7 +1,5 @@
 #include <cstdint>
 #include <filesystem>
-#include <format>
-#include <fstream>
 #include <random>
 #include <span>
 #include <string>
@@ -14,6 +12,7 @@
 #include "formats/error.hpp"
 #include "formats/implode.hpp"
 #include "formats/ssa.hpp"
+#include "formats/temporary_file.hpp"
 
 namespace
 {
@@ -61,32 +60,6 @@ std::vector<std::byte> pack(std::string_view text)
 	append(packed, implode_literals(std::as_bytes(std::span(text))));
 	return packed;
 }
-
-class TemporaryFile
-{
-public:
-	explicit TemporaryFile(std::span<const std::byte> data) : path(std::filesystem::temp_directory_path() / std::format("engine_ssa_test_{:08x}{:08x}", std::random_device()(), std::random_device()()))
-	{
-		write(data);
-	}
-	~TemporaryFile()
-	{
-		std::error_code error;
-		std::filesystem::remove(path, error);
-	}
-	TemporaryFile(const TemporaryFile&) = delete;
-	TemporaryFile& operator=(const TemporaryFile&) = delete;
-
-	void write(std::span<const std::byte> data) const
-	{
-		std::ofstream file(path, std::ios::binary | std::ios::trunc);
-		file.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-	}
-	const std::filesystem::path& get_path() const { return path; }
-
-private:
-	std::filesystem::path path;
-};
 
 const std::vector<TestEntry> test_entries{{"Textures\\Stone.txt", to_bytes("stored as is")}, {"packed.txt", pack("unpacked contents")}, {"caf\xe9", to_bytes("x")}};
 } // namespace

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -22,12 +23,14 @@
 #include "formats/game_version.hpp"
 #include "formats/graphics_table.hpp"
 #include "formats/music.hpp"
+#include "formats/nif.hpp"
 #include "formats/object_table.hpp"
 #include "formats/scenario.hpp"
 #include "formats/ssa.hpp"
 #include "formats/sst.hpp"
 #include "formats/tech_tree.hpp"
 #include "formats/terrain_table.hpp"
+#include "formats/zip.hpp"
 #include "music/piece.hpp"
 #include "music/player.hpp"
 
@@ -35,8 +38,9 @@ namespace
 {
 constexpr std::string_view usage =
 	"Usage: asset_tool <command> <archive> ...\n"
+	"Archives are those of the first game (.ssa) and those of its successors (.zip).\n"
 	"  list <archive>                          list the entries with their stored sizes\n"
-	"  info <archive>                          show the archive's properties\n"
+	"  info <archive>                          show the properties of an SSA archive\n"
 	"  extract <archive> <directory> [prefix]  unpack the entries whose names start with <prefix>\n"
 	"  verify <archive>...                     unpack every entry and parse the known formats\n"
 	"  music <archive> <name> <file> [moods]   write a piece of music from the directory next to the archive as a WAV file; each mood\n"
@@ -51,9 +55,24 @@ std::filesystem::path to_relative_path(const std::string& name)
 	return path;
 }
 
-void list(const formats::SsaArchive& archive)
+bool is_zip(const std::filesystem::path& path)
 {
-	for (const formats::SsaArchive::Entry& entry : archive.get_entries()) std::println("{:>10}  {}", entry.byte_size, entry.name);
+	std::array<char, 2> magic{};
+	std::ifstream(path, std::ios::binary).read(magic.data(), std::streamsize(magic.size()));
+	return magic == std::array{'P', 'K'};
+}
+
+// calls the function with the archive, of whichever kind it is
+template<class Function>
+auto with_archive(const std::filesystem::path& path, Function function)
+{
+	return is_zip(path) ? function(formats::ZipArchive(path)) : function(formats::SsaArchive(path));
+}
+
+template<class Archive>
+void list(const Archive& archive)
+{
+	for (const auto& entry : archive.get_entries()) std::println("{:>10}  {}", entry.byte_size, entry.name);
 }
 
 void show_info(const formats::SsaArchive& archive)
@@ -62,10 +81,11 @@ void show_info(const formats::SsaArchive& archive)
 	for (const formats::SsaArchive::Property& property : archive.get_properties()) std::println("{}: {}", property.name, property.value);
 }
 
-void extract(const formats::SsaArchive& archive, const std::filesystem::path& directory, std::string_view prefix)
+template<class Archive>
+void extract(const Archive& archive, const std::filesystem::path& directory, std::string_view prefix)
 {
 	std::size_t count = 0;
-	for (const formats::SsaArchive::Entry& entry : archive.get_entries())
+	for (const auto& entry : archive.get_entries())
 	{
 		if (!entry.name.starts_with(prefix)) continue;
 		const std::filesystem::path path = directory / to_relative_path(entry.name);
@@ -97,17 +117,20 @@ void parse(std::string_view name, std::span<const std::byte> data, formats::Game
 	else if (name.ends_with(".civ")) formats::read_civilization(data);
 	else if (name.ends_with("/dbeffects.dat")) formats::read_effect_table(data, version);
 	else if (name.ends_with("/dbterrain.dat")) formats::read_terrain_table(data);
+	else if (name.ends_with(".nifcache") || name.ends_with(".nif")) formats::read_nif_model(data);
+	else if (name.ends_with(".kf")) formats::read_nif_animations(data);
+	else if (name.ends_with(".texcache")) formats::read_nif_texture(data);
 }
 
 // returns the number of entries that can't be read
-std::size_t verify(const std::filesystem::path& path)
+template<class Archive>
+std::size_t verify(const std::filesystem::path& path, const Archive& archive)
 {
-	const formats::SsaArchive archive(path);
 	// only it has this table
 	const formats::GameVersion version = archive.find("db/dbcivpowers.dat") ? formats::GameVersion::Expansion : formats::GameVersion::Original;
 	std::size_t failure_count = 0;
 	std::size_t byte_size = 0;
-	for (const formats::SsaArchive::Entry& entry : archive.get_entries())
+	for (const auto& entry : archive.get_entries())
 	{
 		try
 		{
@@ -181,14 +204,14 @@ void render_music(const std::filesystem::path& archive_path, std::string_view na
 int run(std::span<const char* const> arguments)
 {
 	const std::string_view command = arguments.empty() ? "" : arguments[0];
-	if (command == "list" && arguments.size() == 2) list(formats::SsaArchive(arguments[1]));
+	if (command == "list" && arguments.size() == 2) with_archive(arguments[1], [](const auto& archive) { list(archive); });
 	else if (command == "info" && arguments.size() == 2) show_info(formats::SsaArchive(arguments[1]));
-	else if (command == "extract" && (arguments.size() == 3 || arguments.size() == 4)) extract(formats::SsaArchive(arguments[1]), arguments[2], arguments.size() == 4 ? arguments[3] : "");
+	else if (command == "extract" && (arguments.size() == 3 || arguments.size() == 4)) with_archive(arguments[1], [&](const auto& archive) { extract(archive, arguments[2], arguments.size() == 4 ? arguments[3] : ""); });
 	else if (command == "music" && (arguments.size() == 4 || arguments.size() == 5)) render_music(arguments[1], arguments[2], arguments[3], arguments.size() == 5 ? arguments[4] : "");
 	else if (command == "verify" && arguments.size() >= 2)
 	{
 		std::size_t failure_count = 0;
-		for (const char* const path : arguments.subspan(1)) failure_count += verify(path);
+		for (const char* const path : arguments.subspan(1)) failure_count += with_archive(path, [&](const auto& archive) { return verify(path, archive); });
 		if (failure_count > 0) return EXIT_FAILURE;
 	}
 	else

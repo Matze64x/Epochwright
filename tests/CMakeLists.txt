@@ -20,12 +20,14 @@ add_executable(formats_tests
 	formats/effect_table_tests.cpp
 	formats/effect_tables_tests.cpp
 	formats/graphics_table_tests.cpp
+	formats/inflate_tests.cpp
 	formats/jpeg_tests.cpp
 	formats/implode.cpp
 	formats/implode.hpp
 	formats/music_files.cpp
 	formats/music_files.hpp
 	formats/music_tests.cpp
+	formats/nif_tests.cpp
 	formats/object_table_tests.cpp
 	formats/scenario_script_tests.cpp
 	formats/scenario_tests.cpp
@@ -36,7 +38,10 @@ add_executable(formats_tests
 	formats/table_helpers.cpp
 	formats/table_helpers.hpp
 	formats/tech_tree_tests.cpp
+	formats/temporary_file.cpp
+	formats/temporary_file.hpp
 	formats/terrain_table_tests.cpp
+	formats/zip_tests.cpp
 )
 target_include_directories(formats_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(formats_tests PRIVATE formats engine_options Catch2::Catch2WithMain)

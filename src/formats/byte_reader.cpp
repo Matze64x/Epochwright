@@ -40,6 +40,12 @@ float ByteReader::read_f32()
 	return value;
 }
 
+float ByteReader::read_unchecked_f32()
+{
+	const float value = std::bit_cast<float>(read_u32());
+	return std::isfinite(value) ? value : 0.0f;
+}
+
 std::span<const std::byte> ByteReader::read_bytes(std::size_t count)
 {
 	if (count > data.size() - position) throw FormatError(std::format("{} bytes expected at offset {}, but only {} are left", count, position, data.size() - position));

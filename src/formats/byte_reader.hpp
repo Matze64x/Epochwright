@@ -18,6 +18,8 @@ public:
 	uint32_t read_u32();
 	// rejects infinity and NaN, which nothing in the game's files has a use for
 	float read_f32();
+	// for the few places where the files have such numbers after all: they become 0
+	float read_unchecked_f32();
 	std::span<const std::byte> read_bytes(std::size_t count);
 	// a length that includes the terminating zero, then the characters, as UTF-8
 	std::string read_string();

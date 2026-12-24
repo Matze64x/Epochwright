@@ -2,9 +2,9 @@
 
 #include <algorithm>
 #include <format>
-#include <fstream>
 #include <stdexcept>
 
+#include "formats/archive_helpers.hpp"
 #include "formats/byte_reader.hpp"
 #include "formats/error.hpp"
 #include "formats/packed_block.hpp"
@@ -21,27 +21,6 @@ constexpr uint64_t max_properties_byte_size = 1 << 20;
 bool has_magic(std::span<const std::byte> data, std::string_view magic)
 {
 	return data.size() >= magic.size() && std::ranges::equal(data.first(magic.size()), std::as_bytes(std::span(magic)));
-}
-
-std::vector<std::byte> read_file_range(const std::filesystem::path& path, uint64_t offset, uint64_t byte_size)
-{
-	std::ifstream file(path, std::ios::binary);
-	std::vector<std::byte> data(byte_size);
-	file.seekg(std::streamoff(offset));
-	file.read(reinterpret_cast<char*>(data.data()), std::streamsize(byte_size));
-	if (!file) throw std::runtime_error(std::format("Failed to read {} bytes at offset {} of {}", byte_size, offset, path.string()));
-	return data;
-}
-
-std::string normalize_name(std::string_view name)
-{
-	std::string normalized(name);
-	for (char& c : normalized)
-	{
-		if (c == '\\') c = '/';
-		else if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-	}
-	return normalized;
 }
 } // namespace
 
@@ -80,7 +59,7 @@ void SsaArchive::add(const std::filesystem::path& path)
 		entry.byte_size = reader.read_u32();
 		if (entry.offset < directory_end || last_offset >= file_byte_size || last_offset + 1 != entry.offset + entry.byte_size) throw FormatError(std::format("The archive's entry \"{}\" has an invalid position", entry.name));
 		properties_end = std::min(properties_end, entry.offset);
-		const auto [index, is_new] = indices.emplace(normalize_name(entry.name), entries.size());
+		const auto [index, is_new] = indices.emplace(normalize_entry_name(entry.name), entries.size());
 		if (is_new)
 		{
 			entries.push_back(std::move(entry));
@@ -104,7 +83,7 @@ void SsaArchive::add(const std::filesystem::path& path)
 
 const SsaArchive::Entry* SsaArchive::find(std::string_view name) const
 {
-	const auto it = indices.find(normalize_name(name));
+	const auto it = indices.find(normalize_entry_name(name));
 	return it == indices.end() ? nullptr : &entries[it->second];
 }
 

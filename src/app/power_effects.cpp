@@ -18,6 +18,9 @@ constexpr glm::vec3 malaria_color(0.32f, 0.3f, 0.16f);
 constexpr glm::vec3 virus_color(0.2f, 1.0f, 0.75f);
 constexpr glm::vec3 cry_color(1.0f, 0.75f, 0.35f);
 constexpr glm::vec3 shield_color(0.35f, 0.65f, 1.0f);
+constexpr glm::vec3 rally_color(0.4f, 1.0f, 0.45f);
+constexpr glm::vec3 work_color(1.0f, 0.8f, 0.35f);
+constexpr glm::vec3 spy_color(0.8f, 0.25f, 0.2f);
 constexpr glm::vec3 warp_color(0.7f, 0.4f, 1.0f);
 constexpr glm::vec3 teleport_color(0.5f, 0.8f, 1.0f);
 constexpr float unit_height = 0.35f;
@@ -47,7 +50,8 @@ PowerEffects::PowerEffects(const GameData& data, const GameRules& rules, ModelLi
 {
 	for (const formats::TechEntry* const entry : rules.powers)
 	{
-		const auto calamity = std::ranges::find(data.calamities, *entry->power, &formats::CalamityEntry::number);
+		// those of the second game have none
+		const auto calamity = entry->power ? std::ranges::find(data.calamities, *entry->power, &formats::CalamityEntry::number) : data.calamities.end();
 		sounds.push_back(calamity == data.calamities.end() ? std::nullopt : calamity->sound);
 	}
 	const auto find = [&](std::string_view name) -> Model
@@ -128,6 +132,11 @@ void PowerEffects::show_use(const sim::World& world, const sim::Entity& user, co
 	{
 	case Kind::BattleCry: particles.add_wave(position, radius, cry_color); break;
 	case Kind::Shield: particles.add_wave(position, radius, shield_color); break;
+	case Kind::Rally: particles.add_wave(position, radius, rally_color); break;
+	case Kind::Construction:
+	case Kind::Mobilization: particles.add_wave(position, radius, work_color); break;
+	case Kind::Sabotage:
+	case Kind::Theft: particles.add_wave(position, 2.0f, spy_color); break;
 	case Kind::TimeWarp: particles.add_wave(position, radius, warp_color); break;
 	case Kind::Teleport:
 	{

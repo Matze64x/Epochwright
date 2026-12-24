@@ -225,3 +225,71 @@ TEST_CASE("a mission can forbid a power")
 	CHECK_FALSE(world.can_use_power(world.get_entities()[0], 0));
 	CHECK(world.can_use_power(world.get_entities()[1], 0));
 }
+
+TEST_CASE("leaders heal the units and complete the buildings around them")
+{
+	Types types{};
+	SECTION("rally")
+	{
+		sim::Setup setup = make_game(types, {.kind = Power::Kind::Rally, .radius = Fixed::from_int(6), .damage = 20});
+		setup.rules.types[types.soldier].damage = 50;
+		setup.rules.types[types.soldier].ticks_between_attacks = 1000;
+		setup.rules.types[types.soldier].attack_range = Fixed::from_int(5);
+		setup.rules.types[types.soldier].sight_range = Fixed::from_int(5);
+		add_entity(setup, types.prophet, at(10, 10));
+		add_entity(setup, types.soldier, at(12, 10));
+		add_entity(setup, types.soldier, at(13, 10), 2);
+		World world(setup);
+		run(world, {}, second);
+		const uint32_t before = get_hit_points(world, 1);
+		REQUIRE(before < 80);
+		run(world, {PowerCommand{.player = 1, .entities = {0}, .power = 0, .target = at(10, 10)}}, 1);
+		CHECK(get_hit_points(world, 1) == before + 20);
+		CHECK(get_hit_points(world, 2) < 80);
+	}
+	SECTION("mobilization")
+	{
+		sim::Setup setup = make_game(types, {.kind = Power::Kind::Mobilization, .radius = Fixed::from_int(6)});
+		setup.rules.techs = {{.type = types.soldier, .ticks = 100 * second, .first_epoch = 0, .last_epoch = 9, .producers = {types.building}}};
+		add_entity(setup, types.prophet, at(10, 10));
+		add_entity(setup, types.building, at(13, 10));
+		World world(setup);
+		run(world, {sim::TrainCommand{.player = 1, .building = 1, .tech = 0}}, 5);
+		REQUIRE(world.get_entities().size() == 2);
+		run(world, {PowerCommand{.player = 1, .entities = {0}, .power = 0, .target = at(10, 10)}}, 3);
+		CHECK(world.get_entities().size() == 3);
+	}
+}
+
+TEST_CASE("spies need a building of an enemy")
+{
+	Types types{};
+	const auto make = [&](Power::Kind kind, uint32_t damage)
+	{
+		sim::Setup setup = make_game(types, {.kind = kind, .range = Fixed::from_int(2), .radius = Fixed::from_int(2), .ticks = 10 * second, .damage = damage});
+		setup.rules.powers[0].victims.assign(setup.rules.types.size(), false);
+		setup.rules.powers[0].victims[types.building] = true;
+		setup.players[2].resources.fill(1000);
+		setup.players[2].resources[0] = 10000;
+		add_entity(setup, types.prophet, at(10, 10));
+		add_entity(setup, types.building, at(20, 10), 2);
+		return setup;
+	};
+	const auto use = [](sim::Vec2 target) { return PowerCommand{.player = 1, .entities = {0}, .power = 0, .target = target}; };
+	SECTION("to sabotage it")
+	{
+		World world(make(Power::Kind::Sabotage, 15));
+		CHECK(!world.can_use_power_at(1, 0, at(10, 14)));
+		run(world, {use(at(20, 10))}, 8 * second);
+		CHECK(get_hit_points(world, 1) == 850);
+		CHECK(world.get_entities()[1].disabled_ticks > 0);
+	}
+	SECTION("to steal")
+	{
+		World world(make(Power::Kind::Theft, 10));
+		run(world, {use(at(20, 10))}, 8 * second);
+		CHECK(world.get_players()[1].resources[0] == sim::max_theft);
+		CHECK(world.get_players()[2].resources[0] == 10000 - sim::max_theft);
+		CHECK(world.get_players()[1].resources[1] == 100);
+	}
+}

@@ -1,6 +1,7 @@
 #include "sim/world.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <functional>
 #include <stdexcept>
 #include <utility>
@@ -115,6 +116,10 @@ uint64_t hash_setup(const Setup& setup)
 		add_resources(hash, setup.rules, tech.costs);
 		for (const uint32_t value : {tech.ticks, tech.first_epoch, tech.last_epoch}) hash.add(value);
 		hash.add(tech.kept_until);
+		for (const std::vector<uint32_t>& all : tech.required_research)
+		{
+			for (const uint32_t research : all) hash.add(research);
+		}
 		// only if there are any, so that games without them stay the same
 		if (tech.power || tech.replacing_power)
 		{
@@ -269,6 +274,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		if (std::ranges::any_of(rules.types, [&](const EntityType& type) { return condition(type.skills); })) return true;
 		return std::ranges::any_of(civilizations, [&](const Civilization& civilization) { return std::ranges::any_of(civilization.types, [&](const auto& bonus) { return condition(bonus.second.skills); }); });
 	};
+	has_gathering_helpers = std::ranges::any_of(rules.types, [](const EntityType& type) { return std::ranges::contains(type.auras, Aura::Kind::Gathering, &Aura::kind); });
 	has_hiding = has_skill([](const Skills& skills) { return skills.is_cloaked || skills.hides_when_idle || skills.ability == Ability::Cloak; });
 	if (has_skill([](const Skills& skills) { return skills.passes_forests; })) forest_grid.emplace(setup.map_size, setup.terrain);
 	if (std::ranges::any_of(rules.types, &EntityType::is_bridge)) water_grid.emplace(setup.map_size, setup.terrain);
@@ -329,6 +335,11 @@ void World::tick(std::span<const Command> commands)
 	for (const Command& command : commands) std::visit([this](const auto& c) { execute(c); }, command);
 	update_shots();
 	if (!rules.powers.empty()) update_powers();
+	if (has_gathering_helpers)
+	{
+		gathering_helpers.clear();
+		std::ranges::copy_if(movable_entities, std::back_inserter(gathering_helpers), [&](EntityId id) { return std::ranges::contains(get_type(entities[id]).auras, Aura::Kind::Gathering, &Aura::kind); });
+	}
 	// those that are added meanwhile start with the next tick
 	const std::size_t movable_count = movable_entities.size();
 	const std::size_t building_count = buildings.size();
@@ -729,6 +740,8 @@ bool World::is_available(PlayerId player, uint32_t tech_index, uint32_t producer
 	if ((epoch < tech.first_epoch && !is_allowed) || is_outdated || !std::ranges::contains(tech.producers, producer_type)) return false;
 	const std::map<uint32_t, uint32_t>& upgraded_types = players[player].upgraded_types;
 	const auto is_current = [&](uint32_t type) { return !upgraded_types.contains(type) && (!old_types[type] || upgraded_types.contains(*old_types[type])); };
+	const auto has_done = [&](const std::vector<uint32_t>& all) { return std::ranges::all_of(all, [&](uint32_t research) { return players[player].research.contains(research); }); };
+	if (!is_allowed && !tech.required_research.empty() && std::ranges::none_of(tech.required_research, has_done)) return false;
 	if (!tech.upgrades.empty()) return std::ranges::any_of(tech.upgrades, [&](const Upgrade& upgrade) { return is_current(upgrade.old_type); });
 	if (tech.research)
 	{

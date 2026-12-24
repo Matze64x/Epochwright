@@ -759,7 +759,7 @@ void Hud::draw_ability(const State& state, ImVec2 position, Actions& actions)
 void Hud::draw_powers(const State& state, ImVec2 position, Actions& actions)
 {
 	// by sim::Power::Kind
-	constexpr std::array<const char*, 13> descriptions{
+	constexpr std::array<const char*, 18> descriptions{
 		"Makes people ill, who give it to others that come close",
 		"Damages machines, which give it to others that come close",
 		"A swarm that hurts everybody who stays there",
@@ -772,7 +772,12 @@ void Hud::draw_powers(const State& state, ImVec2 position, Actions& actions)
 		"For a while, the enemies around do less damage and take more",
 		"For a while, the units around take only half of the damage",
 		"For a while, the units there can't do anything, but can't be hurt either",
-		"Sends the units around to another place"
+		"Sends the units around to another place",
+		"Heals the units around by a fifth of their hit points",
+		"Your buildings around are nearly finished at once, except wonders and city centers",
+		"Your buildings around finish the unit that they train at once",
+		"The building doesn't work for 30 seconds and is damaged",
+		"Takes a tenth of its owner's resources, but not more than 300 of each"
 	};
 	const sim::Entity& first = state.world.get_entities()[state.selection[0]];
 	const sim::EntityType& type = state.world.get_type(first);
@@ -786,6 +791,7 @@ void Hud::draw_powers(const State& state, ImVec2 position, Actions& actions)
 		std::string description = std::format("{}\n{}\nNeeds {} energy", ui.get_data().get_text(entry.description_string_id, entry.name), descriptions[std::size_t(rule.kind)], rule.energy);
 		const bool can_use = std::ranges::any_of(state.selection, [&](sim::EntityId id) { return state.world.can_use_power(state.world.get_entities()[id], power); });
 		if (!can_use && type.energy_per_tick > 0 && first.energy < rule.energy * sim::energy_unit) description += std::format("\nReady in {} seconds", (rule.energy * sim::energy_unit - first.energy) / (type.energy_per_tick * uint32_t(sim::ticks_per_second)) + 1);
+		else if (sim::needs_building(rule.kind)) description += "\nThen click on a building of an enemy";
 		else if (sim::has_target(rule.kind)) description += "\nThen click on the place";
 		const auto button = std::ranges::find(ui.get_data().buttons, entry.button_id, &formats::ButtonEntry::id);
 		ImGui::SetCursorScreenPos(ImVec2(x, position.y));

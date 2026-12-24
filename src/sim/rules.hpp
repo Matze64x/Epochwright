@@ -212,7 +212,17 @@ struct Power
 		// takes enemies out of the game for a while
 		TimeWarp,
 		// sends the units around to another place
-		Teleport
+		Teleport,
+		// heals the friends around, for the damage in percent of their hit points
+		Rally,
+		// nearly completes what its player builds around, except wonders and what claims territory
+		Construction,
+		// completes what is first in the queues of its player's buildings around, if it is a unit
+		Mobilization,
+		// a building doesn't work for a while and loses the damage in percent of its hit points
+		Sabotage,
+		// takes the damage in percent of all resources from the owner of a building
+		Theft
 	};
 	Kind kind = Kind::Plague;
 	// what it needs
@@ -241,8 +251,17 @@ constexpr uint32_t shield_damage = 50;
 // whether somebody has to choose a place for it
 constexpr bool has_target(Power::Kind kind)
 {
-	return kind != Power::Kind::BattleCry && kind != Power::Kind::Shield;
+	using enum Power::Kind;
+	return kind != BattleCry && kind != Shield && kind != Rally && kind != Construction && kind != Mobilization;
 }
+
+// whether it is for a single building of an enemy
+constexpr bool needs_building(Power::Kind kind)
+{
+	return kind == Power::Kind::Sabotage || kind == Power::Kind::Theft;
+}
+// of each resource
+constexpr uint32_t max_theft = 300;
 
 constexpr bool is_disease(Power::Kind kind)
 {
@@ -263,7 +282,9 @@ struct Aura
 		// nobody can be converted
 		Protection,
 		// calamities can't start there and don't do anything to friends
-		Sanctuary
+		Sanctuary,
+		// workers of the same player gather faster, in percent
+		Gathering
 	};
 	Kind kind = Kind::Healing;
 	Fixed range;
@@ -444,6 +465,8 @@ struct Tech
 	// only for civilizations with this power, or only for those without the other one, which have something better
 	std::optional<uint32_t> power{};
 	std::optional<uint32_t> replacing_power{};
+	// If there are any, all of the research in at least one of these has to be done.
+	std::vector<std::vector<uint32_t>> required_research{};
 	// only for civilizations of this group
 	std::optional<uint32_t> group{};
 

@@ -983,7 +983,7 @@ void GameView::use_power(glm::vec2 target)
 		const sim::Power::Kind kind = world.get_rules().powers[power].kind;
 		const std::optional<sim::CellIndex> cell = world.get_grid().find_cell(place);
 		const bool is_water = cell && world.get_grid().get_terrain(*cell) == sim::Terrain::Water;
-		show_message(kind == sim::Power::Kind::Hurricane && !is_water ? "It has to start on the water" : kind == sim::Power::Kind::Volcano && is_water ? "It has to be on land" : "A temple protects this place");
+		show_message(sim::needs_building(kind) ? "It needs a building of an enemy" : kind == sim::Power::Kind::Hurricane && !is_water ? "It has to start on the water" : kind == sim::Power::Kind::Volcano && is_water ? "It has to be on land" : "A temple protects this place");
 		return;
 	}
 	pending_commands.push_back(sim::PowerCommand{.player = get_player(), .entities = selection, .power = power, .target = place});

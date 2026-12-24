@@ -391,7 +391,16 @@ uint32_t World::get_gathering_rate(const Entity& worker, const Entity& resource)
 	}
 	uint32_t reduction = 0;
 	for (const uint32_t research : players[worker.player].research) reduction += rules.research[research].gathering_time_reduction[std::size_t(work)];
-	return (100 + civilizations[worker.player].gathering[std::size_t(work)]) * 100 / (100 - std::min(reduction, max_time_reduction));
+	uint32_t help = 0;
+	for (const EntityId id : gathering_helpers)
+	{
+		if (entities[id].player != worker.player || !entities[id].is_on_map()) continue;
+		for (const Aura& aura : get_type(entities[id]).auras)
+		{
+			if (aura.kind == Aura::Kind::Gathering && get_distance(worker, entities[id]) <= aura.range) help = std::max(help, aura.amount);
+		}
+	}
+	return (100 + civilizations[worker.player].gathering[std::size_t(work)] + help) * 100 / (100 - std::min(reduction, max_time_reduction));
 }
 
 void World::update_construction(EntityId id)
@@ -1054,12 +1063,13 @@ void World::work_on_conversion(Entity& entity)
 
 bool World::is_protected(const Entity& entity) const
 {
-	return std::ranges::any_of(buildings, [&](EntityId id)
+	const auto protects = [&](EntityId id)
 	{
 		const Entity& building = entities[id];
-		if (!building.is_alive || building.ticks_to_build > 0 || !are_friends(entity.player, building.player)) return false;
+		if (!building.is_on_map() || building.ticks_to_build > 0 || !are_friends(entity.player, building.player)) return false;
 		return std::ranges::any_of(get_type(building).auras, [&](const Aura& aura) { return aura.kind == Aura::Kind::Protection && get_distance(entity, building) <= aura.range; });
-	});
+	};
+	return std::ranges::any_of(buildings, protects) || std::ranges::any_of(movable_entities, protects);
 }
 
 std::optional<EntityId> World::find_closest_storage(const Entity& entity, Resource resource) const

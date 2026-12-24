@@ -358,6 +358,26 @@ std::optional<Vec2> ComputerPlayer::find_power_target(const World& world, const 
 		const auto friend_count = std::ranges::count_if(overview.soldiers, [&](EntityId id) { return entities[id].is_on_map() && is_around(entity.position, entities[id], power.radius); });
 		return enemy_count >= 3 && friend_count >= 3 ? std::optional(entity.position) : std::nullopt;
 	}
+	case Kind::Rally:
+	{
+		const auto hurt_count = std::ranges::count_if(overview.soldiers, [&](EntityId id) { return entities[id].is_on_map() && entities[id].hit_points < world.get_type(entities[id]).hit_points * 3 / 4 && is_around(entity.position, entities[id], power.radius); });
+		return hurt_count >= 3 ? std::optional(entity.position) : std::nullopt;
+	}
+	case Kind::Construction:
+	{
+		const bool has_foundation = std::ranges::any_of(overview.unfinished_buildings, [&](EntityId id) { return is_around(entity.position, entities[id], power.radius); });
+		return has_foundation ? std::optional(entity.position) : std::nullopt;
+	}
+	case Kind::Mobilization:
+	{
+		const auto busy_count = std::ranges::count_if(entities, [&](const Entity& other) { return other.is_alive && other.player == player && !other.queue.empty() && world.get_rules().techs[other.queue[0]].type && is_around(entity.position, other, power.radius); });
+		return busy_count >= 2 ? std::optional(entity.position) : std::nullopt;
+	}
+	case Kind::Sabotage:
+	case Kind::Theft:
+		min_count = 1;
+		distance = far_distance;
+		break;
 	// it has no use for it
 	case Kind::Teleport: return std::nullopt;
 	case Kind::Plague:

@@ -208,8 +208,10 @@ public:
 		read_colors();
 		read_sounds();
 		add_epochs();
+		add_powers();
 		add_types();
 		add_production();
+		add_leaders();
 		add_civilizations();
 		add_research();
 		add_rest();
@@ -221,6 +223,18 @@ private:
 	GameData data;
 	sim::Rules rules;
 	std::map<std::string, std::string> texts;
+	struct Leader
+	{
+		std::string_view type;
+		std::string_view branch;
+		sim::Aura::Kind aura;
+		uint32_t aura_amount;
+	};
+	// their powers have the same order
+	static constexpr std::array leaders{Leader{"LeaderMilitary", "Military", sim::Aura::Kind::Morale, 2}, Leader{"LeaderEconomic", "Economic", sim::Aura::Kind::Gathering, 20}, Leader{"LeaderImperial", "Imperial", sim::Aura::Kind::Protection, 0}};
+	// by branch
+	std::map<std::string_view, std::vector<uint32_t>> leader_techs;
+
 	std::vector<Row> version_rows;
 	std::vector<Row> tech_rows;
 	std::vector<Row> effect_rows;
@@ -361,6 +375,72 @@ private:
 		if (type.is_building) object.creation_sound = find_sound("ui_foundation_placed");
 	}
 
+	// What leaders and spies can do. The numbers are ours, and each of them has less to choose from than in the game.
+	void add_powers()
+	{
+		using Kind = sim::Power::Kind;
+		constexpr sim::Fixed leader_range = sim::Fixed::from_int(7);
+		constexpr sim::Fixed spy_range = sim::Fixed::from_int(2);
+		const auto add = [&](std::string_view name, const std::string& icon, const sim::Power& power)
+		{
+			rules.powers.push_back(power);
+			data.unit_powers.push_back({.name = std::string(name), .button_id = add_button(icon)});
+		};
+		add("Rally", "icon_unitpwr_rally", {.kind = Kind::Rally, .radius = leader_range, .damage = 20});
+		add("Mobilization", "icon_unitpwr_mobilize", {.kind = Kind::Mobilization, .radius = leader_range});
+		add("Endeavor", "icon_unitpwr_endeavor", {.kind = Kind::Construction, .radius = leader_range});
+		add("Sabotage", "icon_unitpwr_sabotage", {.kind = Kind::Sabotage, .range = spy_range, .radius = spy_range, .ticks = to_ticks(30.0), .damage = 15});
+		add("Theft", "icon_unitpwr_gatherIntel", {.kind = Kind::Theft, .range = spy_range, .radius = spy_range, .damage = 10});
+	}
+
+	void add_unit_powers(std::string_view name, sim::EntityType& type) const
+	{
+		constexpr sim::Fixed leader_range = sim::Fixed::from_int(7);
+		const bool is_spy = formats::is_same_name(name, "Spy");
+		const auto leader = std::ranges::find(leaders, name, &Leader::type);
+		if (!is_spy && leader == leaders.end()) return;
+		constexpr double seconds_to_recharge = 60.0;
+		type.max_energy = 100;
+		type.energy_per_tick = type.max_energy * sim::energy_unit / to_ticks(seconds_to_recharge);
+		if (is_spy)
+		{
+			type.powers = {3, 4};
+			type.skills.is_cloaked = true;
+			return;
+		}
+		type.is_unique = true;
+		type.powers = {uint32_t(leader - leaders.begin())};
+		type.auras.push_back({.kind = leader->aura, .range = leader_range, .amount = leader->aura_amount});
+	}
+
+	// The game gives them to whoever holds a crown. Here, they are for whoever has researched all of their branch in an epoch.
+	void add_leaders()
+	{
+		constexpr uint32_t food = 200;
+		constexpr uint32_t gold = 200;
+		constexpr double seconds_to_train = 40.0;
+		for (const Leader& leader : leaders)
+		{
+			const auto found = versions.find(formats::normalize_entry_name(leader.type));
+			const auto pattern = std::ranges::find_if(tech_rows, [](const Row& row) { return formats::is_same_name(row[std::size_t(TechColumn::Produced)], "Spy"); });
+			if (found == versions.end() || pattern == tech_rows.end()) continue;
+			const std::size_t first = rules.techs.size();
+			for (std::size_t i = 0; i < found->second.size(); i++) add_version(*pattern, found->second, i, 0, find_producers(std::string(city_center)));
+			for (std::size_t i = first; i < rules.techs.size(); i++)
+			{
+				sim::Tech& tech = rules.techs[i];
+				tech.costs = {};
+				leader_techs[leader.branch].push_back(uint32_t(i));
+				// nobody has to care about their equipment
+				tech.is_automatic = !tech.upgrades.empty();
+				if (tech.is_automatic) continue;
+				tech.costs[std::size_t(sim::Resource::Food)] = food;
+				tech.costs[std::size_t(sim::Resource::Gold)] = gold;
+				tech.ticks = to_ticks(seconds_to_train);
+			}
+		}
+	}
+
 	void add_epochs()
 	{
 		data.epochs.resize(epoch_count);
@@ -403,6 +483,8 @@ private:
 			version.look = version.get(VersionColumn::Look);
 			version.icon = version.get(VersionColumn::Icon);
 			// the last one counts, as some have an unfinished one before it
+			// those of leaders only get a bit stronger in the epochs between
+			if (version.look.empty() && std::ranges::contains(leaders, type, &Leader::type)) continue;
 			found.insert_or_assign(epoch, std::move(version));
 		}
 		return found | std::views::values | std::ranges::to<std::vector>();
@@ -512,7 +594,7 @@ private:
 		type.sight_range = to_fixed(version.row ? parse_number(version.get(VersionColumn::Sight)) : sight ? get_number(sight->find("range")) : 5.0f);
 		type.fires_on_the_move = type.damage > 0 && is_mobile && (movement == "mechanized" || is_on_water || (type.medium == sim::Medium::Air && !type.is_plane));
 
-		if (is_mobile && !is_a("LandAnimal")) type.population = std::max(uint32_t(get_property("popCount")), 1u);
+		if (is_mobile && !is_a("LandAnimal")) type.population = get_property("popCount") < 0.0f ? 0 : std::max(uint32_t(get_property("popCount")), 1u);
 		type.is_worker = formats::is_same_name(name, citizen) || is_a("FullCitizen") || is_a("FishingShip");
 		type.converts = is_a("Priest");
 		type.is_house = is_a("House");
@@ -528,6 +610,7 @@ private:
 		type.improvement = (type.damage > 0 && is_mobile) || type.is_worker ? std::optional(0u) : std::nullopt;
 		add_resources(name, type);
 		add_garrison(name, type);
+		add_unit_powers(name, type);
 		if (is_a("Medic")) type.auras.push_back({.kind = sim::Aura::Kind::Healing, .range = sim::Fixed::from_int(4), .amount = 4});
 		if (is_a("Dock")) type.auras.push_back({.kind = sim::Aura::Kind::Healing, .range = sim::Fixed::from_int(6), .amount = 5, .medium = sim::Medium::Water});
 		if (is_a(city_center)) type.auras.push_back({.kind = sim::Aura::Kind::TownMorale, .range = sim::Fixed::from_int(14)});
@@ -677,7 +760,7 @@ private:
 		if (name.ends_with("_Connector") || name.ends_with("_Fragment")) return false;
 		const sim::EntityType& rule = rules.types[type];
 		if (!data.objects[type].graphics_index && !name.starts_with("Farm") && !rule.is_road && !rule.is_bridge) return false;
-		return rule.is_building || rule.is_worker || rule.damage > 0 || rule.converts || rule.capacity > 0 || rule.hangar_capacity > 0 || !rule.auras.empty();
+		return rule.is_building || rule.is_worker || rule.damage > 0 || rule.converts || !rule.powers.empty() || rule.capacity > 0 || rule.hangar_capacity > 0 || !rule.auras.empty();
 	}
 
 	void add_tech(sim::Tech tech, formats::TechEntry entry, uint32_t epoch)
@@ -981,6 +1064,8 @@ private:
 
 	void add_research()
 	{
+		// by branch and epoch
+		std::map<std::pair<std::string, uint32_t>, std::vector<uint32_t>> branch_research;
 		for (const Row& row : tech_rows)
 		{
 			const std::string& branch = row[std::size_t(TechColumn::Branch)];
@@ -1009,11 +1094,22 @@ private:
 			sim::Tech tech{.ticks = to_ticks(seconds_to_research), .first_epoch = epoch, .last_epoch = last_epoch, .producers = producers};
 			for (const Resource resource : known->second) tech.costs[std::size_t(resource)] = base_research_cost + research_cost_per_epoch * epoch;
 			tech.research = uint32_t(rules.research.size());
+			branch_research[{branch, epoch}].push_back(*tech.research);
 			rules.research.push_back(std::move(research));
 			// the name up to the colon, then what it does
 			std::string text = get_text(row[std::size_t(TechColumn::DisplayName)]) + ":";
 			for (const std::string& description : descriptions) text += (text.ends_with(':') ? " " : "\n") + description;
+			text += std::format("\nAll {} research of an epoch brings a leader", simplify(branch));
 			add_tech(std::move(tech), {.name = row[0], .description_string_id = add_string(std::move(text)), .button_id = add_button(row[std::size_t(TechColumn::Icon)])}, epoch);
+		}
+		for (const auto& [key, research] : branch_research)
+		{
+			const auto leader = leader_techs.find(key.first);
+			if (leader == leader_techs.end()) continue;
+			for (const uint32_t tech : leader->second)
+			{
+				if (rules.techs[tech].type) rules.techs[tech].required_research.push_back(research);
+			}
 		}
 	}
 
@@ -1044,6 +1140,13 @@ private:
 		{
 			if (const auto found = versions.find(formats::normalize_entry_name(missile)); found != versions.end()) data.objects[type].projectile_id = found->second[0];
 		}
+		// spies have no use for what is only in the way
+		std::vector<bool> targets;
+		for (const sim::EntityType& type : rules.types) targets.push_back(type.is_building && !type.is_wall && !type.is_gate && !type.is_road && !type.is_bridge && !type.resource);
+		for (sim::Power& power : rules.powers)
+		{
+			if (sim::needs_building(power.kind)) power.victims = targets;
+		}
 		sim::Improvement improvement;
 		const auto set = [&](sim::Stat stat, uint32_t gain, uint32_t cost)
 		{
@@ -1069,7 +1172,9 @@ private:
 		std::vector<const formats::TechEntry*> techs;
 		for (const auto& [epoch, index] : entries) techs.push_back(index ? &data.epochs[epoch].techs[*index] : &data.epochs[epoch].advance);
 		// their addresses stay the same
-		return std::make_unique<const SecondGame>(std::move(data), GameRules(std::move(rules), std::move(techs), std::move(predecessors), std::move(civilizations)));
+		GameRules game_rules(std::move(rules), std::move(techs), std::move(predecessors), std::move(civilizations));
+		for (const formats::TechEntry& power : data.unit_powers) game_rules.powers.push_back(&power);
+		return std::make_unique<const SecondGame>(std::move(data), std::move(game_rules));
 	}
 };
 } // namespace

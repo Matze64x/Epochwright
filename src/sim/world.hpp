@@ -537,6 +537,9 @@ private:
 	std::optional<NavGrid> forest_grid;
 	// If there can be bridges, which are land in the others. It has the ground as it is.
 	std::optional<NavGrid> water_grid;
+	// units with such an aura, if there are any types that have one; found anew in every tick
+	std::vector<EntityId> gathering_helpers;
+	bool has_gathering_helpers = false;
 	std::vector<CellIndex> roads;
 	// both never change; by player and by cell
 	std::vector<Civilization> civilizations;
@@ -677,6 +680,8 @@ private:
 	void strike(Disaster& disaster);
 	void find_heading(Disaster& disaster);
 	bool is_victim(const Power& power, PlayerId player, const Entity& entity) const;
+	// the closest one that it can be used on
+	std::optional<EntityId> find_target_building(const Power& power, PlayerId player, Vec2 target) const;
 	std::vector<EntityId> find_victims(const Power& power, PlayerId player, Vec2 position, Fixed radius) const;
 	void infect(EntityId id, uint32_t power, PlayerId player, uint64_t end);
 	void harm(EntityId id, uint32_t damage, PlayerId player);

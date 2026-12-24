@@ -68,6 +68,8 @@ struct GameData
 	std::vector<formats::PremadeCivilizationEntry> premade_civilizations;
 	// only in the expansion
 	std::vector<formats::PowerEntry> powers;
+	// only in the second game: names and pictures of what its leaders and spies can do, for sim::Rules::powers
+	std::vector<formats::TechEntry> unit_powers;
 	// What is different about an object from an epoch on, if anything. The rest is as in the object table.
 	struct EpochChanges
 	{

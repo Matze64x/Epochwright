@@ -84,7 +84,19 @@ bool World::can_use_power_at(PlayerId player, uint32_t power, Vec2 target) const
 	// storms only go over water, and there are no volcanoes in it
 	if (kind == Power::Kind::Hurricane && grid.get_terrain(*cell) != Terrain::Water) return false;
 	if (kind == Power::Kind::Volcano && grid.get_terrain(*cell) == Terrain::Water) return false;
+	if (needs_building(kind)) return find_target_building(rules.powers[power], player, target).has_value();
 	return !has_target(kind) || !is_in_sanctuary(player, target);
+}
+
+std::optional<EntityId> World::find_target_building(const Power& power, PlayerId player, Vec2 target) const
+{
+	const std::vector<EntityId> victims = find_victims(power, player, target, power.radius);
+	std::optional<EntityId> best;
+	for (const EntityId id : victims)
+	{
+		if (get_type(entities[id]).is_building && entities[id].ticks_to_build == 0 && (!best || get_length(entities[id].position - target) < get_length(entities[*best].position - target))) best = id;
+	}
+	return best;
 }
 
 void World::execute(const PowerCommand& command)
@@ -147,6 +159,54 @@ void World::use_power(EntityId id, uint32_t index, Vec2 target)
 	case Power::Kind::Plague:
 	case Power::Kind::NanoVirus:
 		for (const EntityId victim : find_victims(power, player, target, power.radius)) infect(victim, index, player, tick_count + uint64_t(power.ticks) * disease_rounds);
+		break;
+	case Power::Kind::Rally:
+		for (const EntityId other : movable_entities)
+		{
+			Entity& entity = entities[other];
+			const uint32_t hit_points = get_type(entity).hit_points;
+			if (entity.is_on_map() && entity.player != 0 && are_friends(player, entity.player) && get_length(entity.position - place) <= power.radius) entity.hit_points = std::min(entity.hit_points + hit_points * power.damage / 100, hit_points);
+		}
+		break;
+	case Power::Kind::Construction:
+		for (const EntityId other : std::vector<EntityId>(buildings))
+		{
+			Entity& entity = entities[other];
+			const EntityType& type = get_type(entity);
+			if (!entity.is_alive || entity.player != player || entity.ticks_to_build < 2 || type.is_wonder || type.claims_territory || get_length(entity.position - place) > power.radius + Fixed::from_ratio(type.size, 2)) continue;
+			// whoever builds it does the rest
+			entity.ticks_to_build = 1;
+			entity.hit_points = std::max(entity.hit_points, type.hit_points);
+			update_gate(other);
+		}
+		break;
+	case Power::Kind::Mobilization:
+		for (const EntityId other : buildings)
+		{
+			Entity& entity = entities[other];
+			if (!entity.is_alive || entity.player != player || entity.queue.empty() || get_length(entity.position - place) > power.radius + Fixed::from_ratio(get_type(entity).size, 2)) continue;
+			const Tech& tech = rules.techs[entity.queue[0]];
+			if (tech.type) entity.queue_ticks = std::max(entity.queue_ticks, get_ticks(player, tech, entity.type));
+		}
+		break;
+	case Power::Kind::Sabotage:
+		if (const std::optional<EntityId> victim = find_target_building(power, player, target))
+		{
+			entities[*victim].disabled_ticks = std::max(entities[*victim].disabled_ticks, power.ticks);
+			harm(*victim, get_type(entities[*victim]).hit_points * power.damage / 100, player);
+		}
+		break;
+	case Power::Kind::Theft:
+		if (const std::optional<EntityId> victim = find_target_building(power, player, target))
+		{
+			Resources& source = players[entities[*victim].player].resources;
+			for (std::size_t i = 0; i < resource_count; i++)
+			{
+				const uint32_t amount = std::min(uint32_t(uint64_t(source[i]) * power.damage / 100), max_theft);
+				source[i] -= amount;
+				players[player].resources[i] += amount;
+			}
+		}
 		break;
 	case Power::Kind::BattleCry:
 		for (const EntityId victim : find_victims(power, player, place, power.radius)) entities[victim].fear_ticks = power.ticks;

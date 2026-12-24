@@ -21,7 +21,7 @@ Samples decode_mp3(std::span<const std::byte> file);
 class Recording
 {
 public:
-	// throws a std::runtime_error if it can't be played with this sample rate
+	// brings it to this sample rate if it has another one; throws a std::runtime_error if it can't be played
 	Recording(std::vector<std::byte> file, int sample_rate);
 	~Recording();
 	Recording(const Recording&) = delete;
@@ -29,11 +29,17 @@ public:
 
 	// fills it with samples that alternate between left and right, from -1 to 1
 	void render(std::span<float> samples);
+	// whether it started again since it was made
+	bool has_ended() const { return is_repeated; }
 
 private:
 	struct Decoder;
 
 	std::vector<std::byte> file;
 	std::unique_ptr<Decoder> decoder;
+	bool is_repeated = false;
+
+	// as it is stored
+	void read(std::span<float> samples);
 };
 } // namespace music

@@ -34,6 +34,8 @@ constexpr std::string_view city_center = "CityCenter";
 constexpr std::string_view citizen = "Citizen";
 constexpr uint32_t epoch_count = 15;
 constexpr uint32_t last_epoch = epoch_count - 1;
+// far from those that the program knows from the first game
+constexpr uint32_t first_sound = 10000;
 // far from those that our menus ask the first game for
 constexpr uint32_t first_string_id = 1000000;
 // see GameData::get_epoch_name()
@@ -132,6 +134,9 @@ enum class VersionColumn : std::size_t
 	Look = 21,
 	Icon = 23,
 	Tooltip = 27,
+	SelectionSounds,
+	OrderSounds,
+	DeathSounds = 31,
 	Count
 };
 
@@ -200,6 +205,7 @@ public:
 		effect_rows = tables.read_rows(effect_table);
 		read_combat();
 		read_colors();
+		read_sounds();
 		add_epochs();
 		add_types();
 		add_production();
@@ -225,6 +231,8 @@ private:
 	// what the techs of the rules refer to, as the epoch and the position in it; the epoch itself without a position
 	std::vector<std::pair<uint32_t, std::optional<std::size_t>>> entries;
 	std::map<uint32_t, uint32_t> predecessors;
+	// by their lower case names
+	std::map<std::string, uint32_t> sound_numbers;
 
 	// none if the tables don't know it
 	std::string get_text(std::string_view name) const
@@ -297,6 +305,57 @@ private:
 		// as many as the first game has; the menu offers them
 		constexpr std::size_t color_count = 16;
 		for (std::size_t i = 0; data.colors.size() < color_count; i++) data.colors.push_back(data.colors[i]);
+	}
+
+	void read_sounds()
+	{
+		for (const SecondGameModels::Sound& sound : tables.read_sounds())
+		{
+			// the first game has them from 0 to 100, of which the loudest ones use half
+			constexpr float full_volume = 50.0f;
+			const uint32_t number = first_sound + uint32_t(data.sounds.size());
+			sound_numbers.emplace(formats::normalize_entry_name(sound.name), number);
+			data.sounds.push_back({.name = sound.name, .path = sound.file_name, .number = number, .is_repeated = false, .volume = uint32_t(std::lround(std::clamp(sound.volume, 0.0f, 2.0f) * full_volume))});
+		}
+	}
+
+	std::optional<uint32_t> find_sound(std::string_view name) const
+	{
+		const std::string key = formats::normalize_entry_name(name);
+		for (const std::string& variant : {key, key + "_01", key + "1"})
+		{
+			if (const auto sound = sound_numbers.find(variant); sound != sound_numbers.end()) return sound->second;
+		}
+		return std::nullopt;
+	}
+
+	// what a version says and what its type does otherwise
+	void add_sounds(const Version& version, const sim::EntityType& type, formats::ObjectEntry& object) const
+	{
+		const auto find_all = [&](std::optional<VersionColumn> column, std::string_view property)
+		{
+			std::vector<uint32_t> found;
+			const auto add = [&](const std::string& name)
+			{
+				if (const std::optional<uint32_t> sound = find_sound(name)) found.push_back(*sound);
+			};
+			if (version.row && column) std::ranges::for_each(split_list(version.get(*column)), add);
+			const formats::DdfValue* const names = found.empty() ? tables.find_sound_list(version.type, property) : nullptr;
+			if (names)
+			{
+				for (const formats::DdfValue& name : names->items) add(name.text);
+			}
+			return found;
+		};
+		const auto fill = [](std::array<std::optional<uint32_t>, 2>& target, const std::vector<uint32_t>& found)
+		{
+			for (std::size_t i = 0; i < target.size() && !found.empty(); i++) target[i] = found[i % found.size()];
+		};
+		fill(object.selection_sounds, find_all(VersionColumn::SelectionSounds, "sndSelection"));
+		fill(object.order_sounds, find_all(VersionColumn::OrderSounds, "sndCmdMove"));
+		if (const std::vector<uint32_t> death = find_all(VersionColumn::DeathSounds, "sndDeath"); !death.empty()) object.death_sound = death[object.id % death.size()];
+		else if (type.is_building) object.death_sound = find_sound("Bld_Collapse");
+		if (type.is_building) object.creation_sound = find_sound("ui_foundation_placed");
 	}
 
 	void add_epochs()
@@ -474,7 +533,27 @@ private:
 			graphics.look.model_path = look;
 			// theirs look against the second axis; buildings turn their front to the player like that
 			graphics.is_turned = is_mobile;
+			const auto find_state_sound = [&](std::string_view state)
+			{
+				const std::optional<std::string> sound = tables.find_state_sound(look, state);
+				return sound ? find_sound(*sound) : std::nullopt;
+			};
+			if (type.damage > 0) graphics.attack_sound = find_state_sound("Attack1");
+			if (is_mobile) graphics.walking_sound = find_state_sound("Walk");
+			if (type.is_worker)
+			{
+				using Action = formats::GraphicsEntry::Action;
+				const auto set = [&](Action action, std::string_view state, std::string_view usual)
+				{
+					std::optional<uint32_t> sound = find_state_sound(state);
+					graphics.animations[std::size_t(action)].sound = sound ? sound : find_sound(usual);
+				};
+				set(Action::Mine, "Mine", "Resource_stone");
+				set(Action::Chop, "ChopWood", "Resource_wood");
+				set(Action::Build, "Build", "Citizen_build");
+			}
 		}
+		add_sounds(version, type, object);
 		object.hit_points = type.hit_points;
 		object.name_string_id = add_string(find_name(version));
 		rules.types.push_back(std::move(type));

@@ -15,6 +15,9 @@ constexpr uint32_t foraging_sound = 236;
 constexpr uint32_t alarm_sound = 397;
 constexpr uint32_t day_sound = 482;
 constexpr std::string_view fanfare_path = "sounds\\fanfare-8.wav";
+// by formats::SoundEntry::name
+constexpr std::string_view second_fanfare = "ui_techtree_advanceEpoch";
+constexpr std::string_view second_alarm = "feedback_under_attack";
 
 constexpr uint64_t ticks_between_work_sounds = 24;
 constexpr uint64_t ticks_between_alarms = 30 * sim::ticks_per_second;
@@ -35,10 +38,10 @@ float to_float(sim::Fixed value)
 }
 } // namespace
 
-GameSounds::GameSounds(SoundPlayer& player, const GameData& data, const sim::World& world) : sounds(player), data(data)
+GameSounds::GameSounds(SoundPlayer& player, const GameData& data, const sim::World& world, std::string_view background) : sounds(player), data(data)
 {
 	remember(world);
-	sounds.set_background(day_sound);
+	sounds.set_background(background.empty() ? day_sound : find_sound(background));
 }
 
 GameSounds::~GameSounds()
@@ -117,13 +120,13 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 	}
 	if (is_attacked && world.get_tick_count() >= next_alarm_tick)
 	{
-		play(alarm_sound);
+		play(data.second_game ? find_sound(second_alarm) : alarm_sound);
 		next_alarm_tick = world.get_tick_count() + ticks_between_alarms;
 	}
 	const uint32_t epoch = world.get_players()[listener.player].epoch;
 	if (known_player == listener.player && epoch > known_epoch)
 	{
-		const auto fanfare = std::ranges::find(data.sounds, fanfare_path, &formats::SoundEntry::path);
+		const auto fanfare = data.second_game ? std::ranges::find(data.sounds, second_fanfare, &formats::SoundEntry::name) : std::ranges::find(data.sounds, fanfare_path, &formats::SoundEntry::path);
 		if (fanfare != data.sounds.end()) play(fanfare->number);
 	}
 	known_epoch = epoch;
@@ -207,6 +210,12 @@ const GameData::EpochChanges* GameSounds::find_changes(const sim::World& world, 
 void GameSounds::play(std::optional<uint32_t> number, std::optional<float> gain)
 {
 	if (number) sounds.play(*number, gain.value_or(1.0f), gain.has_value());
+}
+
+std::optional<uint32_t> GameSounds::find_sound(std::string_view name) const
+{
+	const auto sound = std::ranges::find(data.sounds, name, &formats::SoundEntry::name);
+	return sound == data.sounds.end() ? std::nullopt : std::optional(sound->number);
 }
 
 const formats::ObjectEntry* GameSounds::find_object(const sim::Entity& entity) const

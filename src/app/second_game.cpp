@@ -89,8 +89,9 @@ formats::PixelImage separate_player_color(const formats::PixelImage& blue, const
 } // namespace
 
 SecondGameModels::SecondGameModels(const std::filesystem::path& game_directory) :
-	directory(game_directory), tables(open_archives(game_directory / "zips", "db")), graphics(open_archives(game_directory / "zips", "graphics")), textures(open_archives(game_directory / "zips", "textures"))
+	directory(game_directory), tables(open_archives(game_directory / "zips", "db")), graphics(open_archives(game_directory / "zips", "graphics")), textures(open_archives(game_directory / "zips", "textures")), sounds(open_archives(game_directory / "zips", "sounds"))
 {
+	for (const formats::ZipArchive::Entry& entry : sounds.get_entries()) sound_paths[formats::normalize_entry_name(remove_directory(entry.name))] = entry.name;
 	for (const formats::ZipArchive::Entry& entry : graphics.get_entries()) graphics_paths[formats::normalize_entry_name(remove_directory(entry.name))] = entry.name;
 	for (const formats::ZipArchive::Entry& entry : tables.get_entries())
 	{
@@ -254,6 +255,15 @@ const formats::DdfValue* SecondGameModels::find_ability(std::string_view type, s
 	});
 }
 
+const formats::DdfValue* SecondGameModels::find_sound_list(std::string_view type, std::string_view name) const
+{
+	return find_inherited(type, [&](const formats::DdfObject& object)
+	{
+		const formats::DdfValue* const lists = object.value.find("sounds");
+		return lists ? lists->find(name) : nullptr;
+	});
+}
+
 bool SecondGameModels::is_a(std::string_view type, std::string_view ancestor) const
 {
 	bool is_found = false;
@@ -288,6 +298,50 @@ std::map<std::string, std::string> SecondGameModels::read_texts() const
 		}
 	}
 	return texts;
+}
+
+std::vector<SecondGameModels::Sound> SecondGameModels::read_sounds() const
+{
+	std::vector<Sound> found;
+	for (const std::string_view table : {"db/Audio/dbsound.csv", "db/Audio/dbsound_ambient.csv"})
+	{
+		for (const std::vector<std::string>& row : read_rows(table))
+		{
+			if (row.size() < 3 || row[0].empty() || !sound_paths.contains(formats::normalize_entry_name(row[1]))) continue;
+			Sound sound{.name = row[0], .file_name = row[1], .volume = 1.0f};
+			std::from_chars(row[2].data(), row[2].data() + row[2].size(), sound.volume);
+			found.push_back(std::move(sound));
+		}
+	}
+	return found;
+}
+
+std::optional<std::vector<std::byte>> SecondGameModels::load_sound(std::string_view file_name) const
+{
+	const auto path = sound_paths.find(formats::normalize_entry_name(file_name));
+	const formats::ZipArchive::Entry* const entry = path == sound_paths.end() ? nullptr : sounds.find(path->second);
+	return entry ? std::optional(sounds.read(*entry)) : std::nullopt;
+}
+
+std::optional<std::string> SecondGameModels::find_state_sound(std::string_view type, std::string_view state) const
+{
+	const std::optional<FoundLook> found = find_look(type);
+	const formats::DdfValue* const states = found ? find_value(*found->look, "States") : nullptr;
+	if (!states) return std::nullopt;
+	for (const formats::DdfValue& entry : states->items)
+	{
+		const formats::DdfValue* const name = entry.find("StateName");
+		const formats::DdfValue* const events = entry.find("TextKeys");
+		if (!name || !events || !formats::is_same_name(name->text, state)) continue;
+		for (const formats::DdfValue& event : events->items)
+		{
+			// also those that go on
+			const formats::DdfValue* const event_name = event.find("Name");
+			const formats::DdfValue* const sound = event.find("Data");
+			if (event_name && sound && (event_name->text == "PLAY_SOUND" || event_name->text.starts_with("START_SOUND"))) return sound->text;
+		}
+	}
+	return std::nullopt;
 }
 
 void SecondGameModels::read_sprites()

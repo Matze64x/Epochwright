@@ -54,12 +54,28 @@ public:
 	const formats::DdfValue* find_property(std::string_view type, std::string_view name) const;
 	// the same for one of its abilities, such as "Attack"
 	const formats::DdfValue* find_ability(std::string_view type, std::string_view name) const;
+	// the names of the sounds for something that it does, such as "sndSelection"
+	const formats::DdfValue* find_sound_list(std::string_view type, std::string_view name) const;
 	// whether it is this type, or based on it
 	bool is_a(std::string_view type, std::string_view ancestor) const;
 	// what the player reads, by the names that the tables have for it
 	std::map<std::string, std::string> read_texts() const;
 	// a part of a texture, which the tables have a name for; none if it doesn't exist
 	std::optional<formats::PixelImage> load_sprite(std::string_view name) const;
+	struct Sound
+	{
+		std::string name;
+		// of its file, without a directory
+		std::string file_name;
+		// usually up to 1
+		float volume;
+	};
+	// everything that can be heard, except for music
+	std::vector<Sound> read_sounds() const;
+	// a WAV or MP3 file; none if there is no such file
+	std::optional<std::vector<std::byte>> load_sound(std::string_view file_name) const;
+	// The first sound of a look in one of its states, by its name. None if it is silent.
+	std::optional<std::string> find_state_sound(std::string_view look, std::string_view state) const;
 	// by the name of its file, as artists call it; none if there is no such texture
 	std::optional<formats::PixelImage> load_texture(std::string_view file_name) const;
 	// the lines of one of the game's tables that are separated by commas, without comments; empty if there is no such table
@@ -77,6 +93,8 @@ private:
 	formats::ZipArchive tables;
 	formats::ZipArchive graphics;
 	formats::ZipArchive textures;
+	formats::ZipArchive sounds;
+	std::unordered_map<std::string, std::string> sound_paths;
 	// from the lower case names of models and animations without their directories
 	std::unordered_map<std::string, std::string> graphics_paths;
 	// what the tables call a UnitModel, CompositeModel and so on, by its lower case name

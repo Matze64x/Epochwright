@@ -6,6 +6,7 @@
 #include <exception>
 #include <utility>
 
+#include "app/second_game.hpp"
 #include "music/recording.hpp"
 
 namespace app
@@ -138,15 +139,16 @@ std::optional<SoundPlayer::Sound> SoundPlayer::load(uint32_t number) const
 	const auto entry = std::ranges::find_if(data.sounds, [&](const formats::SoundEntry& sound) { return !sound.path.empty() && sound.number == number; });
 	if (entry == data.sounds.end()) return std::nullopt;
 	const formats::SsaArchive::Entry* const file = data.archive.find(entry->path);
-	if (!file) return std::nullopt;
+	if (!file && !data.second_game) return std::nullopt;
 	std::vector<std::byte> bytes;
 	try
 	{
-		bytes = data.archive.read(*file);
+		if (file) bytes = data.archive.read(*file);
+		else bytes = data.second_game->load_sound(entry->path).value_or(std::vector<std::byte>());
 	}
 	catch (const std::exception& e)
 	{
-		std::fprintf(stderr, "%s: %s\n", file->name.c_str(), e.what());
+		std::fprintf(stderr, "%s: %s\n", entry->path.c_str(), e.what());
 		return std::nullopt;
 	}
 	std::optional<Sound> sound = decode(bytes);

@@ -43,6 +43,8 @@ private:
 
 	std::filesystem::path directory;
 	std::vector<formats::MusicEntry> entries;
+	// instead of the entries in the second game
+	std::vector<std::filesystem::path> recordings;
 	std::minstd_rand random;
 	float volume;
 	// those that are still to come, the next one at the end
@@ -51,14 +53,20 @@ private:
 	std::shared_ptr<const formats::DlsCollection> system_instruments;
 	bool has_system_instruments = false;
 	// reading the instruments takes a while
-	std::future<std::unique_ptr<music::Player>> next_player;
+	struct Piece
+	{
+		// one of the two
+		std::unique_ptr<music::Player> player;
+		std::unique_ptr<music::Recording> recording;
+	};
+	std::future<Piece> next_player;
 	uint64_t next_start = 0;
 	uint64_t last_attempt = 0;
 	std::atomic<music::Mood> mood = music::Mood::Calm;
 	std::atomic<bool> is_playing = false;
 	std::atomic<bool> is_in_game = false;
 	// Belong to the thread that fills the stream, others have to lock it before. The stream goes first.
-	std::unique_ptr<music::Player> player;
+	Piece piece;
 	std::unique_ptr<music::Recording> theme;
 	float player_gain = 1.0f;
 	float theme_gain = 0.0f;

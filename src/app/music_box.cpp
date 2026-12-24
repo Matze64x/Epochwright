@@ -4,7 +4,10 @@
 #include <chrono>
 #include <cstddef>
 #include <exception>
+#include <fstream>
+#include <iterator>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -32,10 +35,25 @@ void fade(std::span<float> samples, float& gain, float goal)
 		samples[i + 1] *= gain;
 	}
 }
+// throws if it can't be read or played
+std::unique_ptr<music::Recording> load_recording(const std::filesystem::path& path)
+{
+	std::ifstream file(path, std::ios::binary);
+	const std::string content{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	const std::span<const std::byte> bytes = std::as_bytes(std::span(content));
+	return std::make_unique<music::Recording>(std::vector<std::byte>(bytes.begin(), bytes.end()), sample_rate);
+}
 } // namespace
 
 MusicBox::MusicBox(const GameData& data, float volume) : directory(data.game_directory / "Data" / "Music"), entries(data.music), random(std::random_device()()), volume(volume)
 {
+	if (data.second_game)
+	{
+		// every piece is a file
+		std::error_code error;
+		for (std::filesystem::directory_iterator file(data.game_directory / "music" / "Ambient", error); !error && file != std::filesystem::directory_iterator(); file.increment(error)) recordings.push_back(file->path());
+		std::ranges::sort(recordings);
+	}
 	load_theme(data);
 	SDL_InitSubSystem(SDL_INIT_AUDIO);
 	open_device();
@@ -50,9 +68,14 @@ MusicBox::~MusicBox()
 void MusicBox::load_theme(const GameData& data)
 {
 	const formats::SsaArchive::Entry* const entry = data.archive.find(theme_path);
-	if (!entry) return;
+	if (!entry && !data.second_game) return;
 	try
 	{
+		if (!entry)
+		{
+			theme = load_recording(data.game_directory / "music" / "Global" / "Shell_music.mp3");
+			return;
+		}
 		theme = std::make_unique<music::Recording>(data.archive.read(*entry), sample_rate);
 	}
 	catch (const std::exception& e)
@@ -101,11 +124,11 @@ void MusicBox::update()
 		if (next_player.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
 		try
 		{
-			std::unique_ptr<music::Player> loaded = next_player.get();
+			Piece loaded = next_player.get();
 			// the game was left meanwhile
 			if (!is_in_game) return;
 			SDL_LockAudioStream(stream.get());
-			std::swap(player, loaded);
+			std::swap(piece, loaded);
 			player_gain = 1.0f;
 			is_playing = true;
 			SDL_UnlockAudioStream(stream.get());
@@ -114,7 +137,8 @@ void MusicBox::update()
 		{
 			spdlog::warn("A piece of music can't be played: {}", e.what());
 			// maybe the others can
-			entries.erase(entries.begin() + std::ptrdiff_t(*last_piece));
+			if (recordings.empty()) entries.erase(entries.begin() + std::ptrdiff_t(*last_piece));
+			else recordings.erase(recordings.begin() + std::ptrdiff_t(*last_piece));
 			playlist.clear();
 			last_piece.reset();
 		}
@@ -125,20 +149,26 @@ void MusicBox::update()
 		next_start = now + ms_between_pieces;
 		return;
 	}
-	if (is_in_game && now >= next_start && !entries.empty() && volume > 0.0f) load_next();
+	if (is_in_game && now >= next_start && (!entries.empty() || !recordings.empty()) && volume > 0.0f) load_next();
 }
 
 void MusicBox::load_next()
 {
 	if (playlist.empty())
 	{
-		for (std::size_t i = 0; i < entries.size(); i++) playlist.push_back(i);
+		for (std::size_t i = 0; i < std::max(entries.size(), recordings.size()); i++) playlist.push_back(i);
 		std::ranges::shuffle(playlist, random);
 		// not the same one twice in a row
 		if (playlist.back() == last_piece) std::swap(playlist.front(), playlist.back());
 	}
 	last_piece = playlist.back();
 	playlist.pop_back();
+	if (!recordings.empty())
+	{
+		spdlog::info("Music: {}", recordings[*last_piece].filename().string());
+		next_player = std::async(std::launch::async, [path = recordings[*last_piece]] { return Piece{.player = nullptr, .recording = load_recording(path)}; });
+		return;
+	}
 	if (!has_system_instruments)
 	{
 		system_instruments = music::load_system_instruments();
@@ -147,7 +177,7 @@ void MusicBox::load_next()
 	spdlog::info("Music: {}", entries[*last_piece].segment_file);
 	next_player = std::async(std::launch::async, [directory = directory, entry = entries[*last_piece], instruments = system_instruments, seed = uint32_t(random())]
 	{
-		return std::make_unique<music::Player>(std::make_shared<const music::Piece>(music::load_piece(directory, entry, instruments)), seed, sample_rate);
+		return Piece{.player = std::make_unique<music::Player>(std::make_shared<const music::Piece>(music::load_piece(directory, entry, instruments)), seed, sample_rate), .recording = nullptr};
 	});
 }
 
@@ -156,19 +186,23 @@ void MusicBox::fill(SDL_AudioStream* target, int byte_count)
 {
 	if (byte_count <= 0) return;
 	samples.assign((std::size_t(byte_count) / (2 * sizeof(float)) + 1) * 2, 0.0f);
-	if (player)
+	if (piece.player || piece.recording)
 	{
-		player->set_mood(mood);
-		player->render(samples);
-		fade(samples, player_gain, is_in_game ? 1.0f : 0.0f);
-		if (player->is_finished() || player_gain == 0.0f)
+		if (piece.player)
 		{
-			player.reset();
+			piece.player->set_mood(mood);
+			piece.player->render(samples);
+		}
+		else piece.recording->render(samples);
+		fade(samples, player_gain, is_in_game ? 1.0f : 0.0f);
+		if ((piece.player ? piece.player->is_finished() : piece.recording->has_ended()) || player_gain == 0.0f)
+		{
+			piece = {};
 			is_playing = false;
 		}
 	}
 	// the other one fades out first
-	if (theme && (theme_gain > 0.0f || (!is_in_game && !player)))
+	if (theme && (theme_gain > 0.0f || (!is_in_game && !piece.player && !piece.recording)))
 	{
 		theme_samples.resize(samples.size());
 		theme->render(theme_samples);

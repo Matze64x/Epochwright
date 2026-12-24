@@ -82,6 +82,13 @@ sim::Vec2 to_sim(glm::vec2 value)
 	return {convert(value.x), convert(value.y)};
 }
 
+// birds and insects
+std::string_view find_background_sound(std::string_view climate)
+{
+	if (formats::is_same_name(climate, "Arid")) return "ambloop_land_01_arid";
+	return formats::is_same_name(climate, "Tropical") ? "ambloop_land_01_jungle" : "ambloop_land_01_temp";
+}
+
 // the average of each texture, for the small map
 std::vector<glm::vec3> get_ground_colors(const render::TerrainAsset& ground)
 {
@@ -217,7 +224,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog, match.human.has_value()),
 	sound_player(sound_player),
 	music_box(music_box),
-	sounds(sound_player, ui.get_data(), game.get_world()),
+	sounds(sound_player, ui.get_data(), game.get_world(), match.second_map ? find_background_sound(match.second_map->climate) : std::string_view()),
 	speed(start.speed),
 	net(start.net),
 	is_net_game(start.net != nullptr),

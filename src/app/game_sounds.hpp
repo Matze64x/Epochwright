@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -17,7 +18,8 @@ class GameSounds
 {
 public:
 	// the world as it is at first; what is there already makes no sound
-	GameSounds(SoundPlayer& player, const GameData& data, const sim::World& world);
+	// the background is the name of what is always heard, or empty for the usual one
+	GameSounds(SoundPlayer& player, const GameData& data, const sim::World& world, std::string_view background = {});
 	~GameSounds();
 
 	struct Listener
@@ -64,6 +66,7 @@ private:
 	void remember(const sim::World& world);
 	// without a gain, it is for the player and not somewhere on the map
 	void play(std::optional<uint32_t> number, std::optional<float> gain = std::nullopt);
+	std::optional<uint32_t> find_sound(std::string_view name) const;
 	const formats::ObjectEntry* find_object(const sim::Entity& entity) const;
 };
 } // namespace app

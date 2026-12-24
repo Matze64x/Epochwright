@@ -27,15 +27,6 @@ constexpr std::string_view color_table = "db/UI/dbcolor.csv";
 constexpr std::string_view player_color_prefix = "playerColor_";
 constexpr float move_speed = 0.9f;
 
-std::vector<std::byte> read_file(const std::filesystem::path& path)
-{
-	std::ifstream file(path, std::ios::binary);
-	const std::string data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-	if (!file) throw std::runtime_error(std::format("Failed to read {}", path.string()));
-	const std::span<const std::byte> bytes = std::as_bytes(std::span(data));
-	return {bytes.begin(), bytes.end()};
-}
-
 // the words between spaces
 std::vector<std::string> split_words(const std::string& text)
 {
@@ -189,7 +180,7 @@ void SecondMapViewer::show(std::size_t new_index)
 	missing.clear();
 	try
 	{
-		map = formats::read_second_map(read_file(paths[index]));
+		map = formats::read_second_map_file(paths[index]);
 	}
 	catch (const std::exception& e)
 	{

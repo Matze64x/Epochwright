@@ -66,6 +66,8 @@ add_executable(engine
 	second_rules.hpp
 	second_terrain.cpp
 	second_terrain.hpp
+	third_tables.cpp
+	third_tables.hpp
 	campaigns.cpp
 	campaigns.hpp
 	mission.cpp

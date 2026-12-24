@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <span>
 #include <optional>
 #include <string>
@@ -73,6 +74,22 @@ struct SecondMap
 	std::vector<std::string> tree_names;
 	std::vector<Tree> trees;
 	std::vector<StartPosition> start_positions;
+	// What only maps of the third game have: places where something can be built.
+	struct Site
+	{
+		enum class Kind : uint8_t
+		{
+			// for the center of another town
+			Village,
+			Mine,
+			Quarry,
+			Forest,
+			Fish
+		};
+		Kind kind;
+		std::array<float, 2> position;
+	};
+	std::vector<Site> sites;
 
 	// what only the scenarios of campaigns have, see read_second_scenario()
 	struct Player
@@ -180,6 +197,10 @@ struct SecondMap
 };
 
 SecondMap read_second_map(std::span<const std::byte> data);
+// those of the third game are in two files; the other one has the ground, of which only the corners of cells are used
+SecondMap read_third_map(std::span<const std::byte> data, std::span<const std::byte> ground);
+// of either game; throws a std::runtime_error if it can't be read, a FormatError if it isn't valid
+SecondMap read_second_map_file(const std::filesystem::path& path);
 // the same with what the mission needs; those of the expansion are different
 SecondMap read_second_scenario(std::span<const std::byte> data);
 } // namespace formats

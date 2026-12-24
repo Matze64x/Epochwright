@@ -157,12 +157,10 @@ std::size_t verify(const std::filesystem::path& path, const Archive& archive)
 
 std::size_t verify_map(const std::filesystem::path& path)
 {
-	std::ifstream file(path, std::ios::binary);
-	std::vector<char> data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 	try
 	{
-		const formats::SecondMap map = formats::read_second_map(std::as_bytes(std::span(data)));
-		std::println("{}: {}x{}, {}, {} cliffs, {} territories, {} starts, {} units, {} trees", path.filename().string(), map.width, map.height, map.climate, map.cliffs.size(), map.territory_count, map.start_positions.size(), map.units.size(), map.trees.size());
+		const formats::SecondMap map = formats::read_second_map_file(path);
+		std::println("{}: {}x{}, {}, {} cliffs, {} territories, {} starts, {} units, {} trees, {} sites", path.filename().string(), map.width, map.height, map.climate, map.cliffs.size(), map.territory_count, map.start_positions.size(), map.units.size(), map.trees.size(), map.sites.size());
 		return 0;
 	}
 	catch (const std::exception& e)

@@ -67,3 +67,23 @@ expansion differ in some of this.
   times, with the progress, the seconds and a byte. Fading follows
 - `CinT` with its children `Cine`, cinematics: a count and the names of their shots
 - `EtyM` starts with the path of the library that has the [script](scriptlibs.md), or `NULL`
+
+## Maps of the third game
+
+A `.map` is a ZIP file with two of these files. `<name>_map.map` has the ground in `SMap`, `Terr`:
+
+- 32 bits each: 0, the count of corners per row and of rows, how many small cells there are per cell in each direction (3), then 4, 12, 4, 4 and 12345
+- the height of every corner of the small cells as a float
+- per small cell: up to four kinds of terrain (one byte each, 63 for none), of which the last is at the bottom; for each of the others a byte whose lower four bits say
+  which corners it covers; a brightness for each
+- two times four bytes per corner, for light and shadows
+- `ed 5f 84 00`, the climate as a text, then the count and names of the kinds of terrain. All their images are parts of one texture, see `TerrainInfo` in
+  `db/Terrain/Types/*.xml`
+- more that is only for drawing, such as decals
+
+`<name>.data` has everything else in `Wrld`:
+
+- `Terr`: the territories, as in the second game
+- `SPMg`: places where something can be built, each with its position first: `PsPl` for towns (the third number behind the position is 3 or 5 where players start, 2 where there is a village), `PsMn` mines,
+  `PsQu` quarries, `PsFr` forests, `PsSc` fish
+- `Wrld`: `Unit` as in the second game, and `UtFt` with trees, which have another four bytes behind the position

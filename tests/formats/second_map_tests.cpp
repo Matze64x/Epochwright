@@ -217,7 +217,100 @@ std::vector<std::byte> make_scenario(std::size_t area_kind = 0)
 		{"EtyM", make_text("ScriptLibs/Test.dll"), {}}
 	}, player);
 }
+// two cells next to each other with four small ones in each
+std::vector<std::byte> make_third_ground(std::size_t layer = 1)
+{
+	std::vector<std::byte> ground;
+	for (const std::size_t value : {0, 5, 3, 2, 4, 12, 4, 4, 12345}) append_u32(ground, value);
+	for (int i = 0; i < 15; i++) append_f32(ground, {float(i)});
+	for (std::size_t i = 0; i < 8; i++)
+	{
+		// the last two of a row have something on top that covers three corners, the first ones only one corner
+		for (const std::size_t value : {std::size_t(63), std::size_t(63), layer, std::size_t(0)}) append_u8(ground, value);
+		append_u8(ground, 0);
+		append_u8(ground, 0);
+		append_u8(ground, i % 4 >= 2 ? 0xe7 : 0xe1);
+		append_u8(ground, 0);
+		append_u32(ground, 0x00ffffff);
+	}
+	append_u32(ground, 0xffffffff);
+	append_u32(ground, 8675309);
+	append_text(ground, "Arctic");
+	append_u32(ground, 2);
+	append_text(ground, "Snow");
+	append_text(ground, "Rock");
+	append_u32(ground, 7);
+	std::vector<std::byte> file = to_bytes("LChunkFile");
+	append_u32(file, 0);
+	append_chunks(file, {{"SMap", {}, {{"Terr", ground, {}}}}});
+	return file;
+}
+
+std::vector<std::byte> make_third_map()
+{
+	const auto make_site = [](float x, float y, std::size_t kind)
+	{
+		std::vector<std::byte> site;
+		append_f32(site, {x, y});
+		append_u32(site, 1);
+		append_u32(site, 0);
+		append_u32(site, kind);
+		return site;
+	};
+	std::vector<std::byte> trees;
+	append_u32(trees, 2);
+	append_u32(trees, 1);
+	append_u32(trees, 1);
+	append_u16(trees, 192);
+	append_u16(trees, 64);
+	append_u32(trees, 5);
+	append_text(trees, "TREE_oak");
+	for (int i = 0; i < 3; i++) append_u8(trees, 0);
+	std::vector<std::byte> file = to_bytes("LChunkFile");
+	append_u32(file, 0);
+	append_chunks(file, {{"Wrld", {}, {
+		{"SPMg", {}, {{"PsPl", {}, {{"SOUt", make_site(0.5f, 0.5f, 3), {}}, {"SOUt", make_site(1.0f, 0.5f, 2), {}}, {"SOUt", make_site(1.5f, 0.5f, 5), {}}}}, {"PsMn", {}, {{"SORs", make_site(1.0f, 1.0f, 0), {}}}}}},
+		{"Wrld", {}, {{"UtFt", trees, {}}}}}}});
+	return file;
+}
 } // namespace
+
+TEST_CASE("a map of the third game has a finer ground and sites")
+{
+	const formats::SecondMap map = formats::read_third_map(make_third_map(), make_third_ground());
+	CHECK(map.width == 2);
+	CHECK(map.height == 1);
+	CHECK(map.climate == "Arctic");
+	CHECK(map.heights == std::vector<float>{0.0f, 2.0f, 4.0f, 10.0f, 12.0f, 14.0f});
+	CHECK(map.terrain_indices == std::vector<uint16_t>{0, 1, 1, 0, 1, 1});
+	REQUIRE(map.start_positions.size() == 2);
+	CHECK(map.start_positions[1].player == 2);
+	CHECK(map.start_positions[1].position == std::array{1.5f, 0.5f});
+	REQUIRE(map.sites.size() == 2);
+	CHECK(map.sites[0].kind == formats::SecondMap::Site::Kind::Village);
+	CHECK(map.sites[1].kind == formats::SecondMap::Site::Kind::Mine);
+	REQUIRE(map.trees.size() == 1);
+	CHECK(map.trees[0].position == std::array{1.5f, 0.5f});
+	CHECK_THROWS_AS(formats::read_third_map(make_third_map(), make_third_ground(2)), formats::FormatError);
+
+	const std::vector<std::byte> map_file = make_third_map();
+	const std::vector<std::byte> ground_file = make_third_ground();
+	std::mt19937 random(1);
+	for (int i = 0; i < 10000; i++)
+	{
+		std::vector<std::byte> damaged_map = map_file;
+		std::vector<std::byte> damaged_ground = ground_file;
+		damaged_map[random() % damaged_map.size()] = std::byte(random() & 0xff);
+		damaged_ground[random() % damaged_ground.size()] = std::byte(random() & 0xff);
+		try
+		{
+			formats::read_third_map(damaged_map, damaged_ground);
+		}
+		catch (const formats::FormatError&)
+		{
+		}
+	}
+}
 
 TEST_CASE("a map of the second game has a ground, territories and what is on it")
 {

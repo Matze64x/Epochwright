@@ -19,7 +19,7 @@
 
 namespace app
 {
-// The units and buildings of Empire Earth II as they look, with what they do.
+// The units and buildings of Empire Earth II or III as they look, with what they do.
 class SecondGameModels : public ModelSource
 {
 public:
@@ -27,6 +27,8 @@ public:
 	explicit SecondGameModels(const std::filesystem::path& game_directory);
 
 	const std::filesystem::path& get_directory() const { return directory; }
+	// whether it is Empire Earth III
+	bool is_third() const { return is_third_game; }
 	const std::vector<std::string>& get_names() const override { return names; }
 	std::size_t find(std::string_view name) const override;
 	Model load(std::size_t index) const override;
@@ -95,6 +97,7 @@ private:
 	};
 
 	std::filesystem::path directory;
+	bool is_third_game;
 	formats::ZipArchive tables;
 	formats::ZipArchive graphics;
 	formats::ZipArchive textures;
@@ -144,6 +147,9 @@ private:
 	const formats::DdfObject* find_look_with_model(std::string_view name, int depth = 0) const;
 	// none if it doesn't say so
 	std::optional<float> find_scale(const formats::DdfObject& look) const;
+	void add_object(formats::DdfObject object);
+	// how much larger the units of Empire Earth III are than their models, by their lower case names
+	std::map<std::string, float> unit_scales;
 	void add_entries(const formats::DdfObject& look);
 	// where the model of a look can be, by region
 	std::vector<std::string> find_model_files(const formats::DdfObject& look) const;

@@ -12,6 +12,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include "formats/error.hpp"
+
 namespace app
 {
 namespace
@@ -34,6 +36,10 @@ constexpr std::array<std::string_view, render::road_style_count> road_textures{"
 constexpr std::array<std::pair<std::string_view, std::string_view>, 3> bridge_files{{{"bld_bridge1_span", "bld_bridge1_span"}, {"bld_bridge5_span", "bld_bridge5_end"}, {"bld_bridge10_span", "bld_bridge10_end"}}};
 // which of the twelve months the ground is shown in, starting with 0
 constexpr std::size_t month = 6;
+// of the four seasons of the third game, whose shaders make its dark images of the ground brighter
+constexpr std::size_t summer = 1;
+constexpr float third_ground_brightness = 1.8f;
+constexpr std::string_view third_water_texture = "TestWater";
 
 // the words between spaces
 std::vector<std::string> split_words(const std::string& text)
@@ -54,6 +60,66 @@ std::string find_field(const std::vector<std::vector<std::string>>& rows, std::s
 {
 	const auto row = std::ranges::find_if(rows, [&](const std::vector<std::string>& other) { return formats::is_same_name(other[0], name) && other.size() > field; });
 	return row == rows.end() ? std::string() : (*row)[field];
+}
+
+// an entry of a table of the third game, whose kinds of terrain have names
+const formats::DdfValue* find_third_terrain(const SecondGameModels& game, std::string_view climate, std::string_view name)
+{
+	const formats::DdfObject* const info = game.find_object("TerrainInfo", climate);
+	const formats::DdfValue* const terrains = info ? info->value.find("TerrainTypes") : nullptr;
+	if (!terrains) return nullptr;
+	const auto terrain = std::ranges::find_if(terrains->entries, [&](const formats::DdfEntry& entry)
+	{
+		const formats::DdfValue* const other = entry.value.find("Name");
+		return other && formats::is_same_name(other->text, name);
+	});
+	return terrain == terrains->entries.end() ? nullptr : &terrain->value;
+}
+
+formats::PixelImage cut_out(const formats::PixelImage& image, uint32_t left, uint32_t top, uint32_t width, uint32_t height)
+{
+	formats::PixelImage part{.width = width, .height = height, .has_alpha = false, .pixels = {}};
+	part.pixels.reserve(std::size_t(width) * height * 4);
+	for (uint32_t y = 0; y < height; y++)
+	{
+		for (uint32_t x = 0; x < width; x++)
+		{
+			const std::size_t pixel = (std::size_t(top + y) * image.width + left + x) * 4;
+			for (std::size_t i = 0; i < 3; i++) part.pixels.push_back(std::byte(std::min(int(float(std::to_integer<int>(image.pixels[pixel + i])) * third_ground_brightness), 255)));
+			part.pixels.push_back(std::byte(255));
+		}
+	}
+	return part;
+}
+
+// All kinds of terrain of a climate are parts of one image there.
+void add_third_textures(const SecondGameModels& game, const formats::SecondMap& map, render::TerrainAsset& asset)
+{
+	const formats::DdfObject* const info = game.find_object("TerrainInfo", map.climate);
+	const formats::DdfValue* const seasons = info ? info->value.find("SeasonInfo") : nullptr;
+	if (!seasons || seasons->entries.size() <= summer) return;
+	const formats::DdfValue& season = seasons->entries[summer].value;
+	const auto get = [](const formats::DdfValue& value, std::string_view name)
+	{
+		const formats::DdfValue* const found = value.find(name);
+		if (!found) throw formats::FormatError(std::format("The terrain has no {}", name));
+		return found;
+	};
+	const std::optional<formats::PixelImage> image = game.load_texture(get(season, "BaseTextureName")->text);
+	const uint32_t row_count = std::max(uint32_t(get(season, "TextureRows")->get_number()), 1u);
+	const uint32_t column_count = std::max(uint32_t(get(season, "TextureColumns")->get_number()), 1u);
+	if (!image) return;
+	const glm::vec2 cell_counts(get(info->value, "TerrainTextureTiling")->get_number());
+	for (std::size_t i = 0; i < map.terrain_names.size(); i++)
+	{
+		const formats::DdfValue* const terrain = find_third_terrain(game, map.climate, map.terrain_names[i]);
+		// a few have been renamed after the maps were made, but their order is the same
+		const uint32_t page = terrain ? uint32_t(get(*terrain, "TexturePageIndex")->get_number()) - 1 : uint32_t(i);
+		if (page >= row_count * column_count) continue;
+		const uint32_t width = image->width / column_count;
+		const uint32_t height = image->height / row_count;
+		asset.textures[i] = render::TerrainTexture{.image = cut_out(*image, page % column_count * width, page / column_count * height, width, height), .cell_counts = cell_counts};
+	}
 }
 
 // The renderer needs a square, of which the map is a part.
@@ -83,7 +149,8 @@ render::TerrainAsset make_terrain(const SecondGameModels& game, const formats::S
 	const auto textures = game.read_rows(std::format("db/Terrain/dbterraintexture_{}.csv", map.climate));
 	const auto texture_sets = game.read_rows(std::format("db/Terrain/DbSeasonalTextureSets_{}.csv", map.climate));
 	asset.textures.resize(map.terrain_names.size());
-	for (std::size_t i = 0; i < map.terrain_names.size(); i++)
+	if (game.is_third()) add_third_textures(game, map, asset);
+	for (std::size_t i = 0; !game.is_third() && i < map.terrain_names.size(); i++)
 	{
 		if (!std::ranges::contains(map.terrain_indices, uint16_t(i))) continue;
 		const std::vector<std::string> files = split_words(find_field(texture_sets, find_field(textures, find_field(terrains, map.terrain_names[i], 1), 1), 1));
@@ -91,7 +158,7 @@ render::TerrainAsset make_terrain(const SecondGameModels& game, const formats::S
 		if (image) asset.textures[i] = render::TerrainTexture{.image = std::move(*image), .cell_counts = glm::vec2(ground_cell_count)};
 		else spdlog::warn("The terrain {} has no texture", map.terrain_names[i]);
 	}
-	if (std::optional<formats::PixelImage> water = game.load_texture(water_texture)) asset.water_frames.push_back(std::move(*water));
+	if (std::optional<formats::PixelImage> water = game.load_texture(game.is_third() ? third_water_texture : water_texture)) asset.water_frames.push_back(std::move(*water));
 	asset.water_cell_count = water_cell_count;
 	for (std::size_t i = 0; i < road_textures.size(); i++)
 	{
@@ -200,6 +267,7 @@ SecondTerrain make_second_terrain(const SecondGameModels& game, const formats::S
 {
 	SecondTerrain terrain{.ground = make_terrain(game, map), .rock = std::nullopt};
 	terrain.rock = add_cliffs(game, map, terrain.ground);
+	if (game.is_third()) return terrain;
 	for (const auto& [middle, end] : bridge_files)
 	{
 		const auto load = [&](std::string_view file)
@@ -219,7 +287,15 @@ std::vector<bool> find_blocked_cells(const SecondGameModels& game, const formats
 	constexpr std::size_t movement_field = 8;
 	const auto terrains = game.read_rows(std::format("db/Terrain/dbterrain_{}.csv", map.climate));
 	std::vector<bool> is_mountain;
-	for (const std::string& name : map.terrain_names) is_mountain.push_back(find_field(terrains, name, movement_field) == "kTerrainMoveType_Mountain");
+	for (const std::string& name : map.terrain_names)
+	{
+		std::string movement = find_field(terrains, name, movement_field);
+		if (const formats::DdfValue* const terrain = game.is_third() ? find_third_terrain(game, map.climate, name) : nullptr)
+		{
+			if (const formats::DdfValue* const type = terrain->find("TerrMoveType")) movement = type->text;
+		}
+		is_mountain.push_back(movement == "kTerrainMoveType_Mountain" || movement == "kTerrainMoveType_Cliff");
+	}
 	std::vector<bool> blocked(std::size_t(map.width) * map.height);
 	for (uint32_t y = 0; y < map.height; y++)
 	{

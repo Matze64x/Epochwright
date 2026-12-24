@@ -32,14 +32,6 @@ constexpr uint32_t starting_citizen_count = 6;
 constexpr std::array<std::string_view, 7> deposit_names{"ResourceStone", "ResourceGold", "ResourceTin", "ResourceIron", "ResourceSaltpeter", "ResourceOil", "ResourceUranium"};
 constexpr float max_deposit_distance = 32.0f;
 
-formats::SecondMap read_map(const std::filesystem::path& path)
-{
-	std::ifstream file(path, std::ios::binary);
-	const std::string data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-	if (!file) throw std::runtime_error(std::format("Failed to read {}", path.string()));
-	return formats::read_second_map(std::as_bytes(std::span(data)));
-}
-
 // the same on every machine
 class Random
 {
@@ -395,7 +387,7 @@ std::vector<SecondMapInfo> find_second_maps(const std::filesystem::path& game_di
 		if (entry->path().extension() != map_extension) continue;
 		try
 		{
-			const formats::SecondMap map = read_map(entry->path());
+			const formats::SecondMap map = formats::read_second_map_file(entry->path());
 			if (map.start_positions.size() >= 2) maps.push_back({.name = entry->path().stem().string(), .path = entry->path(), .max_players = uint32_t(map.start_positions.size())});
 		}
 		catch (const std::exception& e)
@@ -413,7 +405,7 @@ formats::SecondMap load_second_map(const std::filesystem::path& game_directory, 
 	std::error_code error;
 	for (std::filesystem::directory_iterator entry(game_directory / map_directory, error); !error && entry != std::filesystem::directory_iterator(); entry.increment(error))
 	{
-		if (entry->path().extension() == map_extension && entry->path().stem().string() == name) return read_map(entry->path());
+		if (entry->path().extension() == map_extension && entry->path().stem().string() == name) return formats::read_second_map_file(entry->path());
 	}
 	throw std::runtime_error(std::format("There is no map named \"{}\"", name));
 }

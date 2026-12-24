@@ -1,12 +1,19 @@
 #include "formats/second_map.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <format>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
 #include "formats/byte_reader.hpp"
 #include "formats/error.hpp"
+#include "formats/zip.hpp"
 
 namespace formats
 {
@@ -22,6 +29,11 @@ constexpr uint32_t max_depth = 16;
 constexpr uint32_t max_map_size = 1024;
 constexpr uint32_t max_player_count = 64;
 constexpr float positions_per_cell = 128.0f;
+// The ground of the third game: up to four kinds of terrain lie on top of each other. Its names follow this number.
+constexpr std::size_t layer_count = 4;
+constexpr uint8_t no_layer = 63;
+constexpr std::array<std::byte, 4> names_mark{std::byte(0xed), std::byte(0x5f), std::byte(0x84), std::byte(0)};
+constexpr std::string_view zip_magic = "PK";
 
 struct Chunk
 {
@@ -151,6 +163,116 @@ void read_territories(const Chunk& chunk, SecondMap& map)
 	{
 		territory = int32_t(reader.read_u32());
 		if (territory < -1 || territory > int32_t(map.territory_count)) throw FormatError("The map has a cell in a territory that doesn't exist");
+	}
+}
+
+// Which of the layers a small cell mostly shows. The last one is at the bottom; the others have a bit for each corner that they cover.
+uint8_t find_top_layer(std::span<const std::byte> layers, std::span<const std::byte> covers)
+{
+	constexpr std::byte corners{15};
+	constexpr int most = 2;
+	for (std::size_t i = 0; i < layer_count; i++)
+	{
+		const uint8_t layer = std::to_integer<uint8_t>(layers[i]);
+		const bool is_seen = i + 1 == layer_count || std::popcount(std::to_integer<uint8_t>(covers[i] & corners)) >= most;
+		if (layer != no_layer && is_seen) return layer;
+	}
+	throw FormatError("The map has a place without terrain");
+}
+
+void read_third_terrain(const Chunk& chunk, SecondMap& map)
+{
+	ByteReader reader(chunk.data);
+	reader.read_u32();
+	const uint32_t column_count = reader.read_u32();
+	const uint32_t row_count = reader.read_u32();
+	const uint32_t detail = reader.read_u32();
+	// how large the parts of a cell are, and a number that is always the same
+	reader.read_bytes(5 * sizeof(uint32_t));
+	if (detail == 0 || detail > 16 || column_count < 2 || row_count < 2 || (column_count - 1) % detail != 0 || (row_count - 1) % detail != 0 || (column_count - 1) / detail > max_map_size || (row_count - 1) / detail > max_map_size)
+	{
+		throw FormatError(std::format("The map has an invalid size of {}x{} with {} per cell", column_count, row_count, detail));
+	}
+	map.width = (column_count - 1) / detail;
+	map.height = (row_count - 1) / detail;
+	const std::size_t corner_count = std::size_t(column_count) * row_count;
+	// layers, which corners they cover, and how bright they are
+	constexpr std::size_t place_byte_size = 3 * layer_count;
+	const std::size_t place_count = std::size_t(column_count - 1) * (row_count - 1);
+	check_count(reader, corner_count, sizeof(float));
+	std::vector<float> heights(corner_count);
+	for (float& height : heights) height = reader.read_f32();
+	const std::span<const std::byte> places = reader.read_bytes(place_count * place_byte_size);
+	for (uint32_t y = 0; y < row_count; y += detail)
+	{
+		for (uint32_t x = 0; x < column_count; x += detail)
+		{
+			map.heights.push_back(heights[std::size_t(y) * column_count + x]);
+			const std::size_t place = std::size_t(std::min(y, row_count - 2)) * (column_count - 1) + std::min(x, column_count - 2);
+			const std::span<const std::byte> layers = places.subspan(place * place_byte_size, 2 * layer_count);
+			map.terrain_indices.push_back(find_top_layer(layers.first(layer_count), layers.subspan(layer_count)));
+		}
+	}
+	// what light and shadows are like comes before the names, and much that only is for drawing after them
+	const std::span<const std::byte> rest = reader.read_bytes(reader.get_remaining());
+	const auto mark = std::ranges::search(rest, names_mark);
+	if (mark.empty()) throw FormatError("The map has no names for its terrain");
+	ByteReader names(rest.subspan(std::size_t(mark.end() - rest.begin())));
+	map.climate = read_text(names);
+	const uint32_t name_count = names.read_u32();
+	check_count(names, name_count, sizeof(uint16_t));
+	for (uint32_t i = 0; i < name_count; i++) map.terrain_names.push_back(read_text(names));
+	if (std::ranges::any_of(map.terrain_indices, [&](uint16_t index) { return index >= name_count; })) throw FormatError("The map has a kind of terrain without a name");
+}
+
+void read_sites(const Chunk& chunk, SecondMap& map)
+{
+	using Kind = SecondMap::Site::Kind;
+	constexpr std::array<std::pair<std::string_view, Kind>, 5> kinds{{{"PsPl", Kind::Village}, {"PsMn", Kind::Mine}, {"PsQu", Kind::Quarry}, {"PsFr", Kind::Forest}, {"PsSc", Kind::Fish}}};
+	for (const auto& [name, kind] : kinds)
+	{
+		const Chunk* const list = chunk.find(name);
+		for (std::size_t i = 0; list && i < list->children.size(); i++)
+		{
+			ByteReader reader(list->children[i].data);
+			const float x = reader.read_f32();
+			const float y = reader.read_f32();
+			const std::array<float, 2> position = check_position(map, x, y);
+			if (kind != Kind::Village)
+			{
+				map.sites.push_back({.kind = kind, .position = position});
+				continue;
+			}
+			// its number, an unknown one, and what it is for
+			reader.read_bytes(2 * sizeof(uint32_t));
+			constexpr std::array<uint32_t, 2> start_kinds{3, 5};
+			if (std::ranges::contains(start_kinds, reader.read_u32())) map.start_positions.push_back({.player = uint32_t(map.start_positions.size()) + 1, .position = position});
+			else map.sites.push_back({.kind = kind, .position = position});
+		}
+	}
+}
+
+void read_third_trees(const Chunk& chunk, SecondMap& map)
+{
+	ByteReader reader(chunk.data);
+	// the map's size again
+	reader.read_bytes(2 * sizeof(uint32_t));
+	const uint32_t count = reader.read_u32();
+	check_count(reader, count, 13);
+	map.trees.reserve(count);
+	for (uint32_t i = 0; i < count; i++)
+	{
+		const float x = float(reader.read_u16()) / positions_per_cell;
+		const float y = float(reader.read_u16()) / positions_per_cell;
+		// how large it is and how it is turned
+		reader.read_bytes(2 * sizeof(uint16_t));
+		const std::string name = read_text(reader);
+		// unknown, nearly always the same
+		reader.read_bytes(3);
+		const auto it = std::ranges::find(map.tree_names, name);
+		const uint32_t type = uint32_t(it - map.tree_names.begin());
+		if (it == map.tree_names.end()) map.tree_names.push_back(name);
+		map.trees.push_back({.type = type, .position = check_position(map, x, y)});
 	}
 }
 
@@ -433,12 +555,18 @@ void read_scenario(const Chunk& map_chunk, SecondMap& map)
 	map.territory_names = read_names(map_chunk, "TNmT");
 }
 
-SecondMap read_map(std::span<const std::byte> data, bool is_scenario)
+Chunk read_chunk_file(std::span<const std::byte> data)
 {
 	const std::string start = to_utf8(data.first(std::min(data.size(), magic.size())));
 	if (start != magic || data.size() < first_chunk_offset) throw FormatError("The file is not a map of Empire Earth II");
 	Chunk file{};
 	file.children = read_chunks(data, first_chunk_offset, 0, file.gaps);
+	return file;
+}
+
+SecondMap read_map(std::span<const std::byte> data, bool is_scenario)
+{
+	const Chunk file = read_chunk_file(data);
 	const Chunk& map_chunk = file.get("Wrld");
 	SecondMap map;
 	// the first one is the ground, the second one has the territories
@@ -469,6 +597,41 @@ SecondMap read_map(std::span<const std::byte> data, bool is_scenario)
 SecondMap read_second_map(std::span<const std::byte> data)
 {
 	return read_map(data, false);
+}
+
+SecondMap read_third_map(std::span<const std::byte> data, std::span<const std::byte> ground)
+{
+	SecondMap map;
+	const Chunk ground_file = read_chunk_file(ground);
+	read_third_terrain(ground_file.get("SMap").get("Terr"), map);
+	const Chunk file = read_chunk_file(data);
+	const Chunk& map_chunk = file.get("Wrld");
+	if (const Chunk* const territories = map_chunk.find("Terr")) read_territories(*territories, map);
+	if (const Chunk* const sites = map_chunk.find("SPMg")) read_sites(*sites, map);
+	for (const Chunk& chunk : map_chunk.get("Wrld").children)
+	{
+		if (chunk.name == "Unit") map.units.push_back(read_unit(chunk, map));
+		else if (chunk.name == "UtFt") read_third_trees(chunk, map);
+	}
+	return map;
+}
+
+SecondMap read_second_map_file(const std::filesystem::path& path)
+{
+	std::ifstream file(path, std::ios::binary);
+	const std::string data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	if (!file) throw std::runtime_error(std::format("Failed to read {}", path.string()));
+	if (!data.starts_with(zip_magic)) return read_second_map(std::as_bytes(std::span(data)));
+	const ZipArchive archive(path);
+	std::optional<std::vector<std::byte>> content;
+	std::optional<std::vector<std::byte>> ground;
+	for (const ZipArchive::Entry& entry : archive.get_entries())
+	{
+		if (entry.name.ends_with(".data")) content = archive.read(entry);
+		if (entry.name.ends_with(".map")) ground = archive.read(entry);
+	}
+	if (!content || !ground) throw FormatError("The map lacks one of its two files");
+	return read_third_map(*content, *ground);
 }
 
 SecondMap read_second_scenario(std::span<const std::byte> data)

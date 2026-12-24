@@ -10,6 +10,7 @@
 #include <tuple>
 
 #include "app/nif_converter.hpp"
+#include "app/third_tables.hpp"
 #include "formats/archive_helpers.hpp"
 #include "formats/byte_reader.hpp"
 #include "formats/nif.hpp"
@@ -48,15 +49,26 @@ constexpr std::array<std::string_view, 4> region_suffixes{"_we", "_me", "_fe", "
 constexpr float red_in_red = 250.0f;
 constexpr float blue_in_red = 9.0f;
 
+// an archive that only the third game has, with models and textures
+constexpr std::string_view third_patch_name = "patch1_1";
+// models of its units have one for the distance as well
+constexpr std::string_view near_suffix = "_lod_high";
+// which says how large they are
+constexpr std::string_view third_size_directory = "db/unitvisualsiminfo/sync/";
+constexpr std::string_view third_player_color_suffix = "_pc";
+
 formats::ZipArchive open_archives(const std::filesystem::path& directory, std::string_view name)
 {
 	formats::ZipArchive archive(directory / std::format("{}.zip", name));
-	// patches
-	for (const std::string_view version : {"110", "120"})
+	const auto add = [&](std::string_view other)
 	{
-		const std::filesystem::path path = directory / std::format("{}_{}.zip", name, version);
-		if (std::filesystem::exists(path)) archive.add(path);
-	}
+		if (std::filesystem::path path = directory / std::format("{}.zip", other); std::filesystem::exists(path)) archive.add(path);
+	};
+	// patches
+	for (const std::string_view version : {"110", "120"}) add(std::format("{}_{}", name, version));
+	// of the third game
+	if (name == "db") add("dbtext");
+	if (name == "graphics" || name == "textures") add(third_patch_name);
 	return archive;
 }
 
@@ -86,26 +98,53 @@ formats::PixelImage separate_player_color(const formats::PixelImage& blue, const
 	}
 	return image;
 }
+
+// What the third game's mask has goes into the player's color.
+formats::PixelImage add_player_color(formats::PixelImage image, const formats::PixelImage& mask)
+{
+	const bool has_holes = image.has_alpha;
+	for (uint32_t y = 0; y < image.height; y++)
+	{
+		for (uint32_t x = 0; x < image.width; x++)
+		{
+			std::byte* const pixel = &image.pixels[(std::size_t(y) * image.width + x) * 4];
+			const std::size_t mask_pixel = (std::size_t(y * mask.height / image.height) * mask.width + x * mask.width / image.width) * 4;
+			const float part = float(std::to_integer<int>(mask.pixels[mask_pixel])) / 255.0f;
+			int brightest = 0;
+			for (std::size_t i = 0; i < 3; i++) brightest = std::max(brightest, std::to_integer<int>(pixel[i]));
+			for (std::size_t i = 0; i < 3; i++) pixel[i] = std::byte(std::lround(float(std::to_integer<int>(pixel[i])) * (1.0f - part)));
+			pixel[3] = has_holes && std::to_integer<int>(pixel[3]) < 128 ? std::byte(0) : std::byte(255 - std::lround(part * float(brightest) / 255.0f * 127.0f));
+		}
+	}
+	image.has_alpha = true;
+	return image;
+}
 } // namespace
 
 SecondGameModels::SecondGameModels(const std::filesystem::path& game_directory) :
-	directory(game_directory), tables(open_archives(game_directory / "zips", "db")), graphics(open_archives(game_directory / "zips", "graphics")), textures(open_archives(game_directory / "zips", "textures")), sounds(open_archives(game_directory / "zips", "sounds"))
+	directory(game_directory), is_third_game(std::filesystem::exists(game_directory / "zips" / std::format("{}.zip", third_patch_name))), tables(open_archives(game_directory / "zips", "db")), graphics(open_archives(game_directory / "zips", "graphics")), textures(open_archives(game_directory / "zips", "textures")), sounds(open_archives(game_directory / "zips", "sounds"))
 {
 	for (const formats::ZipArchive::Entry& entry : sounds.get_entries()) sound_paths[formats::normalize_entry_name(remove_directory(entry.name))] = entry.name;
 	for (const formats::ZipArchive::Entry& entry : graphics.get_entries()) graphics_paths[formats::normalize_entry_name(remove_directory(entry.name))] = entry.name;
 	for (const formats::ZipArchive::Entry& entry : tables.get_entries())
 	{
-		if (!entry.name.ends_with(".ddf")) continue;
+		const std::string path = formats::normalize_entry_name(entry.name);
+		const bool is_xml = path.ends_with(".xml");
+		if (!path.ends_with(".ddf") && !is_xml) continue;
 		const std::vector<std::byte> data = tables.read(entry);
-		for (formats::DdfObject& object : formats::read_ddf(std::string_view(reinterpret_cast<const char*>(data.data()), data.size())))
+		const std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
+		if (!is_xml)
 		{
-			const bool is_state_table = formats::is_same_name(object.type, state_table_type);
-			const bool is_type = formats::is_same_name(object.type, unit_type);
-			std::string name = formats::normalize_entry_name(object.name);
-			if (is_type) types[std::move(name)] = std::move(object);
-			else if (is_state_table) state_tables[std::move(name)] = std::move(object);
-			else if (std::ranges::any_of(look_types, [&](std::string_view type) { return formats::is_same_name(object.type, type); })) looks[std::move(name)] = std::move(object);
-			else other_objects[{formats::normalize_entry_name(object.type), std::move(name)}] = std::move(object);
+			for (formats::DdfObject& object : formats::read_ddf(text)) add_object(std::move(object));
+			continue;
+		}
+		// only those of the units matter
+		const bool is_size = path.starts_with(third_size_directory);
+		if (path.contains("/unitvisualsiminfo/") && !is_size) continue;
+		for (formats::DdfObject& object : read_third_table(text))
+		{
+			if (!is_size) add_object(std::move(object));
+			else if (const formats::DdfValue* const scale = object.value.find("Scale")) unit_scales[formats::normalize_entry_name(object.name)] = scale->get_number();
 		}
 	}
 	read_sprites();
@@ -113,6 +152,15 @@ SecondGameModels::SecondGameModels(const std::filesystem::path& game_directory) 
 	std::ranges::sort(entries, {}, [](const Entry& entry) { return std::tie(entry.look, entry.file_name); });
 	for (const Entry& entry : entries) names.push_back(std::format("{} ({})", entry.look, remove_extension(entry.file_name)));
 	if (names.empty()) throw std::runtime_error("The game's tables have no models");
+}
+
+void SecondGameModels::add_object(formats::DdfObject object)
+{
+	std::string name = formats::normalize_entry_name(object.name);
+	if (formats::is_same_name(object.type, unit_type)) types[std::move(name)] = std::move(object);
+	else if (formats::is_same_name(object.type, state_table_type)) state_tables[std::move(name)] = std::move(object);
+	else if (std::ranges::any_of(look_types, [&](std::string_view type) { return formats::is_same_name(object.type, type); })) looks[std::move(name)] = std::move(object);
+	else other_objects[{formats::normalize_entry_name(object.type), std::move(name)}] = std::move(object);
 }
 
 std::size_t SecondGameModels::find(std::string_view name) const
@@ -291,7 +339,7 @@ std::map<std::string, std::string> SecondGameModels::read_texts() const
 	std::map<std::string, std::string> texts;
 	for (const formats::ZipArchive::Entry& entry : tables.get_entries())
 	{
-		if (!entry.name.contains("/Text/") || !entry.name.ends_with(".utf8")) continue;
+		if (!formats::normalize_entry_name(entry.name).contains("/text/") || !entry.name.ends_with(".utf8")) continue;
 		const std::vector<std::byte> data = tables.read(entry);
 		const std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
 		for (const auto line_range : text | std::views::split('\n'))
@@ -418,6 +466,12 @@ const formats::DdfObject* SecondGameModels::find_look_with_model(std::string_vie
 
 std::optional<float> SecondGameModels::find_scale(const formats::DdfObject& look) const
 {
+	// its models are in cells already
+	if (is_third_game)
+	{
+		const auto unit_scale = unit_scales.find(formats::normalize_entry_name(look.name));
+		return unit_scale == unit_scales.end() ? 1.0f : unit_scale->second;
+	}
 	if (const formats::DdfValue* const forced = find_value(look, "ForceScale"); forced && forced->get_number() > 0.0f)
 	{
 		// Leaders have one for models that are smaller than theirs. They only stand out a little.
@@ -530,6 +584,7 @@ std::vector<std::string> SecondGameModels::find_model_files(const formats::DdfOb
 	if (!model) return files;
 	const std::string name = formats::normalize_entry_name(remove_extension(model->text));
 	add(std::format("{}.nifcache", name));
+	if (is_third_game && files.empty()) add(std::format("{}{}.nifcache", name, near_suffix));
 	for (const std::string_view suffix : region_suffixes) add(std::format("{}{}.nifcache", name, suffix));
 	return files;
 }
@@ -568,6 +623,13 @@ SecondGameModels::Image SecondGameModels::load_image(std::string_view file_name)
 	const formats::ZipArchive::Entry* const entry = textures.find(std::format("cache/texcache/{}.texcache", plain_name));
 	if (!entry) return Image{.pixels = {.width = 1, .height = 1, .has_alpha = false, .pixels = {std::byte(160), std::byte(160), std::byte(160), std::byte(255)}}};
 	const std::vector<std::byte> data = textures.read(*entry);
+	if (is_third_game)
+	{
+		formats::PixelImage pixels = std::move(formats::read_nif_texture(data).levels[0][0]);
+		const formats::ZipArchive::Entry* const mask = textures.find(std::format("cache/texcache/{}{}.texcache", plain_name, third_player_color_suffix));
+		if (!mask) return Image{.pixels = std::move(pixels)};
+		return Image{.pixels = add_player_color(std::move(pixels), formats::read_nif_texture(textures.read(*mask)).levels[0][0]), .has_player_mask = true};
+	}
 	const formats::ZipArchive::Entry* const blue = textures.find(std::format("cache/pcpcache/{}{}.pcpatch", plain_name, blue_suffix));
 	const formats::ZipArchive::Entry* const red = textures.find(std::format("cache/pcpcache/{}{}.pcpatch", plain_name, red_suffix));
 	if (!blue || !red) return Image{.pixels = std::move(formats::read_nif_texture(data).levels[0][0])};

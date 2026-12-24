@@ -33,7 +33,7 @@ constexpr uint32_t loading_text = 30293;
 constexpr uint32_t reveal_map_text = 30283;
 constexpr std::array<uint32_t, 2> no_yes_texts{30289, 30288};
 
-constexpr std::array<uint32_t, 6> map_kind_texts{27000, 27006, 27002, 27001, 27003, 0};
+constexpr std::array<uint32_t, 9> map_kind_texts{27000, 27006, 27002, 27001, 27003, 0, 0, 0, 0};
 constexpr std::array<uint32_t, 3> difficulty_texts{30269, 30248, 30270};
 constexpr std::array<uint32_t, 3> starting_resources_texts{7149, 7148, 7150};
 
@@ -991,11 +991,14 @@ void MainMenu::draw_skirmish()
 			else if (settings.last_epoch == space_epoch - 1) settings.last_epoch = space_epoch;
 		}
 	}
-	// the last one is in space
-	const uint32_t map_kind_count = uint32_t(map_kind_names.size()) - (settings.version == formats::GameVersion::Expansion ? 0 : 1);
-	uint32_t kind = std::min(uint32_t(settings.map.kind), map_kind_count - 1);
-	draw_choice(data.get_text(map_type_text, "Map Type"), kind, map_kind_count, [&](uint32_t i) { return data.get_text(map_kind_texts[i], map_kind_names[i]); });
-	settings.map.kind = MapKind(kind);
+	std::vector<MapKind> kinds;
+	for (uint32_t i = 0; i < map_kind_names.size(); i++)
+	{
+		if (MapKind(i) != MapKind::Space || settings.version == formats::GameVersion::Expansion) kinds.push_back(MapKind(i));
+	}
+	uint32_t kind = uint32_t(std::ranges::find(kinds, settings.map.kind) - kinds.begin()) % uint32_t(kinds.size());
+	draw_choice(data.get_text(map_type_text, "Map Type"), kind, uint32_t(kinds.size()), [&](uint32_t i) { return data.get_text(map_kind_texts[std::size_t(kinds[i])], map_kind_names[std::size_t(kinds[i])]); });
+	settings.map.kind = kinds[kind];
 	// others can be given with --map or by a host; the closest one is shown
 	const auto get_difference = [&](const MapSize& size) { return std::max(size.side_length, settings.map.side_length) - std::min(size.side_length, settings.map.side_length); };
 	const uint32_t closest_size = uint32_t(std::ranges::min_element(map_sizes, {}, get_difference) - map_sizes.begin());

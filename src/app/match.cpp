@@ -193,7 +193,9 @@ Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules, si
 	match.name = write_skirmish(settings);
 	match.has_fog = settings.has_fog;
 	match.last_epoch = settings.last_epoch;
-	match.scenario = make_random_map(settings.map);
+	RandomMapSettings map = settings.map;
+	for (const PlayerSettings& player : players) map.teams.push_back(player.team);
+	match.scenario = make_random_map(map);
 	// nature
 	match.players.emplace_back();
 	match.colors.push_back(0);

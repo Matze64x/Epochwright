@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "formats/scenario.hpp"
 
@@ -20,10 +21,16 @@ enum class MapKind : uint32_t
 	// one for every player, and some without any
 	Islands,
 	// the same with planets in space; only for the expansion and its last epoch
-	Space
+	Space,
+	// two halves with water between them, and a single strip of land across it
+	Bridge,
+	// a river with several crossings between two halves
+	River,
+	// one for every team
+	TeamIslands
 };
 
-constexpr std::array<const char*, 6> map_kind_names{"Continental", "Mediterranean", "Highlands", "Plains", "Islands", "Planets in space"};
+constexpr std::array<const char*, 9> map_kind_names{"Continental", "Mediterranean", "Highlands", "Plains", "Islands", "Planets in space", "Bridge", "River", "Team islands"};
 
 struct RandomMapSettings
 {
@@ -32,6 +39,8 @@ struct RandomMapSettings
 	// of the map's sides, see formats::TerrainMap
 	uint32_t side_length = 60;
 	uint32_t player_count = 2;
+	// by player - 1; some maps place those of a team together. Without any, everybody is on their own.
+	std::vector<uint32_t> teams{};
 
 	bool operator==(const RandomMapSettings&) const = default;
 };

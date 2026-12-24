@@ -4,8 +4,11 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <map>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "app/game_setup.hpp"
@@ -105,13 +108,22 @@ public:
 
 	formats::Scenario run()
 	{
-		place_towns();
+		if (has_sides()) place_sides();
+		else if (settings.kind == MapKind::TeamIslands) place_team_islands();
+		else place_towns();
 		make_heights();
-		if (!has_islands()) connect_towns();
+		if (has_sides())
+		{
+			connect_allies();
+			make_crossings();
+		}
+		else if (settings.kind == MapKind::TeamIslands) connect_allies();
+		else if (!has_islands()) connect_towns();
 		choose_terrain();
 		for (uint32_t i = 0; i < towns.size(); i++) add_town(i);
+		add_second_resources();
 		add_wilderness();
-		if (!has_islands()) clear_ways();
+		clear_ways();
 		return formats::Scenario{.terrain = std::move(map), .objects = std::move(objects), .players = {}, .script = std::nullopt};
 	}
 
@@ -122,8 +134,150 @@ private:
 	std::vector<Vec2> towns;
 	std::vector<formats::MapObject> objects;
 	std::vector<bool> is_taken;
+	bool is_turned = false;
+	// which of the sides or islands each is on
+	std::vector<std::size_t> sides_of_towns;
 
-	bool has_islands() const { return settings.kind == MapKind::Islands || settings.kind == MapKind::Space; }
+	bool has_islands() const { return settings.kind == MapKind::Islands || settings.kind == MapKind::Space || settings.kind == MapKind::TeamIslands; }
+	bool has_sides() const { return settings.kind == MapKind::Bridge || settings.kind == MapKind::River; }
+	uint32_t get_team(std::size_t index) const { return index < settings.teams.size() ? settings.teams[index] : uint32_t(index) + 1; }
+
+	// How far it is from the middle to the edges of the map, from -1 to 1: first between the halves of a map that has some, then along
+	// the water between them. Which edges those are is random.
+	Vec2 from_sides(Fixed across, Fixed along) const
+	{
+		if (is_turned) std::swap(across, along);
+		const Fixed extent = Fixed::from_ratio(settings.side_length, 2);
+		return get_center() + Vec2{(across - along) * extent, (across + along) * extent};
+	}
+	std::pair<Fixed, Fixed> to_sides(Vec2 position) const
+	{
+		const Vec2 offset = position - get_center();
+		const Fixed extent = Fixed::from_int(settings.side_length);
+		const Fixed first = (offset.x + offset.y) / extent;
+		const Fixed second = (offset.y - offset.x) / extent;
+		return is_turned ? std::pair(second, first) : std::pair(first, second);
+	}
+
+	// the players of each team, the largest one first
+	std::vector<std::vector<std::size_t>> find_teams() const
+	{
+		std::map<uint32_t, std::vector<std::size_t>> by_team;
+		for (std::size_t i = 0; i < settings.player_count; i++) by_team[get_team(i)].push_back(i);
+		std::vector<std::vector<std::size_t>> teams;
+		for (auto& [team, members] : by_team) teams.push_back(std::move(members));
+		std::ranges::stable_sort(teams, std::ranges::greater(), &std::vector<std::size_t>::size);
+		return teams;
+	}
+
+	void set_town(std::size_t player, Vec2 position)
+	{
+		towns.resize(settings.player_count);
+		towns[player] = {Fixed::from_int(position.x.floor()), Fixed::from_int(position.y.floor())};
+	}
+
+	// Those of a team are on the same side. With more than two teams, both sides get about as many players.
+	void place_sides()
+	{
+		is_turned = random.get(2) == 1;
+		std::array<std::vector<std::size_t>, 2> sides;
+		const std::size_t first = random.get(2);
+		for (const std::vector<std::size_t>& team : find_teams())
+		{
+			std::vector<std::size_t>& side = sides[first].size() <= sides[1 - first].size() ? sides[first] : sides[1 - first];
+			side.insert(side.end(), team.begin(), team.end());
+		}
+		sides_of_towns.resize(settings.player_count);
+		for (std::size_t i = 0; i < sides.size(); i++)
+		{
+			const Fixed sign = Fixed::from_int(i == 0 ? -1 : 1);
+			const int64_t count = int64_t(sides[i].size());
+			for (int64_t j = 0; j < count; j++)
+			{
+				sides_of_towns[sides[i][std::size_t(j)]] = i;
+				const Fixed along = Fixed::from_ratio(count <= 2 ? 45 : 72, 100) * Fixed::from_ratio(2 * j + 1 - count, std::max<int64_t>(count - 1, 1));
+				// many don't fit next to each other
+				const Fixed across = count <= 3 ? Fixed::from_ratio(64, 100) : Fixed::from_ratio(j % 2 == 0 ? 78 : 50, 100);
+				set_town(sides[i][std::size_t(j)], from_sides(across * sign, along));
+			}
+		}
+	}
+
+	void place_team_islands()
+	{
+		const std::vector<std::vector<std::size_t>> teams = find_teams();
+		if (teams.size() == 2)
+		{
+			place_sides();
+			return;
+		}
+		// in the corners of the map, or around its middle
+		constexpr std::array<std::array<int, 2>, 8> places{{{-1, -1}, {1, 1}, {-1, 1}, {1, -1}, {0, -1}, {0, 1}, {-1, 0}, {1, 0}}};
+		const uint32_t rotation = random.get(4);
+		sides_of_towns.resize(settings.player_count);
+		for (std::size_t i = 0; i < teams.size(); i++)
+		{
+			const std::array<int, 2>& place = places[teams.size() <= 4 ? (i + rotation) % 4 : i];
+			const Fixed distance = Fixed::from_ratio(66, 100);
+			const Vec2 middle = from_sides(Fixed::from_int(place[0]) * distance, Fixed::from_int(place[1]) * distance);
+			// next to each other, then around the first ones
+			constexpr std::array<std::array<int, 2>, 6> offsets{{{0, 0}, {15, 0}, {0, 15}, {15, 15}, {-15, 0}, {0, -15}}};
+			const std::size_t count = teams[i].size();
+			for (std::size_t j = 0; j < count; j++)
+			{
+				sides_of_towns[teams[i][j]] = i;
+				Vec2 offset{Fixed::from_int(offsets[j][0]), Fixed::from_int(offsets[j][1])};
+				// towards the middle of the map, so that all of them have room
+				if (middle.x > get_center().x) offset.x = -offset.x;
+				if (middle.y > get_center().y) offset.y = -offset.y;
+				set_town(teams[i][j], middle + offset);
+			}
+		}
+	}
+
+	// so that everybody can reach the others on the same side
+	void connect_allies()
+	{
+		for (std::size_t i = 0; i < towns.size(); i++)
+		{
+			for (std::size_t j = i + 1; j < towns.size(); j++)
+			{
+				if (sides_of_towns[i] == sides_of_towns[j] && !is_connected(towns[i], towns[j])) raise_way(towns[i], towns[j]);
+			}
+		}
+	}
+
+	void raise_way(Vec2 start, Vec2 end)
+	{
+		const Vec2 way = end - start;
+		const int64_t step_count = sim::get_length(way).floor() + 1;
+		for (int64_t step = 0; step <= step_count; step++) raise_land(start + way * Fixed::from_ratio(step, step_count));
+	}
+
+	void make_crossings()
+	{
+		// from land to land, whatever the water between them looks like
+		const Fixed reach = Fixed::from_ratio(42, 100);
+		const int count = settings.kind == MapKind::Bridge ? 1 : settings.side_length < 70 ? 2 : 3;
+		for (int i = 0; i < count; i++)
+		{
+			const Fixed place = count == 1 ? Fixed() : Fixed::from_ratio(2 * i + 1 - count, count - 1) * Fixed::from_ratio(55, 100);
+			const Fixed along = place + (random.get_part() - half) * Fixed::from_ratio(1, 5);
+			const Vec2 start = from_sides(-reach, along);
+			const Vec2 way = from_sides(reach, along) - start;
+			raise_way(start, start + way);
+			// nothing is in the way there
+			const int64_t step_count = sim::get_length(way).floor();
+			for (int64_t step = 0; step <= step_count; step++)
+			{
+				const Vec2 middle = start + way * Fixed::from_ratio(step, step_count);
+				for (int64_t y = -4; y <= 4; y++)
+				{
+					for (int64_t x = -4; x <= 4; x++) take(middle.x.floor() + x, middle.y.floor() + y);
+				}
+			}
+		}
+	}
 	bool is_space() const { return settings.kind == MapKind::Space; }
 
 	Vec2 get_center() const { return {Fixed::from_int(map.size) * half, Fixed::from_int(map.size) * half}; }
@@ -156,7 +310,10 @@ private:
 		Fixed distance = Fixed::from_int(map.size);
 		for (std::size_t i = 0; i < towns.size(); i++)
 		{
-			for (std::size_t j = i + 1; j < towns.size(); j++) distance = std::min(distance, sim::get_length(towns[i] - towns[j]));
+			for (std::size_t j = i + 1; j < towns.size(); j++)
+			{
+				if (settings.kind != MapKind::TeamIslands || sides_of_towns[i] != sides_of_towns[j]) distance = std::min(distance, sim::get_length(towns[i] - towns[j]));
+			}
 		}
 		return std::clamp(distance * half - Fixed::from_int(7), Fixed::from_int(13), Fixed::from_int(24));
 	}
@@ -189,6 +346,27 @@ private:
 					height = (island_radius - town_distance) * Fixed::from_ratio(1, 4) + (noise - half) * Fixed::from_int(4);
 					// the ones without a player
 					if (town_distance > island_radius + Fixed::from_int(9)) height = std::max(height, (noise - Fixed::from_ratio(55, 100)) * Fixed::from_int(16));
+					break;
+				}
+				case MapKind::TeamIslands:
+				{
+					const Fixed town_distance = get_town_distance(position);
+					height = (island_radius - town_distance) * Fixed::from_ratio(1, 4) + (noise - half) * Fixed::from_int(4);
+					// not between them
+					if (town_distance > island_radius + Fixed::from_int(12)) height = std::max(height, (noise - Fixed::from_ratio(60, 100)) * Fixed::from_int(16));
+					break;
+				}
+				case MapKind::Bridge:
+				case MapKind::River:
+				{
+					const Fixed across = to_sides(position).first;
+					// it winds, but both halves are about the same size
+					const Fixed bend = (coarse.get(x, y) - half) * Fixed::from_ratio(settings.kind == MapKind::Bridge ? 14 : 45, 100);
+					const Fixed width = Fixed::from_ratio(settings.kind == MapKind::Bridge ? 24 : 8, 100);
+					const Fixed offset = across + bend;
+					const Fixed bank = ((offset < Fixed() ? -offset : offset) - width) * Fixed::from_int(settings.side_length) * Fixed::from_ratio(1, 4);
+					const Fixed hills = Fixed::from_ratio(1, 2) + noise * noise * Fixed::from_int(6);
+					height = std::min(bank, hills);
 					break;
 				}
 				case MapKind::Plains: height = Fixed::from_ratio(1, 2) + noise * Fixed::from_ratio(3, 2); break;
@@ -465,12 +643,27 @@ private:
 		for (int i = 0; i < 3; i++) add_forest(town, 13, 18, 4);
 	}
 
+	// the next ones that everybody can get to, as far away for one as for the others
+	void add_second_resources()
+	{
+		for (const uint32_t resource : {gold_mine, iron_mine, stone_mine})
+		{
+			for (const Vec2 town : towns) add_town_group(town, 18, 26, resource, 2);
+		}
+		if (is_space()) return;
+		for (const Vec2 town : towns)
+		{
+			add_town_group(town, 15, 24, forage_bush, 2);
+			add_town_group(town, 15, 24, deer, 4);
+		}
+	}
+
 	void add_wilderness()
 	{
 		const uint32_t area = settings.side_length * settings.side_length;
 		const Vec2 center = get_center();
 		for (uint32_t i = 0; i < area / 110; i++) add_forest(center, 0, settings.side_length, 3 + random.get(4));
-		for (uint32_t i = 0; i < area / 900; i++)
+		for (uint32_t i = 0; i < area / 1300; i++)
 		{
 			add_group(center, 0, settings.side_length, gold_mine, 2);
 			add_group(center, 0, settings.side_length, iron_mine, 2);

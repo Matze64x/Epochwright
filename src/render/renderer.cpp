@@ -228,6 +228,11 @@ std::string Renderer::get_gpu_name() const
 	return engine.get_physical_device_properties().deviceName.data();
 }
 
+bool Renderer::has_integrated_gpu() const
+{
+	return engine.get_physical_device_properties().deviceType == vk::PhysicalDeviceType::eIntegratedGpu;
+}
+
 vk::Extent2D Renderer::get_resolution()
 {
 	return engine.get_swapchain().get_extent();
@@ -275,8 +280,8 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	const vk::Image color_image = swapchain.get_image(image_idx);
 
 	vkte::MemoryManager& memory_manager = engine.get_memory_manager();
-	model_renderer.update_instances(engine, memory_manager, view.model);
 	shadow_map.update(engine, memory_manager, view.model.view_projection, view.has_shadows && has_shadows);
+	model_renderer.update_instances(engine, memory_manager, view.model, view.has_shadows && has_shadows ? std::optional(shadow_map.get_view_projection()) : std::nullopt, swapchain.get_extent());
 	const vkte::BufferHandle shadow_buffer = shadow_map.get_buffer(engine);
 	if (view.has_shadows && has_shadows)
 	{
@@ -285,8 +290,8 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 		shadow_map.end(memory_manager, cb);
 	}
 
-	const bool has_outlines = std::ranges::contains(view.model.instances, ModelLayer::Unit, &ModelInstance::layer) && std::ranges::contains(view.model.instances, ModelLayer::Building, &ModelInstance::layer);
-	if (has_outlines) outline_renderer.draw_mask(memory_manager, cb, [&] { model_renderer.draw_buildings(engine, memory_manager, cb, view.model); }, [&] { model_renderer.draw_unit_mask(engine, memory_manager, cb, view.model); });
+	const std::optional<TileGrid>& hidden_tiles = model_renderer.get_hidden_tiles();
+	if (hidden_tiles) outline_renderer.draw_mask(memory_manager, cb, [&] { model_renderer.draw_buildings(engine, memory_manager, cb, view.model); }, [&] { model_renderer.draw_unit_mask(engine, memory_manager, cb, view.model); });
 
 	vkte::perform_image_layout_transition(cb, vkte::ImageTransitionDescription{
 		.image = color_image,
@@ -382,7 +387,7 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 		depth_attachment.imageView = swapchain.get_depth_view();
 		cb.beginRendering(rendering_info);
 	}
-	if (has_outlines) outline_renderer.draw(engine, cb);
+	if (hidden_tiles) outline_renderer.draw(engine, cb, *hidden_tiles);
 	// ImGui skips windows that are fully transparent, along with their input
 	ImGui::GetStyle().Alpha = show_debug_window ? 1.0f : 0.0f;
 	engine.get_ui().new_frame("Debug");

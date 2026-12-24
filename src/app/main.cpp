@@ -189,6 +189,7 @@ app::GameView::Start make_start(const app::Options& options)
 	start.save_directory = get_save_directory(options);
 	if (options.map_target) start.target = glm::vec2((*options.map_target)[0], (*options.map_target)[1]);
 	if (options.replay_path) start.replay = app::load_replay(*options.replay_path);
+	if (options.continue_path) start.saved_game = app::load_replay(*options.continue_path);
 	return start;
 }
 
@@ -204,9 +205,10 @@ bool uses_own_keys(const app::Options& options)
 	return options.user_directory || !options.input_path;
 }
 
-app::GraphicsSettings load_graphics_settings(const app::Options& options)
+// only the parts of the settings that are about graphics count
+app::Settings load_graphics_settings(const app::Options& options)
 {
-	return uses_graphics_settings(options) ? app::load_settings(get_settings_path(options)).graphics : app::GraphicsSettings();
+	return uses_graphics_settings(options) ? app::load_settings(get_settings_path(options)) : app::Settings();
 }
 
 std::unique_ptr<render::Renderer> make_renderer(const app::Options& options, const app::GraphicsSettings& graphics)
@@ -366,7 +368,11 @@ void take_settings(app::Settings& settings, const app::Options& options, const a
 		settings.preferences.sound_volume = old_preferences.sound_volume;
 		settings.preferences.music_volume = old_preferences.music_volume;
 	}
-	if (uses_graphics_settings(options)) settings.graphics = display.get_settings();
+	if (uses_graphics_settings(options))
+	{
+		settings.graphics = display.get_settings();
+		settings.has_own_graphics = true;
+	}
 	if (uses_own_keys(options)) settings.keys = keys.get_map();
 	if (updates) settings.updates_automatically = updates->is_automatic();
 }
@@ -654,8 +660,11 @@ std::optional<app::Game> choose_game(const app::Options& options, std::optional<
 void run(const app::Options& options, app::Updates* updates)
 {
 	if (options.input_path) app::InputScript::prepare();
-	const app::GraphicsSettings graphics = load_graphics_settings(options);
+	const app::Settings settings = load_graphics_settings(options);
+	app::GraphicsSettings graphics = settings.graphics;
 	const std::unique_ptr<render::Renderer> renderer = make_renderer(options, graphics);
+	// those that are a part of the processor can't do as much, until the player wants it
+	if (uses_graphics_settings(options) && !settings.has_own_graphics && renderer->has_integrated_gpu()) graphics.shadows = app::ShadowQuality::Low;
 	app::Display display(*renderer, graphics);
 	app::KeyBindings keys(uses_own_keys(options) ? app::load_settings(get_settings_path(options)).keys : app::get_usual_keys());
 	app::Preferences preferences = app::load_settings(get_settings_path(options)).preferences;

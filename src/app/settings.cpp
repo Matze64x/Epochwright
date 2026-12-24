@@ -125,6 +125,7 @@ Settings load_settings(const std::filesystem::path& path)
 		else if (line.starts_with(key_prefix)) read_keys(std::string_view(line).substr(key_prefix.size()), settings.keys);
 		else if (line.starts_with(shadows_prefix))
 		{
+			settings.has_own_graphics = true;
 			const auto name = std::ranges::find(shadow_names, std::string_view(line).substr(shadows_prefix.size()));
 			if (name != shadow_names.end()) settings.graphics.shadows = ShadowQuality(name - shadow_names.begin());
 		}
@@ -148,7 +149,8 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	const GraphicsSettings& graphics = settings.graphics;
 	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';
 	if (graphics.fullscreen_size) file << fullscreen_size_prefix << graphics.fullscreen_size->width << 'x' << graphics.fullscreen_size->height << '\n';
-	file << shadows_prefix << shadow_names[std::size_t(graphics.shadows)] << '\n' << antialiasing_prefix << graphics.sample_count << '\n' << frame_limit_prefix << (graphics.limits_frame_rate ? "on" : "off") << '\n';
+	if (settings.has_own_graphics) file << shadows_prefix << shadow_names[std::size_t(graphics.shadows)] << '\n';
+	file << antialiasing_prefix << graphics.sample_count << '\n' << frame_limit_prefix << (graphics.limits_frame_rate ? "on" : "off") << '\n';
 	file << formation_prefix << uint32_t(settings.formation.spacing) << ',' << uint32_t(settings.formation.shape) << ',' << uint32_t(settings.formation.keeps_pace) << '\n';
 	// only what the player has changed
 	for (std::size_t i = 0; i < key_action_count; i++)

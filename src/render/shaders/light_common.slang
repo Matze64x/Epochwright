@@ -36,14 +36,17 @@ namespace light
 		const float2 texel = center * size - 0.5;
 		const float2 first = floor(texel);
 		const float2 part = texel - first;
+		const float4 columns = float4(1.0 - part.x, 1.0, 1.0, part.x);
+		const float4 rows = float4(1.0 - part.y, 1.0, 1.0, part.y);
 		float sum = 0.0;
-		for (int y = -1; y <= 2; y++)
+		for (int y = 0; y < 2; y++)
 		{
-			for (int x = -1; x <= 2; x++)
+			for (int x = 0; x < 2; x++)
 			{
-				const float2 weights = float2(x == -1 ? 1.0 - part.x : x == 2 ? part.x : 1.0, y == -1 ? 1.0 - part.y : y == 2 ? part.y : 1.0);
-				const float2 uv = (first + float2(x, y) + 0.5) / size;
-				if (vkte.get_texture(map.image).SampleLevel(uv, 0.0).r >= depth) sum += weights.x * weights.y;
+				// Four texels at once: those at the bottom left, bottom right, top right and top left, where the top has the lower row.
+				const float4 is_lit = float4(vkte.get_texture(map.image).Gather((first + 2.0 * float2(x, y)) / size) >= depth);
+				const float2 column = float2(columns[2 * x], columns[2 * x + 1]);
+				sum += rows[2 * y + 1] * dot(column, is_lit.xy) + rows[2 * y] * dot(column, is_lit.wz);
 			}
 		}
 		return sum / 9.0;

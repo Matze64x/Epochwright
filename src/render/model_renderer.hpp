@@ -12,6 +12,7 @@
 
 #include "formats/cem.hpp"
 #include "formats/sst.hpp"
+#include "render/tile_grid.hpp"
 #include "vkte/component.hpp"
 #include "vkte/global_constants.hpp"
 #include "vkte/resource_handles.hpp"
@@ -116,7 +117,9 @@ public:
 	// makes room for the instances; has to come before the engine begins the frame
 	void reserve_instances(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t instance_count);
 	// has to come before the others, once per frame
-	void update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view);
+	void update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view, const std::optional<glm::mat4>& light_view_projection, vk::Extent2D extent);
+	// where units can be behind buildings; none if there are no such units
+	const std::optional<TileGrid>& get_hidden_tiles() const { return hidden_tiles; }
 	void draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
 	// those that are under water, after the water
 	void draw_submerged(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const;
@@ -152,6 +155,8 @@ private:
 		vkte::ImageHandle texture;
 		bool has_player_color;
 		bool has_player_mask;
+		// without holes, so that it doesn't have to be looked for them
+		bool is_opaque;
 	};
 
 	struct Model
@@ -167,11 +172,16 @@ private:
 		vkte::BufferHandle index_buffer;
 		// the images of its texture
 		std::vector<vkte::ImageHandle> textures;
+		// the lowest alpha of each, from 0 to 1
+		std::vector<float> lowest_opacities;
 		std::vector<Draw> draws;
 		std::vector<Muzzle> muzzles;
 		// those in the first frame, as only buildings have them
 		std::vector<std::pair<ModelPoint, glm::vec3>> points;
 		bool casts_shadow = true;
+		// a sphere around all of its frames, for leaving out what can't be seen
+		glm::vec3 center{0.0f};
+		float radius = 0.0f;
 	};
 	struct InstanceBuffer
 	{
@@ -181,23 +191,34 @@ private:
 
 	vkte::PipelineHandle pipeline;
 	vkte::PipelineHandle shadow_pipeline;
+	// for textures without holes, whose pixels needn't be looked at
+	vkte::PipelineHandle opaque_pipeline;
+	vkte::PipelineHandle opaque_shadow_pipeline;
 	vkte::PipelineHandle mask_pipeline;
 	vkte::ImageHandle fallback_texture;
 	std::vector<Model> models;
 	// one per frame in flight, as the instances change all the time
 	std::array<InstanceBuffer, vkte::frames_in_flight> instance_buffers;
-	// those of this frame are sorted by model; where each one's start, and the end
+	// Those of this frame that can be seen are sorted by model; where each one's start, and the end. Then come those whose shadows can be seen.
 	std::vector<uint32_t> first_instances;
+	std::vector<uint32_t> first_shadows;
+	// then those in front of and behind each other where units are hidden
+	std::vector<uint32_t> first_outlined;
+	std::optional<TileGrid> hidden_tiles;
 
 	struct Geometry
 	{
 		std::vector<formats::CemVertex> vertices;
+		// of all frames
+		glm::vec3 lower{std::numeric_limits<float>::max()};
+		glm::vec3 upper{std::numeric_limits<float>::lowest()};
 		std::vector<uint32_t> indices;
 	};
 
 	void draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, Pass pass) const;
 	// with the transforms of the parent's frames, which its parts follow
 	// the first vertex of the turret that the part is on, if there is one
+	void find_hidden_tiles(const ModelView& view, std::span<const uint32_t> seen, vk::Extent2D extent);
 	void add_draws(const formats::CemModel& part, std::span<const glm::mat4> parent_transforms, std::optional<formats::CemVertex> turret, Model& model, Geometry& geometry) const;
 };
 } // namespace render

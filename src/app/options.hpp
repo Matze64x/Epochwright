@@ -30,6 +30,8 @@ struct Options
 	std::optional<std::array<float, 2>> map_target;
 	// the commands of the map's game are read from and written to these files
 	std::optional<std::string> replay_path;
+	// is run again to its end, from where the game goes on
+	std::optional<std::string> continue_path;
 	std::optional<std::string> record_path;
 	// only checks that a replay leads to the same game, without a window
 	std::optional<std::string> check_replay_path;

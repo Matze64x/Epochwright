@@ -17,6 +17,9 @@ namespace render
 {
 namespace
 {
+// From which alpha on a texture counts as one without holes. In those with a mask, the upper half is for the player's color.
+constexpr float opaque_alpha = 0.95f;
+constexpr float opaque_masked_alpha = 0.48f;
 // laid out like in model_common.slang
 struct PushConstants
 {
@@ -84,6 +87,70 @@ formats::CemVector get_door_movement(const formats::CemModel& door, const glm::m
 	for (const formats::CemVertex& vertex : door.frames[0].vertices) end = std::max(end, (transform * glm::vec4(glm::make_vec3(vertex.position.data()), 1.0f)).y);
 	return {std::max(end - (end > longest_straight ? diagonal_middle : straight_middle), 0.0f), end - tower_edge, hidden_edge};
 }
+
+// of what is between them, all have a positive distance
+std::array<glm::vec4, 6> find_planes(const glm::mat4& view_projection)
+{
+	const glm::mat4 rows = glm::transpose(view_projection);
+	std::array<glm::vec4, 6> planes{rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[2], rows[3] - rows[2]};
+	for (glm::vec4& plane : planes) plane /= std::max(glm::length(glm::vec3(plane)), 1e-6f);
+	return planes;
+}
+
+bool is_visible(std::span<const glm::vec4> planes, const glm::mat4& transform, glm::vec3 center, float radius)
+{
+	const glm::vec4 position(glm::vec3(transform * glm::vec4(center, 1.0f)), 1.0f);
+	const float scale = std::max({glm::length(glm::vec3(transform[0])), glm::length(glm::vec3(transform[1])), glm::length(glm::vec3(transform[2]))});
+	return std::ranges::all_of(planes, [&](const glm::vec4& plane) { return glm::dot(plane, position) >= -radius * scale; });
+}
+
+// the sphere around an instance as it is on the screen
+struct Projection
+{
+	// from -1 to 1 within the window
+	glm::vec2 lower;
+	glm::vec2 upper;
+	// how far away its closest and farthest point are
+	float closest;
+	float farthest;
+};
+
+Projection project(const glm::mat4& view_projection, const glm::mat4& transform, glm::vec3 center, float radius)
+{
+	const glm::mat4 rows = glm::transpose(view_projection);
+	const float scale = std::max({glm::length(glm::vec3(transform[0])), glm::length(glm::vec3(transform[1])), glm::length(glm::vec3(transform[2]))});
+	const glm::vec4 position = view_projection * transform * glm::vec4(center, 1.0f);
+	const float reach = radius * scale;
+	const float closest = position.w - reach * glm::length(glm::vec3(rows[3]));
+	const float farthest = position.w + reach * glm::length(glm::vec3(rows[3]));
+	// the camera is in it
+	if (closest <= 0.0f) return {.lower = glm::vec2(-1.0f), .upper = glm::vec2(1.0f), .closest = closest, .farthest = farthest};
+	// a sphere is never larger than at its closest point
+	const glm::vec2 middle = glm::vec2(position) / position.w;
+	const glm::vec2 half_size = reach * (glm::vec2(glm::length(glm::vec3(rows[0])), glm::length(glm::vec3(rows[1]))) + glm::abs(middle) * glm::length(glm::vec3(rows[3]))) / closest;
+	return {.lower = middle - half_size, .upper = middle + half_size, .closest = closest, .farthest = farthest};
+}
+
+struct TileArea
+{
+	uint32_t first_column;
+	uint32_t last_column;
+	uint32_t first_row;
+	uint32_t last_row;
+};
+
+// with room for the lines; none if it isn't in the window
+std::optional<TileArea> find_tiles(const Projection& projection, const TileGrid& grid, vk::Extent2D extent)
+{
+	constexpr float margin = 12.0f;
+	const glm::vec2 size(float(extent.width), float(extent.height));
+	// the rows start at the top
+	const glm::vec2 lower = glm::vec2(projection.lower.x + 1.0f, 1.0f - projection.upper.y) / 2.0f * size - margin;
+	const glm::vec2 upper = glm::vec2(projection.upper.x + 1.0f, 1.0f - projection.lower.y) / 2.0f * size + margin;
+	if (upper.x < 0.0f || upper.y < 0.0f || lower.x >= size.x || lower.y >= size.y) return std::nullopt;
+	const auto get_tile = [](float position, uint32_t count) { return std::min(uint32_t(std::max(position, 0.0f)) / TileGrid::tile_size, count - 1); };
+	return TileArea{.first_column = get_tile(lower.x, grid.column_count), .last_column = get_tile(std::min(upper.x, size.x), grid.column_count), .first_row = get_tile(lower.y, grid.row_count), .last_row = get_tile(std::min(upper.y, size.y), grid.row_count)};
+}
 } // namespace
 
 void ModelRenderer::declare_resources(vkte::ResourceDeclarations& declarations, vkte::MemoryManager& memory_manager, const vkte::FrameSettings& frame_settings)
@@ -96,12 +163,16 @@ void ModelRenderer::declare_resources(vkte::ResourceDeclarations& declarations, 
 	settings.rasterization_samples = frame_settings.samples;
 	settings.pcrs.emplace_back(vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, uint32_t(sizeof(PushConstants)));
 	pipeline = declarations.add_pipeline(settings);
+	settings.shaders.back() = {"model_opaque.frag.slang", vk::ShaderStageFlagBits::eFragment};
+	opaque_pipeline = declarations.add_pipeline(settings);
 	settings.shaders.clear();
 	settings.shaders.emplace_back("model_shadow.vert.slang", vk::ShaderStageFlagBits::eVertex);
 	settings.shaders.emplace_back("model_shadow.frag.slang", vk::ShaderStageFlagBits::eFragment);
 	settings.color_formats.clear();
 	settings.rasterization_samples = vk::SampleCountFlagBits::e1;
 	shadow_pipeline = declarations.add_pipeline(settings);
+	settings.shaders.back() = {"model_depth.frag.slang", vk::ShaderStageFlagBits::eFragment};
+	opaque_shadow_pipeline = declarations.add_pipeline(settings);
 	settings.shaders.clear();
 	settings.shaders.emplace_back("model_mask.vert.slang", vk::ShaderStageFlagBits::eVertex);
 	settings.shaders.emplace_back("model_mask.frag.slang", vk::ShaderStageFlagBits::eFragment);
@@ -156,7 +227,13 @@ uint32_t ModelRenderer::add_model(vkte::MemoryManager& memory_manager, const Mod
 	model.casts_shadow = asset.casts_shadow;
 	if (asset.texture)
 	{
-		for (const formats::PixelImage& image : asset.texture->levels.at(0)) model.textures.push_back(add_texture(memory_manager, "model texture", image));
+		for (const formats::PixelImage& image : asset.texture->levels.at(0))
+		{
+			model.textures.push_back(add_texture(memory_manager, "model texture", image));
+			std::byte lowest{255};
+			for (std::size_t i = 3; image.has_alpha && i < image.pixels.size(); i += 4) lowest = std::min(lowest, image.pixels[i]);
+			model.lowest_opacities.push_back(float(std::to_integer<uint8_t>(lowest)) / 255.0f);
+		}
 	}
 	Geometry geometry;
 	add_draws(asset.model, {}, std::nullopt, model, geometry);
@@ -164,6 +241,11 @@ uint32_t ModelRenderer::add_model(vkte::MemoryManager& memory_manager, const Mod
 	{
 		model.vertex_buffer = add_buffer(memory_manager, "model vertices", geometry.vertices, vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
 		model.index_buffer = add_buffer(memory_manager, "model indices", geometry.indices, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress);
+	}
+	if (geometry.lower.x <= geometry.upper.x)
+	{
+		model.center = (geometry.lower + geometry.upper) / 2.0f;
+		model.radius = glm::length(geometry.upper - geometry.lower) / 2.0f;
 	}
 	models.push_back(std::move(model));
 	return uint32_t(models.size() - 1);
@@ -185,6 +267,8 @@ void ModelRenderer::clear_models(vkte::MemoryManager& memory_manager)
 void ModelRenderer::reserve_instances(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t instance_count)
 {
 	InstanceBuffer& buffer = instance_buffers[frame_index];
+	// each of them can be seen, and its shadow and outline as well
+	instance_count *= 3;
 	if (instance_count <= buffer.capacity) return;
 	if (buffer.handle.valid()) memory_manager.destroy(buffer.handle);
 	buffer.capacity = std::max(instance_count, buffer.capacity * 2);
@@ -196,34 +280,103 @@ void ModelRenderer::reserve_instances(vkte::MemoryManager& memory_manager, uint3
 	buffer.handle = memory_manager.add_bindless_buffer("model instances", settings);
 }
 
-void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view)
+void ModelRenderer::update_instances(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, const ModelView& view, const std::optional<glm::mat4>& light_view_projection, vk::Extent2D extent)
 {
+	first_outlined.clear();
+	hidden_tiles.reset();
 	first_instances.clear();
+	first_shadows.clear();
 	if (models.empty() || view.instances.empty()) return;
 
 	// sorted by model and layer, so that each draw covers all of its instances
 	const auto get_group = [](const ModelInstance& instance) { return instance.model_index * model_layer_count + std::size_t(instance.layer); };
-	first_instances.resize(models.size() * model_layer_count + 1);
-	for (const ModelInstance& instance : view.instances) first_instances.at(get_group(instance) + 1)++;
-	for (std::size_t i = 1; i < first_instances.size(); i++) first_instances[i] += first_instances[i - 1];
-	std::vector<uint32_t> next_instances = first_instances;
-	std::vector<GpuInstance> instances(view.instances.size());
-	for (const ModelInstance& instance : view.instances)
+	std::vector<GpuInstance> instances;
+	std::vector<uint32_t> visible;
+	const auto add = [&](std::vector<uint32_t>& starts, const auto& is_wanted)
 	{
-		const glm::mat4 rows = glm::transpose(instance.transform);
-		instances[next_instances[get_group(instance)]++] = GpuInstance{
-			.transform = {rows[0], rows[1], rows[2]},
-			.player_color = instance.player_color,
-			.frame = instance.frame,
-			.next_frame = instance.next_frame,
-			.frame_blend = instance.frame_blend,
-			.brightness = instance.brightness,
-			.tint = instance.tint,
-			.turret_angle = instance.turret_angle,
-			.door_opening = instance.door_opening
-		};
+		visible.clear();
+		starts.assign(models.size() * model_layer_count + 1, 0);
+		for (uint32_t i = 0; i < view.instances.size(); i++)
+		{
+			const ModelInstance& instance = view.instances[i];
+			if (!is_wanted(instance)) continue;
+			visible.push_back(i);
+			starts[get_group(instance) + 1]++;
+		}
+		starts[0] = uint32_t(instances.size());
+		for (std::size_t i = 1; i < starts.size(); i++) starts[i] += starts[i - 1];
+		std::vector<uint32_t> next_instances = starts;
+		instances.resize(starts.back());
+		for (const uint32_t i : visible)
+		{
+			const ModelInstance& instance = view.instances[i];
+			const glm::mat4 rows = glm::transpose(instance.transform);
+			instances[next_instances[get_group(instance)]++] = GpuInstance{
+				.transform = {rows[0], rows[1], rows[2]},
+				.player_color = instance.player_color,
+				.frame = instance.frame,
+				.next_frame = instance.next_frame,
+				.frame_blend = instance.frame_blend,
+				.brightness = instance.brightness,
+				.tint = instance.tint,
+				.turret_angle = instance.turret_angle,
+				.door_opening = instance.door_opening
+			};
+		}
+	};
+	const auto add_visible = [&](const glm::mat4& view_projection, std::vector<uint32_t>& starts)
+	{
+		const std::array<glm::vec4, 6> planes = find_planes(view_projection);
+		add(starts, [&](const ModelInstance& instance)
+		{
+			const Model& model = models.at(instance.model_index);
+			return is_visible(planes, instance.transform, model.center, model.radius);
+		});
+	};
+	add_visible(view.view_projection, first_instances);
+	const std::vector<uint32_t> seen = visible;
+	if (light_view_projection) add_visible(*light_view_projection, first_shadows);
+	find_hidden_tiles(view, seen, extent);
+	if (hidden_tiles) add(first_outlined, [&](const ModelInstance& instance)
+	{
+		if (instance.layer != ModelLayer::Unit && instance.layer != ModelLayer::Building) return false;
+		const Model& model = models[instance.model_index];
+		const std::optional<TileArea> area = find_tiles(project(view.view_projection, instance.transform, model.center, model.radius), *hidden_tiles, extent);
+		if (!area) return false;
+		for (uint32_t row = area->first_row; row <= area->last_row; row++)
+		{
+			for (uint32_t column = area->first_column; column <= area->last_column; column++)
+			{
+				if (hidden_tiles->tiles[row * hidden_tiles->column_count + column]) return true;
+			}
+		}
+		return false;
+	});
+	if (!instances.empty()) memory_manager.get_buffer(instance_buffers[engine.get_current_frame()].handle).update_data(instances);
+}
+
+void ModelRenderer::find_hidden_tiles(const ModelView& view, std::span<const uint32_t> seen, vk::Extent2D extent)
+{
+	std::vector<Projection> buildings;
+	const auto project_instance = [&](const ModelInstance& instance) { return project(view.view_projection, instance.transform, models[instance.model_index].center, models[instance.model_index].radius); };
+	for (const uint32_t i : seen)
+	{
+		if (view.instances[i].layer == ModelLayer::Building) buildings.push_back(project_instance(view.instances[i]));
 	}
-	memory_manager.get_buffer(instance_buffers[engine.get_current_frame()].handle).update_data(instances);
+	for (const uint32_t i : seen)
+	{
+		if (view.instances[i].layer != ModelLayer::Unit) continue;
+		const Projection unit = project_instance(view.instances[i]);
+		const auto can_cover = [&](const Projection& building) { return building.closest < unit.farthest && glm::all(glm::lessThan(building.lower, unit.upper)) && glm::all(glm::lessThan(unit.lower, building.upper)); };
+		if (std::ranges::none_of(buildings, can_cover)) continue;
+		if (!hidden_tiles) hidden_tiles.emplace(extent);
+		const std::optional<TileArea> area = find_tiles(unit, *hidden_tiles, extent);
+		if (!area) continue;
+		for (uint32_t row = area->first_row; row <= area->last_row; row++)
+		{
+			for (uint32_t column = area->first_column; column <= area->last_column; column++) hidden_tiles->tiles[row * hidden_tiles->column_count + column] = true;
+		}
+	}
 }
 
 void ModelRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count) const
@@ -255,17 +408,12 @@ void ModelRenderer::draw_shadows(const vkte::Engine& engine, vkte::MemoryManager
 
 void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const ModelView& view, vkte::BufferHandle shadow_map, vk::SampleCountFlagBits sample_count, Pass pass) const
 {
-	if (first_instances.empty()) return;
+	const bool is_for_outlines = pass == Pass::Buildings || pass == Pass::HiddenUnits || pass == Pass::VisibleUnits;
+	const std::vector<uint32_t>& starts = pass == Pass::Shadows ? first_shadows : is_for_outlines ? first_outlined : first_instances;
+	if (starts.empty()) return;
 	const vkte::BufferHandle instance_buffer = instance_buffers[engine.get_current_frame()].handle;
 	const bool is_mask = pass == Pass::HiddenUnits || pass == Pass::VisibleUnits;
 	const bool has_only_depth = pass == Pass::Shadows || pass == Pass::Buildings;
-	const vkte::PipelineHandle used_pipeline = has_only_depth ? shadow_pipeline : is_mask ? mask_pipeline : pipeline;
-	engine.bind(cb, used_pipeline);
-	if (is_mask)
-	{
-		cb.setDepthWriteEnable(VK_FALSE);
-		cb.setDepthCompareOp(pass == Pass::HiddenUnits ? vk::CompareOp::eGreater : vk::CompareOp::eLessOrEqual);
-	}
 	// which layers of each model
 	std::size_t first_layer = 0;
 	std::size_t layer_count = 1;
@@ -279,37 +427,54 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 	case Pass::VisibleUnits: first_layer = std::size_t(ModelLayer::Unit); break;
 	}
 	const bool has_coverage = sample_count != vk::SampleCountFlagBits::e1;
-	set_sample_count(cb, sample_count, has_coverage);
-	for (std::size_t i = 0; i < models.size(); i++)
+	const auto draw_with = [&](vkte::PipelineHandle used_pipeline, const auto& is_wanted)
 	{
-		const Model& model = models[i];
-		const std::size_t first_group = i * model_layer_count + first_layer;
-		const uint32_t first_instance = first_instances[first_group];
-		const uint32_t instance_count = first_instances[first_group + layer_count] - first_instance;
-		if (instance_count == 0 || model.draws.empty() || (pass == Pass::Shadows && !model.casts_shadow)) continue;
-		cb.bindIndexBuffer(memory_manager.get_buffer(model.index_buffer).get(), 0, vk::IndexType::eUint32);
-		for (const Draw& draw : model.draws)
+		engine.bind(cb, used_pipeline);
+		if (is_mask)
 		{
-			const PushConstants push_constants{
-				.view_projection = view.view_projection,
-				.vertices_id = model.vertex_buffer.id,
-				.vertices_generation = model.vertex_buffer.generation,
-				.texture_id = draw.texture.id,
-				.texture_generation = draw.texture.generation,
-				.instances_id = instance_buffer.id,
-				.instances_generation = instance_buffer.generation,
-				.first_vertex = draw.first_vertex,
-				.vertex_count = draw.vertex_count,
-				.frame_count = draw.frame_count,
-				.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u) | (pass == Pass::Submerged ? 4u : 0u) | (pass == Pass::HiddenUnits ? 8u : 0u) | (draw.has_player_mask ? 16u : 0u),
-				.player_color = view.player_color,
-				.shadow_map_id = shadow_map.id,
-				.shadow_map_generation = shadow_map.generation,
-				.seconds = std::fmod(view.seconds, turn_period)
-			};
-			cb.pushConstants(engine.get_pipeline_layout(used_pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
-			cb.drawIndexed(draw.index_count, instance_count, draw.first_index, int32_t(draw.vertex_offset), first_instance);
+			cb.setDepthWriteEnable(VK_FALSE);
+			cb.setDepthCompareOp(pass == Pass::HiddenUnits ? vk::CompareOp::eGreater : vk::CompareOp::eLessOrEqual);
 		}
+		set_sample_count(cb, sample_count, has_coverage);
+		for (std::size_t i = 0; i < models.size(); i++)
+		{
+			const Model& model = models[i];
+			const std::size_t first_group = i * model_layer_count + first_layer;
+			const uint32_t first_instance = starts[first_group];
+			const uint32_t instance_count = starts[first_group + layer_count] - first_instance;
+			if (instance_count == 0 || std::ranges::none_of(model.draws, is_wanted) || (pass == Pass::Shadows && !model.casts_shadow)) continue;
+			cb.bindIndexBuffer(memory_manager.get_buffer(model.index_buffer).get(), 0, vk::IndexType::eUint32);
+			for (const Draw& draw : model.draws)
+			{
+				if (!is_wanted(draw)) continue;
+				const PushConstants push_constants{
+					.view_projection = view.view_projection,
+					.vertices_id = model.vertex_buffer.id,
+					.vertices_generation = model.vertex_buffer.generation,
+					.texture_id = draw.texture.id,
+					.texture_generation = draw.texture.generation,
+					.instances_id = instance_buffer.id,
+					.instances_generation = instance_buffer.generation,
+					.first_vertex = draw.first_vertex,
+					.vertex_count = draw.vertex_count,
+					.frame_count = draw.frame_count,
+					.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u) | (pass == Pass::Submerged ? 4u : 0u) | (pass == Pass::HiddenUnits ? 8u : 0u) | (draw.has_player_mask ? 16u : 0u),
+					.player_color = view.player_color,
+					.shadow_map_id = shadow_map.id,
+					.shadow_map_generation = shadow_map.generation,
+					.seconds = std::fmod(view.seconds, turn_period)
+				};
+				cb.pushConstants(engine.get_pipeline_layout(used_pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
+				cb.drawIndexed(draw.index_count, instance_count, draw.first_index, int32_t(draw.vertex_offset), first_instance);
+			}
+		}
+	};
+	// The opaque ones come first, as they cover most of the others.
+	if (is_mask) draw_with(mask_pipeline, [](const Draw&) { return true; });
+	else
+	{
+		draw_with(has_only_depth ? opaque_shadow_pipeline : opaque_pipeline, [](const Draw& draw) { return draw.is_opaque; });
+		draw_with(has_only_depth ? shadow_pipeline : pipeline, [](const Draw& draw) { return !draw.is_opaque; });
 	}
 }
 
@@ -343,6 +508,13 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 		else if (turret) geometry.vertices.push_back(*turret);
 		else geometry.vertices.push_back({.position = to_array(glm::vec3(transforms[0][3])), .normal = to_array(axis / std::max(glm::length(axis), 1e-6f)), .texture_coordinates = {get_turn_speed(part.name), 0.0f}});
 		const uint32_t first_vertex = uint32_t(geometry.vertices.size());
+		struct Reach
+		{
+			glm::vec3 center;
+			glm::vec3 extent;
+		};
+		const bool moves = part.name == "gate" || turret || get_turn_speed(part.name) != 0.0f;
+		const glm::vec3 pivot = part.name == "gate" ? glm::vec3(0.0f) : turret ? glm::make_vec3(turret->position.data()) : glm::vec3(transforms[0][3]);
 		for (std::size_t i = 0; i < part.frames.size(); i++)
 		{
 			const glm::mat3 rotation(transforms[i]);
@@ -351,6 +523,11 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 				vertex.position = to_array(glm::vec3(transforms[i] * glm::vec4(glm::make_vec3(vertex.position.data()), 1.0f)));
 				vertex.normal = to_array(rotation * glm::make_vec3(vertex.normal.data()));
 				geometry.vertices.push_back(vertex);
+				const glm::vec3 position = glm::make_vec3(vertex.position.data());
+				// what turns can be anywhere around its axis
+				const Reach reach = moves ? Reach{.center = pivot, .extent = glm::vec3(glm::length(position - pivot))} : Reach{.center = position, .extent = glm::vec3(0.0f)};
+				geometry.lower = glm::min(geometry.lower, reach.center - reach.extent);
+				geometry.upper = glm::max(geometry.upper, reach.center + reach.extent);
 			}
 		}
 		for (const formats::CemMaterial& material : part.materials)
@@ -366,7 +543,8 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 				.frame_count = uint32_t(part.frames.size()),
 				.texture = model.textures.empty() ? fallback_texture : model.textures[material.texture_index % model.textures.size()], // some refer to more than there are
 				.has_player_color = material.name == player_color_material,
-				.has_player_mask = material.name == player_mask_material
+				.has_player_mask = material.name == player_mask_material,
+				.is_opaque = model.textures.empty() || model.lowest_opacities[material.texture_index % model.textures.size()] >= (material.name == player_mask_material ? opaque_masked_alpha : opaque_alpha)
 			});
 		}
 	}

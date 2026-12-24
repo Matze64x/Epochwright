@@ -102,9 +102,17 @@ namespace model
 	{
 		const vkte.RWBuffer<Vertex> vertices = vkte.get_buffer<Vertex>(constants.vertices);
 		const Vertex current = vertices[constants.first_vertex + instance.frame % constants.frame_count * constants.vertex_count + vertex_index];
-		const Vertex next = vertices[constants.first_vertex + instance.next_frame % constants.frame_count * constants.vertex_count + vertex_index];
-		float3 local_position = lerp(current.position, next.position, instance.frame_blend);
-		float3 normal = lerp(current.normal, next.normal, instance.frame_blend);
+		float3 local_position = current.position;
+		float3 normal = current.normal;
+		float2 uv = current.uv;
+		// most things stand still
+		if (constants.frame_count > 1 && instance.frame_blend > 0.0)
+		{
+			const Vertex next = vertices[constants.first_vertex + instance.next_frame % constants.frame_count * constants.vertex_count + vertex_index];
+			local_position = lerp(local_position, next.position, instance.frame_blend);
+			normal = lerp(normal, next.normal, instance.frame_blend);
+			uv = lerp(uv, next.uv, instance.frame_blend);
+		}
 		// a point on the axis, its direction, and the radians per second or whether it is a part of a turret (1) or a door (-1).
 		// That of a door has how far it is moved back while it is closed and open, and from where on it can't be seen in its tower.
 		const Vertex axis = vertices[constants.first_vertex - 1];
@@ -119,7 +127,7 @@ namespace model
 		PlacedVertex vertex;
 		vertex.position = float3(dot(instance.transform[0], position), dot(instance.transform[1], position), dot(instance.transform[2], position));
 		vertex.normal = float3(dot(instance.transform[0].xyz, normal), dot(instance.transform[1].xyz, normal), dot(instance.transform[2].xyz, normal));
-		vertex.uv = lerp(current.uv, next.uv, instance.frame_blend);
+		vertex.uv = uv;
 		return vertex;
 	}
 }

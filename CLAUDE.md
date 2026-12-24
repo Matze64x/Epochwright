@@ -111,6 +111,8 @@ To see how the computer plays without watching, let it play against itself; the 
 ./build/release/src/app/epochwright --simulate 1800 --map skirmish:1,0,70,2,0,0,1,1
 ```
 
+To look at a late game, record one with `--simulate <seconds> --record <file>` and go on with it in a window with `--continue <file>` and the same `--map`.
+
 To try multiplayer out on one machine, start one with `--host --local --map skirmish:...` (with open places) and others with `--join 127.0.0.1`. With
 `--simulate` they play without a window and print the hash of the game, which has to be the same for all. Without `--local`, Windows asks about the firewall.
 

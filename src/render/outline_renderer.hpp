@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include "render/tile_grid.hpp"
 #include "vkte/component.hpp"
 #include "vkte/resource_handles.hpp"
 #include "vulkan/vulkan.hpp"
@@ -25,7 +26,8 @@ public:
 	void resize(vkte::MemoryManager& memory_manager, vk::Extent2D new_extent);
 	// draw_obstacles only writes the depth, draw_units compares with it
 	void draw_mask(vkte::MemoryManager& memory_manager, vk::CommandBuffer cb, const std::function<void()>& draw_obstacles, const std::function<void()>& draw_units) const;
-	void draw(const vkte::Engine& engine, vk::CommandBuffer cb) const;
+	// only in the tiles where something can be hidden, by row
+	void draw(const vkte::Engine& engine, vk::CommandBuffer cb, const TileGrid& tiles) const;
 
 private:
 	vkte::PipelineHandle pipeline;

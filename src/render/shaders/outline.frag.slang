@@ -1,16 +1,8 @@
 import vkte;
-
-struct PushConstants
-{
-	// The color of the player whose unit is in a pixel. Alpha is 1 where something is in front of the unit, 0.5 where it can be seen.
-	vkte.ImageHandle mask;
-	int2 size;
-	// of the line, in pixels
-	float width;
-};
+import outline_common;
 
 [[vk::push_constant]]
-ConstantBuffer<PushConstants, ScalarDataLayout> pc;
+ConstantBuffer<outline.PushConstants, ScalarDataLayout> pc;
 
 static const float hidden_threshold = 0.75;
 static const float fill_opacity = 0.22;
@@ -35,6 +27,13 @@ float4 main(float4 position : SV_Position) : SV_Target0
 	if (center.a > 0.0) discard;
 	const float edge = pc.width + edge_width;
 	const int reach = int(ceil(edge));
+	// most pixels have nothing hidden around them, which four pixels at a time tell faster
+	bool has_hidden = false;
+	for (int y = -reach; y <= reach; y += 2)
+	{
+		for (int x = -reach; x <= reach; x += 2) has_hidden |= any(vkte.get_texture(pc.mask).GatherAlpha((float2(pixel + int2(x, y)) + 1.0) / float2(pc.size)) > hidden_threshold);
+	}
+	if (!has_hidden) discard;
 	float closest = edge + 0.5;
 	float3 color = float3(0.0);
 	for (int y = -reach; y <= reach; y++)

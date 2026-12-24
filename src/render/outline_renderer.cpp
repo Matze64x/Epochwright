@@ -26,8 +26,10 @@ struct PushConstants
 	uint32_t mask_generation;
 	glm::ivec2 size;
 	float width;
+	uint32_t tile_size;
+	uint32_t column_count;
 };
-static_assert(sizeof(PushConstants) == 20);
+static_assert(sizeof(PushConstants) == 28);
 } // namespace
 
 void OutlineRenderer::declare_resources(vkte::ResourceDeclarations& declarations, vkte::MemoryManager&, const vkte::FrameSettings& frame_settings)
@@ -149,17 +151,29 @@ void OutlineRenderer::draw_mask(vkte::MemoryManager& memory_manager, vk::Command
 	});
 }
 
-void OutlineRenderer::draw(const vkte::Engine& engine, vk::CommandBuffer cb) const
+void OutlineRenderer::draw(const vkte::Engine& engine, vk::CommandBuffer cb, const TileGrid& tiles) const
 {
 	const PushConstants push_constants{
 		.mask_id = mask.id,
 		.mask_generation = mask.generation,
 		.size = {int(extent.width), int(extent.height)},
-		.width = std::max(line_width * float(extent.height) / usual_height, 1.0f)
+		.width = std::max(line_width * float(extent.height) / usual_height, 1.0f),
+		.tile_size = TileGrid::tile_size,
+		.column_count = tiles.column_count
 	};
 	engine.bind(cb, pipeline);
 	cb.setDepthTestEnable(VK_FALSE);
 	cb.pushConstants(engine.get_pipeline_layout(pipeline), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 0, sizeof(PushConstants), &push_constants);
-	cb.draw(3, 1, 0, 0);
+	for (uint32_t row = 0; row < tiles.row_count; row++)
+	{
+		uint32_t column = 0;
+		while (column < tiles.column_count)
+		{
+			const uint32_t first = column;
+			while (column < tiles.column_count && tiles.tiles[row * tiles.column_count + column]) column++;
+			if (column > first) cb.draw(6, column - first, 0, row * tiles.column_count + first);
+			else column++;
+		}
+	}
 }
 } // namespace render

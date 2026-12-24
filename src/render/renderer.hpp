@@ -80,6 +80,8 @@ public:
 	// whether there are at most as many frames as the display shows
 	void set_frame_limit(bool is_limited);
 	std::string get_gpu_name() const;
+	// a part of the processor, which is much slower than a graphics card
+	bool has_integrated_gpu() const;
 	vk::Extent2D get_resolution();
 
 private:

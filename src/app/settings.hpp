@@ -67,6 +67,8 @@ struct Settings
 	std::string player_name = "Player";
 	std::string host_address;
 	GraphicsSettings graphics;
+	// whether they were ever saved, or are only our defaults
+	bool has_own_graphics = false;
 	KeyMap keys = get_usual_keys();
 	// how groups go and stand
 	sim::Formation formation{.keeps_pace = true};

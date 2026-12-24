@@ -117,4 +117,6 @@ NifModel read_nif_model(std::span<const std::byte> data);
 std::vector<NifAnimation> read_nif_animations(std::span<const std::byte> data);
 // Textures are NIF files with nothing but an image, starting with the largest mip level. Every level has one image.
 SstTexture read_nif_texture(std::span<const std::byte> data);
+// the largest mip level of a texture in a player's color, which is a file with only the parts that change
+PixelImage read_patched_nif_texture(std::span<const std::byte> data, std::span<const std::byte> patch);
 } // namespace formats

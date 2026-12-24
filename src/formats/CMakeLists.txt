@@ -32,6 +32,8 @@ add_library(formats STATIC
 	damage_tables.hpp
 	dcl.cpp
 	dcl.hpp
+	ddf.cpp
+	ddf.hpp
 	effect_tables.cpp
 	effect_tables.hpp
 	error.hpp

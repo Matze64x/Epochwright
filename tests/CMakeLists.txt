@@ -17,6 +17,7 @@ add_executable(formats_tests
 	formats/color_table_tests.cpp
 	formats/damage_tables_tests.cpp
 	formats/dcl_tests.cpp
+	formats/ddf_tests.cpp
 	formats/effect_table_tests.cpp
 	formats/effect_tables_tests.cpp
 	formats/graphics_table_tests.cpp

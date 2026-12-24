@@ -204,6 +204,21 @@ std::vector<std::byte> make_animation()
 	return make_file({{"NiControllerSequence", sequence}, {"NiTextKeyExtraData", events}, {"NiKeyframeController", controller}, {"NiKeyframeData", keyframes}});
 }
 
+// replaces the first level's only block with a white one
+std::vector<std::byte> make_patch(std::size_t block = 0)
+{
+	std::vector<std::byte> pixels;
+	append_u32(pixels, 2);
+	for (int i = 0; i < 9; i++) append_u32(pixels, 0);
+	append_u32(pixels, 1);
+	append_u32(pixels, 1);
+	for (const std::size_t value : {36, 1, 0, 36}) append_u32(pixels, value);
+	for (const std::size_t value : {std::size_t(3), block, std::size_t(1), none, std::size_t(0), none, std::size_t(0)}) append_u32(pixels, value);
+	append_u32(pixels, 0xffffffff);
+	append_u32(pixels, 0);
+	return make_file({{"NiPixelData", pixels}});
+}
+
 std::vector<std::byte> make_texture()
 {
 	std::vector<std::byte> pixels;
@@ -322,6 +337,12 @@ TEST_CASE("a NIF texture unpacks its blocks")
 	CHECK(get_pixel(small_image, 0) == std::array<uint32_t, 4>{0, 0, 170, 255});
 	CHECK(get_pixel(small_image, 1) == std::array<uint32_t, 4>{0, 0, 85, 255});
 	CHECK_THROWS_AS(formats::read_nif_texture(make_model()), formats::FormatError);
+
+	const formats::PixelImage patched = formats::read_patched_nif_texture(make_texture(), make_patch());
+	CHECK(patched.width == 4);
+	CHECK(get_pixel(patched, 0) == std::array<uint32_t, 4>{255, 255, 255, 255});
+	CHECK_THROWS_AS(formats::read_patched_nif_texture(make_texture(), make_patch(1)), formats::FormatError);
+	CHECK_THROWS_AS(formats::read_patched_nif_texture(make_texture(), make_texture()), formats::FormatError);
 }
 
 // mostly for the sanitizers: whatever the damage, only a FormatError may come out
@@ -342,9 +363,10 @@ TEST_CASE("damaged NIF files are read or rejected, but nothing else happens")
 		attempt(formats::read_nif_model);
 		attempt(formats::read_nif_animations);
 		attempt(formats::read_nif_texture);
+		attempt([](std::span<const std::byte> patch) { formats::read_patched_nif_texture(make_texture(), patch); });
 	};
 	std::mt19937 random(1);
-	for (const std::vector<std::byte>& valid : {make_model(), make_animation(), make_texture()})
+	for (const std::vector<std::byte>& valid : {make_model(), make_animation(), make_texture(), make_patch()})
 	{
 		for (std::size_t size = 0; size < valid.size(); size++) CHECK_NOTHROW(check(std::span(valid).first(size)));
 		for (int i = 0; i < 10000; i++)

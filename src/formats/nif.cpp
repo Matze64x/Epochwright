@@ -20,6 +20,9 @@ constexpr uint32_t version_10_1 = 0x0a010000;
 constexpr uint32_t version_10_2 = 0x0a020000;
 constexpr std::size_t max_version_text_byte_size = 64;
 constexpr uint32_t max_texture_size = 4096;
+// of a texture's patch, and what ends a mip level there
+constexpr uint32_t patch_format = 2;
+constexpr uint32_t patch_level_end = 0xffffffff;
 constexpr uint16_t hidden_flag = 1;
 constexpr uint16_t blended_flag = 1;
 constexpr uint16_t tested_flag = 1 << 9;
@@ -40,6 +43,22 @@ enum class Interpolation : uint32_t
 	// a rotation around each of the axes
 	Axes = 4,
 	Constant = 5
+};
+
+struct StoredImage
+{
+	struct Level
+	{
+		uint32_t width;
+		uint32_t height;
+		uint32_t offset;
+	};
+
+	uint32_t format = 0;
+	uint32_t bit_count = 0;
+	uint32_t pixel_byte_size = 0;
+	std::vector<Level> levels;
+	std::vector<std::byte> bytes;
 };
 
 // What can be in a file. Every kind of block only uses some of it.
@@ -66,7 +85,7 @@ struct Block
 	};
 	std::vector<ControlledNode> controlled_nodes;
 	std::vector<NifAnimation::Event> events;
-	SstTexture texture;
+	StoredImage image;
 };
 
 class BlockReader
@@ -451,39 +470,45 @@ void read_texture_source(BlockReader& reader, Block& block)
 
 void read_pixels(BlockReader& reader, Block& block)
 {
-	const uint32_t format = reader.read_u32();
+	StoredImage& image = block.image;
+	image.format = reader.read_u32();
 	// which bits are which color
 	reader.skip(16);
-	const uint32_t bit_count = reader.read_u32();
+	image.bit_count = reader.read_u32();
 	reader.skip(16);
 	const uint32_t level_count = reader.read_count(3 * sizeof(uint32_t));
-	const uint32_t pixel_byte_size = reader.read_u32();
-	struct Level
+	image.pixel_byte_size = reader.read_u32();
+	for (uint32_t i = 0; i < level_count; i++)
 	{
-		uint32_t width;
-		uint32_t height;
-		uint32_t offset;
-	};
-	std::vector<Level> levels(level_count);
-	for (Level& level : levels) level = Level{reader.read_u32(), reader.read_u32(), reader.read_u32()};
-	const std::span<const std::byte> pixels = reader.read_bytes(reader.read_u32());
-	for (const Level& level : levels)
-	{
-		if (level.width == 0 || level.height == 0 || level.width > max_texture_size || level.height > max_texture_size) throw FormatError(std::format("The texture has an invalid size of {}x{}", level.width, level.height));
-		if (level.offset > pixels.size()) throw FormatError("The texture has an image that starts after its end");
-		const std::span<const std::byte> stored = pixels.subspan(level.offset);
-		PixelImage image;
-		if (format == 4 || format == 5) image = unpack_blocks(stored, level.width, level.height, format == 4 ? BlockCompression::Dxt1 : BlockCompression::Dxt3);
-		else if (format <= 1 && pixel_byte_size == format + 3 && bit_count == pixel_byte_size * 8)
-		{
-			const std::size_t pixel_count = std::size_t(level.width) * level.height;
-			if (stored.size() / pixel_byte_size < pixel_count) throw FormatError("The texture has too few pixels");
-			image = PixelImage{.width = level.width, .height = level.height, .has_alpha = format == 1, .pixels = std::vector<std::byte>(pixel_count * 4, std::byte(0xff))};
-			for (std::size_t i = 0; i < pixel_count; i++) std::ranges::copy(stored.subspan(i * pixel_byte_size, pixel_byte_size), image.pixels.begin() + std::ptrdiff_t(i * 4));
-		}
-		else throw FormatError(std::format("The texture has the unknown pixel format {}", format));
-		block.texture.levels.push_back({std::move(image)});
+		StoredImage::Level level{};
+		level.width = reader.read_u32();
+		level.height = reader.read_u32();
+		level.offset = reader.read_u32();
+		image.levels.push_back(level);
 	}
+	const std::span<const std::byte> bytes = reader.read_bytes(reader.read_u32());
+	image.bytes.assign(bytes.begin(), bytes.end());
+}
+
+std::optional<BlockCompression> get_compression(const StoredImage& image)
+{
+	if (image.format == 4) return BlockCompression::Dxt1;
+	if (image.format == 5) return BlockCompression::Dxt3;
+	return std::nullopt;
+}
+
+PixelImage unpack_level(const StoredImage& image, const StoredImage::Level& level)
+{
+	if (level.width == 0 || level.height == 0 || level.width > max_texture_size || level.height > max_texture_size) throw FormatError(std::format("The texture has an invalid size of {}x{}", level.width, level.height));
+	if (level.offset > image.bytes.size()) throw FormatError("The texture has an image that starts after its end");
+	const std::span<const std::byte> stored = std::span(image.bytes).subspan(level.offset);
+	if (const std::optional<BlockCompression> compression = get_compression(image)) return unpack_blocks(stored, level.width, level.height, *compression);
+	if (image.format > 1 || image.pixel_byte_size != image.format + 3 || image.bit_count != image.pixel_byte_size * 8) throw FormatError(std::format("The texture has the unknown pixel format {}", image.format));
+	const std::size_t pixel_count = std::size_t(level.width) * level.height;
+	if (stored.size() / image.pixel_byte_size < pixel_count) throw FormatError("The texture has too few pixels");
+	PixelImage pixels{.width = level.width, .height = level.height, .has_alpha = image.format == 1, .pixels = std::vector<std::byte>(pixel_count * 4, std::byte(0xff))};
+	for (std::size_t i = 0; i < pixel_count; i++) std::ranges::copy(stored.subspan(i * image.pixel_byte_size, image.pixel_byte_size), pixels.pixels.begin() + std::ptrdiff_t(i * 4));
+	return pixels;
 }
 
 // what all that changes something over time have in common
@@ -865,6 +890,14 @@ private:
 		}
 	}
 };
+
+StoredImage read_image(std::span<const std::byte> data)
+{
+	File file = read_file(data);
+	if (file.blocks.size() != 1 || file.blocks[0].type != "NiPixelData") throw FormatError("The NIF file isn't a texture");
+	if (file.blocks[0].image.levels.empty()) throw FormatError("The texture has no images");
+	return std::move(file.blocks[0].image);
+}
 } // namespace
 
 NifModel read_nif_model(std::span<const std::byte> data)
@@ -909,9 +942,37 @@ std::vector<NifAnimation> read_nif_animations(std::span<const std::byte> data)
 
 SstTexture read_nif_texture(std::span<const std::byte> data)
 {
-	File file = read_file(data);
-	if (file.blocks.size() != 1 || file.blocks[0].type != "NiPixelData") throw FormatError("The NIF file isn't a texture");
-	if (file.blocks[0].texture.levels.empty()) throw FormatError("The texture has no images");
-	return std::move(file.blocks[0].texture);
+	const StoredImage image = read_image(data);
+	SstTexture texture;
+	for (const StoredImage::Level& level : image.levels) texture.levels.push_back({unpack_level(image, level)});
+	return texture;
+}
+
+PixelImage read_patched_nif_texture(std::span<const std::byte> data, std::span<const std::byte> patch)
+{
+	StoredImage image = read_image(data);
+	const std::optional<BlockCompression> compression = get_compression(image);
+	if (!compression) throw FormatError("The texture can't have a patch");
+	const std::size_t block_byte_size = get_block_byte_size(*compression);
+	const StoredImage patch_image = read_image(patch);
+	if (patch_image.format != patch_format) throw FormatError("The data is not a patch of a texture");
+	ByteReader runs(patch_image.bytes);
+	const uint32_t run_count = runs.read_u32();
+	if (run_count > runs.get_remaining() / (2 * sizeof(uint32_t))) throw FormatError("The patch has too little data for its runs");
+	ByteReader blocks(std::span(patch_image.bytes).subspan(sizeof(uint32_t) + std::size_t(run_count) * 2 * sizeof(uint32_t)));
+	const StoredImage::Level& level = image.levels[0];
+	if (level.offset > image.bytes.size()) throw FormatError("The texture has an image that starts after its end");
+	const std::span<std::byte> target = std::span(image.bytes).subspan(level.offset);
+	const std::size_t block_count = std::min(target.size() / block_byte_size, get_block_count(level.width, level.height));
+	for (uint32_t i = 0; i < run_count; i++)
+	{
+		const uint32_t first = runs.read_u32();
+		const uint32_t count = runs.read_u32();
+		// what follows is for smaller mip levels
+		if (first == patch_level_end) break;
+		if (first > block_count || count > block_count - first) throw FormatError("The patch has blocks that the texture doesn't have");
+		std::ranges::copy(blocks.read_bytes(count * block_byte_size), target.begin() + std::ptrdiff_t(first * block_byte_size));
+	}
+	return unpack_level(image, level);
 }
 } // namespace formats

@@ -19,6 +19,7 @@
 #include "formats/cem.hpp"
 #include "formats/civilization_tables.hpp"
 #include "formats/damage_tables.hpp"
+#include "formats/ddf.hpp"
 #include "formats/effect_tables.hpp"
 #include "formats/game_version.hpp"
 #include "formats/graphics_table.hpp"
@@ -118,6 +119,7 @@ void parse(std::string_view name, std::span<const std::byte> data, formats::Game
 	else if (name.ends_with("/dbeffects.dat")) formats::read_effect_table(data, version);
 	else if (name.ends_with("/dbterrain.dat")) formats::read_terrain_table(data);
 	else if (name.ends_with(".nifcache") || name.ends_with(".nif")) formats::read_nif_model(data);
+	else if (name.ends_with(".ddf")) formats::read_ddf(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
 	else if (name.ends_with(".kf")) formats::read_nif_animations(data);
 	else if (name.ends_with(".texcache")) formats::read_nif_texture(data);
 }

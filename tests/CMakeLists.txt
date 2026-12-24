@@ -60,6 +60,7 @@ add_executable(sim_tests
 	sim/upgrade_tests.cpp
 	sim/test_map.cpp
 	sim/test_map.hpp
+	sim/way_tests.cpp
 	sim/world_tests.cpp
 )
 target_include_directories(sim_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

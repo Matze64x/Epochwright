@@ -107,12 +107,13 @@ void World::execute(const BuildCommand& command)
 	const uint32_t type_index = *get_created_type(command.player, tech);
 	const EntityType& type = rules.types[type_index];
 	const Vec2 position = align_building(type, clamp_to_map(grid, command.position));
-	if (!grid.find_cell(position) || !(type.is_gate ? can_build_gate(command.player, type, position, command.direction) : can_build_at(type, position, command.direction))) return;
+	if (!grid.find_cell(position) || !(type.is_gate ? can_build_gate(command.player, type, position, command.direction) : can_build_at(type, position, command.direction) || can_replace_wall(command.player, type, position))) return;
 	if (check_territory(command.player, type, position) != TerritoryCheck::Allowed) return;
 	std::vector<EntityId> workers = select_entities(command.player, command.entities);
 	std::erase_if(workers, [&](EntityId id) { return !get_type(entities[id]).is_worker || !is_available(command.player, command.tech, entities[id].type) || !can_reach(entities[id], position, rules.types[type_index].size); });
 	if (workers.empty()) return;
 	pay(command.player, get_costs(command.player, tech));
+	if (type.replaces_walls) clear_wall(command.player, position);
 	const EntityId id = type.is_gate ? add_gate(type_index, command.player, position, command.direction) : add_entity(type_index, command.player, position, get_building_facing(command.direction));
 	entities[id].total_ticks_to_build = std::max(get_ticks(command.player, tech), 1u);
 	entities[id].ticks_to_build = entities[id].total_ticks_to_build;

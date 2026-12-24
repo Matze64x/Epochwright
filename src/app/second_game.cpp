@@ -37,7 +37,7 @@ struct Scale
 };
 constexpr float building_scale = 0.036f;
 constexpr std::string_view wall_scale_name = "kScaleWall";
-constexpr std::array scales{Scale{"kScaleBuilding", building_scale}, Scale{"kScaleTree", building_scale}, Scale{wall_scale_name, building_scale}, Scale{"kScaleUnit", 0.08f}, Scale{"kScaleMountedUnit", 0.07f}, Scale{"kScaleLandAnimal", 0.06f}, Scale{"kScaleVehicle", 0.05f}};
+constexpr std::array scales{Scale{"kScaleBuilding", building_scale}, Scale{"kScaleTree", building_scale}, Scale{wall_scale_name, 0.0283f}, Scale{"kScaleUnit", 0.08f}, Scale{"kScaleMountedUnit", 0.07f}, Scale{"kScaleLandAnimal", 0.06f}, Scale{"kScaleVehicle", 0.05f}};
 // deeper than anything in the tables, but ends if something is based on itself
 constexpr int max_ancestor_count = 16;
 // of the two player colors from which the others follow, as in db/UI/dbcolor.csv

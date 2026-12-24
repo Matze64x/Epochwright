@@ -354,6 +354,8 @@ struct EntityType
 	bool is_house = false;
 	// owns the territory that it is in, if the map has any
 	bool claims_territory = false;
+	// can take the place of a wall of its player, such as a tower in it
+	bool replaces_walls = false;
 	// A gate takes up four of its cells: a tower at each end and a passage between them for friends, unless it is locked.
 	bool is_gate = false;
 	// can become a part of a gate

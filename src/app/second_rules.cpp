@@ -32,6 +32,7 @@ constexpr std::string_view color_table = "db/UI/dbcolor.csv";
 constexpr std::string_view player_color_prefix = "playerColor_";
 constexpr std::string_view city_center = "CityCenter";
 constexpr std::string_view citizen = "Citizen";
+constexpr std::string_view wall_tower = "Wall_Tower";
 constexpr uint32_t epoch_count = 15;
 constexpr uint32_t last_epoch = epoch_count - 1;
 // far from those that the program knows from the first game
@@ -514,6 +515,12 @@ private:
 		type.converts = is_a("Priest");
 		type.is_house = is_a("House");
 		type.claims_territory = is_a(city_center);
+		type.is_wall = formats::is_same_name(name, "Wall") || formats::is_same_name(name, "Palisade");
+		type.is_gate = formats::is_same_name(name, "Wall_Gate") || formats::is_same_name(name, "Palisade_Gate");
+		type.replaces_walls = formats::is_same_name(name, wall_tower);
+		// it takes up four of its cells, through which friends can walk
+		if (type.is_gate) type.is_obstacle = false;
+		if (type.is_wall || type.is_gate || type.replaces_walls) type.size = object.tile_count = 1;
 		type.is_market = is_a("Market");
 		type.is_wonder = is_a("Wonder");
 		type.improvement = (type.damage > 0 && is_mobile) || type.is_worker ? std::optional(0u) : std::nullopt;
@@ -563,17 +570,30 @@ private:
 		data.objects.push_back(std::move(object));
 	}
 
+	const formats::DdfValue* find_tower_attack(uint32_t epoch) const
+	{
+		const formats::DdfObject* const upgrade = tables.find_object("UpgradeAbilities", std::format("WallTowerAbilitiesEpoch{}", epoch + 1));
+		const formats::DdfValue* const abilities = upgrade ? upgrade->value.find("UpgradedAbilities") : nullptr;
+		if (!abilities) return nullptr;
+		const auto attack = std::ranges::find_if(abilities->items, [](const formats::DdfValue& ability) { return formats::is_same_name(ability.text, "Attack"); });
+		return attack == abilities->items.end() ? nullptr : &*attack;
+	}
+
 	void add_attack(const Version& version, sim::EntityType& type, formats::ObjectEntry& object)
 	{
-		const formats::DdfValue* const attack = tables.find_ability(version.type, "Attack");
+		const formats::DdfValue* attack = tables.find_ability(version.type, "Attack");
+		// only these don't have it in the table of versions
+		const formats::DdfValue* const tower_attack = formats::is_same_name(version.type, wall_tower) ? find_tower_attack(version.epoch) : nullptr;
+		if (tower_attack) attack = tower_attack;
+		const bool has_row = version.row && !tower_attack;
 		const auto get = [&](std::string_view value) { return attack ? get_number(attack->find(value)) : 0.0f; };
-		type.damage = version.damage.value_or(uint32_t(get("damage")));
+		type.damage = tower_attack ? uint32_t(get("damage")) : version.damage.value_or(uint32_t(get("damage")));
 		// buildings that only defend themselves after some research would shoot from the start
 		const formats::DdfValue* const latent = attack ? attack->find("latent") : nullptr;
 		if (latent || tables.is_a(version.type, "LandAnimal")) type.damage = 0;
 		if (type.damage == 0) return;
-		const float range = std::max(version.row ? parse_number(version.get(VersionColumn::Range)) : get("range"), 0.3f);
-		const float reload = std::max(version.row ? parse_number(version.get(VersionColumn::Reload)) : get("reloadTime"), 0.1f);
+		const float range = std::max(has_row ? parse_number(version.get(VersionColumn::Range)) : get("range"), 0.3f);
+		const float reload = std::max(has_row ? parse_number(version.get(VersionColumn::Reload)) : get("reloadTime"), 0.1f);
 		type.attack_range = to_fixed(range);
 		type.ticks_between_attacks = std::max(to_ticks(reload), 1u);
 		type.splash_radius = to_fixed(get("areaDamageRadius"));
@@ -650,8 +670,8 @@ private:
 		const std::string& name = objects[type].type;
 		constexpr std::array<std::string_view, 9> unwanted{"Road", "Road_Elbow", "Bridge", "Outpost2", "Missile_Silo", "UraniumMine", "OilRig", "TradeCart", "ObservationBalloon"};
 		if (std::ranges::any_of(unwanted, [&](std::string_view other) { return formats::is_same_name(name, other); })) return false;
-		// walls need their own way to be built
-		if (name.starts_with("Wall") || name.starts_with("Palisade")) return false;
+		// parts of walls that aren't built on their own
+		if (name.ends_with("_Connector") || name.ends_with("_Fragment")) return false;
 		if (!data.objects[type].graphics_index && !name.starts_with("Farm")) return false;
 		const sim::EntityType& rule = rules.types[type];
 		return rule.is_building || rule.is_worker || rule.damage > 0 || rule.converts || rule.capacity > 0 || rule.hangar_capacity > 0 || !rule.auras.empty();

@@ -1417,7 +1417,7 @@ std::string Hud::find_type_picture(uint32_t type, uint32_t epoch) const
 std::string Hud::find_picture(std::optional<uint32_t> type, uint32_t epoch, std::optional<uint32_t> usual_button) const
 {
 	// gates have the button of the wall
-	if (type && rules.rules.types[*type].is_gate) return "textures/but_gate";
+	if (type && rules.rules.types[*type].is_gate && !ui.get_data().second_game) return "textures/but_gate";
 	// its own button has no picture
 	if (type && rules.rules.types[*type].ticks_per_food > 0) return "textures/but_farm_15t";
 	const std::vector<formats::ButtonEntry>& buttons = ui.get_data().buttons;

@@ -55,7 +55,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   for those of Empire Earth II (`second_game`, whose `nif_converter` turns bones into poses for the renderer), and with
   `--map <part of a name>` its maps (`second_map_viewer`).
   Empire Earth II is played with the same views: `second_rules` turns its tables into a `GameData` and `GameRules` of our kind, `second_match` its maps into scenarios,
-  `second_terrain` makes the ground, and `second_pictures` knows which of its pictures replaces one of the first game's. What only one of the games has is asked with
+  `second_terrain` makes the ground, `GameView::make_second_wall` puts its walls together from pillars and segments, and `second_pictures` knows which of its pictures replaces one of the first game's. What only one of the games has is asked with
   `GameData::second_game`. `--second-game <directory>` alone shows its menu, `--map "second:<name of the map>:<numbers of a skirmish>"` starts a skirmish, also with `--simulate`.
   `game_chooser` asks which game to play if the second one is found as well; scripts only get it with `--choose-game`. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its

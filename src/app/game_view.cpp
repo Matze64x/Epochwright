@@ -59,6 +59,8 @@ constexpr uint64_t ticks_between_fog_updates = 5;
 constexpr float building_ring_size = 0.6f;
 // how much of a building is there at the start of its construction
 constexpr float min_built_height = 0.15f;
+// of what can't be built where the mouse is
+constexpr glm::vec3 bad_place_tint(1.6f, 0.3f, 0.25f);
 
 float to_float(sim::Fixed value)
 {
@@ -754,7 +756,9 @@ std::optional<sim::Vec2> GameView::find_building_place() const
 
 bool GameView::is_placing_wall() const
 {
-	return building_tech && ui.get_data().objects[*rules.rules.techs[*building_tech].type].name.contains("Wall");
+	if (!building_tech) return false;
+	const uint32_t type = *rules.rules.techs[*building_tech].type;
+	return ui.get_data().second_game ? rules.rules.types[type].is_wall : ui.get_data().objects[type].name.contains("Wall");
 }
 
 bool GameView::is_placing_gate() const
@@ -847,7 +851,7 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 		const std::string key = keys.get_name(KeyAction::TurnGate);
 		return "There is no room for it" + (key.empty() ? "" : ". " + key + " turns it.");
 	}
-	if (!type.is_gate && !world.can_build_at(type, place, building_direction)) return type.medium == sim::Medium::Water ? is_space ? "It has to be in space, next to a planet" : "It has to be in the water, next to the coast" : "There is no room for it";
+	if (!type.is_gate && !world.can_build_at(type, place, building_direction) && !world.can_replace_wall(get_player(), type, place)) return type.medium == sim::Medium::Water ? is_space ? "It has to be in space, next to a planet" : "It has to be in the water, next to the coast" : "There is no room for it";
 	switch (world.check_territory(get_player(), type, place))
 	{
 	using enum sim::World::TerritoryCheck;
@@ -909,8 +913,142 @@ void GameView::find_walls()
 	{
 		if (!entity.is_on_map() || entity.player == 0 || !get_world().get_type(entity).is_building || entity.type >= ui.get_data().objects.size()) continue;
 		const std::string& name = ui.get_data().objects[entity.type].name;
-		if (name.contains("Wall") || name.contains("Gate") || name.contains("Tower")) wall_cells[std::size_t(entity.position.y.floor()) * terrain.size + std::size_t(entity.position.x.floor())] = true;
+		const bool is_in_wall = ui.get_data().second_game ? is_second_wall(entity.type) : name.contains("Wall") || name.contains("Gate") || name.contains("Tower");
+		if (is_in_wall) wall_cells[std::size_t(entity.position.y.floor()) * terrain.size + std::size_t(entity.position.x.floor())] = true;
 	}
+}
+
+bool GameView::is_second_wall(uint32_t type) const
+{
+	const sim::EntityType& rule = rules.rules.types[type];
+	return ui.get_data().second_game && (rule.is_wall || rule.is_gate || rule.replaces_walls);
+}
+
+std::optional<uint32_t> GameView::find_second_wall_part(uint32_t type, std::string_view name) const
+{
+	// their versions come one after the other, in the same epochs
+	const std::vector<formats::ObjectEntry>& objects = ui.get_data().objects;
+	uint32_t version = 0;
+	while (version < type && objects[type - version - 1].name == objects[type].name) version++;
+	const auto part = std::ranges::find(objects, name, &formats::ObjectEntry::name);
+	const std::size_t index = std::size_t(part - objects.begin()) + version;
+	return index < objects.size() && objects[index].name == name ? std::optional(uint32_t(index)) : std::nullopt;
+}
+
+std::vector<render::ModelInstance> GameView::make_second_wall(uint32_t type, sim::PlayerId player, glm::ivec2 cell, const std::function<bool(glm::ivec2)>& has_wall)
+{
+	constexpr float segment_length = 34.64f;
+	constexpr std::array<glm::ivec2, 8> directions{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}}};
+	std::vector<glm::ivec2> links;
+	for (const glm::ivec2 direction : directions)
+	{
+		if (!has_wall(cell + direction)) continue;
+		// around a corner, there is no shortcut
+		const bool is_diagonal = direction.x != 0 && direction.y != 0;
+		if (is_diagonal && (has_wall(cell + glm::ivec2(direction.x, 0)) || has_wall(cell + glm::ivec2(0, direction.y)))) continue;
+		links.push_back(direction);
+	}
+	const sim::EntityType& rule = rules.rules.types[type];
+	const std::string& name = ui.get_data().objects[type].name;
+	const std::optional<uint32_t> segment = rule.is_wall ? std::optional(type) : find_second_wall_part(type, name.starts_with("Palisade") ? "Palisade" : "Wall");
+	const std::optional<uint32_t> connector = rule.is_wall ? find_second_wall_part(type, name + "_Connector") : rule.is_gate ? std::nullopt : std::optional(type);
+	const uint32_t region = get_region(player);
+	const glm::vec3 color = get_player_color(ui.get_data(), match.colors, player);
+	const glm::vec2 center = glm::vec2(cell) + 0.5f;
+	const auto get_ground = [&](glm::vec2 place) { return glm::vec3(place, std::max(get_height(place), 0.0f)); };
+	std::vector<render::ModelInstance> parts;
+	const auto add_segment = [&](glm::vec2 from, glm::vec2 to)
+	{
+		const std::optional<uint32_t> model = segment ? models.find(*segment, region) : std::nullopt;
+		if (!model) return;
+		const glm::vec3 lower = get_ground(from);
+		const glm::vec3 upper = get_ground(to);
+		const glm::vec2 way = glm::normalize(to - from);
+		const float scale = ui.get_data().objects[*segment].scale;
+		const glm::mat4 transform(glm::vec4(way.y * scale, -way.x * scale, 0.0f, 0.0f), glm::vec4((upper - lower) / segment_length, 0.0f), glm::vec4(0.0f, 0.0f, scale, 0.0f), glm::vec4((lower + upper) / 2.0f, 1.0f));
+		parts.push_back({.model_index = *model, .transform = transform, .player_color = color, .layer = render::ModelLayer::Building});
+	};
+	if (rule.is_wall && links.size() == 2 && links[0] == -links[1])
+	{
+		const glm::vec2 half = glm::vec2(links[0]) / 2.0f;
+		add_segment(center - half, center + half);
+		return parts;
+	}
+	if (const std::optional<uint32_t> model = connector ? models.find(*connector, region) : std::nullopt)
+	{
+		const glm::mat4 transform = glm::scale(glm::translate(glm::mat4(1.0f), get_ground(center)), glm::vec3(ui.get_data().objects[*connector].scale));
+		parts.push_back({.model_index = *model, .transform = transform, .player_color = color, .layer = render::ModelLayer::Building});
+	}
+	for (const glm::ivec2 link : links) add_segment(center, center + glm::vec2(link) / 2.0f);
+	return parts;
+}
+
+std::optional<render::ModelInstance> GameView::make_second_gate(uint32_t type, sim::PlayerId player, glm::vec2 first, glm::vec2 last, float opening)
+{
+	const std::optional<uint32_t> model = models.find(type, get_region(player));
+	if (!model) return std::nullopt;
+	// it reaches half a cell beyond both ends
+	constexpr float gate_length = 150.0f;
+	const glm::vec2 margin = (last - first) / float(sim::World::gate_length - 1) * 0.55f;
+	const auto get_ground = [&](glm::vec2 place) { return glm::vec3(place, std::max(get_height(place), 0.0f)); };
+	const glm::vec3 lower = get_ground(first - margin);
+	const glm::vec3 upper = get_ground(last + margin);
+	const glm::vec2 way = glm::normalize(last - first);
+	const float scale = ui.get_data().objects[type].scale;
+	render::ModelInstance gate{.model_index = *model, .player_color = get_player_color(ui.get_data(), match.colors, player), .layer = render::ModelLayer::Building};
+	gate.transform = glm::mat4(glm::vec4(way.y * scale, -way.x * scale, 0.0f, 0.0f), glm::vec4((upper - lower) / gate_length, 0.0f), glm::vec4(0.0f, 0.0f, scale, 0.0f), glm::vec4((lower + upper) / 2.0f, 1.0f));
+	if (const formats::GraphicsEntry* const graphics = models.find_graphics(type))
+	{
+		const formats::GraphicsEntry::Animation& animation = graphics->animations[std::size_t(gate_action)];
+		if (animation.seconds_per_frame > 0.0f)
+		{
+			const float frame = float(animation.first_frame) + opening * float(animation.last_frame - animation.first_frame);
+			gate.frame = uint32_t(frame);
+			gate.next_frame = std::min(gate.frame + 1, uint32_t(animation.last_frame));
+			gate.frame_blend = frame - std::floor(frame);
+		}
+	}
+	return gate;
+}
+
+std::vector<render::ModelInstance> GameView::draw_second_wall(const sim::Entity& entity, std::size_t id, float seconds)
+{
+	const sim::World& world = get_world();
+	const sim::EntityType& type = world.get_type(entity);
+	std::vector<render::ModelInstance> parts;
+	const glm::ivec2 own_cell(glm::floor(to_vec2(entity.position)));
+	const auto has_wall = [&](glm::ivec2 cell) { return cell.x >= 0 && cell.y >= 0 && cell.x < int(terrain.size) && cell.y < int(terrain.size) && wall_cells[std::size_t(cell.y) * terrain.size + std::size_t(cell.x)]; };
+	if (!type.is_gate) parts = make_second_wall(entity.type, entity.player, own_cell, has_wall);
+	else if (entity.gate_group && *entity.gate_group == id)
+	{
+		constexpr float seconds_to_open = 0.8f;
+		float& opening = door_openings[id];
+		const float goal = world.is_gate_open(entity) ? 1.0f : 0.0f;
+		opening += std::clamp(goal - opening, -seconds / seconds_to_open, seconds / seconds_to_open);
+		// the others are behind it
+		const glm::vec2 first = to_vec2(entity.position);
+		const glm::vec2 last = to_vec2(world.get_entities()[id + sim::World::gate_length - 1].position);
+		if (const std::optional<render::ModelInstance> gate = make_second_gate(entity.type, entity.player, first, last, opening)) parts.push_back(*gate);
+	}
+	else if (const std::optional<uint32_t> model = models.find(entity.type, get_region(entity.player)))
+	{
+		// the first part draws all of the gate, but effects need to know where this one is
+		parts.push_back({.model_index = *model, .transform = glm::scale(glm::translate(glm::mat4(1.0f), get_position(entity)), glm::vec3(0.0f))});
+	}
+	if (type.is_gate && entity.is_gate_tower)
+	{
+		// The gate itself reaches walls that go on straight ahead, but not those around a corner.
+		const glm::ivec2 way(glm::sign(glm::round(to_vec2(entity.facing) * 2.0f)));
+		const auto has_other_wall = [&](glm::ivec2 cell) { return cell != own_cell + way && cell != own_cell - way && has_wall(cell); };
+		parts.append_range(make_second_wall(entity.type, entity.player, own_cell, has_other_wall));
+	}
+	const float built = entity.ticks_to_build == 0 ? 1.0f : glm::mix(min_built_height, 1.0f, 1.0f - float(entity.ticks_to_build) / float(entity.total_ticks_to_build));
+	for (render::ModelInstance& part : parts)
+	{
+		part.transform = glm::scale(part.transform, glm::vec3(1.0f, 1.0f, built));
+		part.brightness = fog.get_brightness(entity.position);
+	}
+	return parts;
 }
 
 std::pair<uint32_t, float> GameView::get_wall_look(int64_t x, int64_t y) const
@@ -1425,10 +1563,25 @@ void GameView::update_instances(float seconds)
 			drawn_entities[i]->instance.brightness = fog.get_brightness(entity.position);
 			instances.push_back(drawn_entities[i]->instance);
 			if (drawn_entities[i]->has_crops) add_crops(*drawn_entities[i]);
+			for (render::ModelInstance part : drawn_entities[i]->more_parts)
+			{
+				part.brightness = drawn_entities[i]->instance.brightness;
+				instances.push_back(part);
+			}
 			continue;
 		}
 		if (is_remembered) remembered_entities[i].reset();
 		if (!entity.is_on_map() || !fog.is_visible(sim::EntityId(i))) continue;
+		if (is_second_wall(entity.type) && entity.player != 0)
+		{
+			std::vector<render::ModelInstance> parts = draw_second_wall(entity, i, seconds);
+			const formats::GraphicsEntry* const wall_graphics = models.find_graphics(entity.type);
+			if (parts.empty() || !wall_graphics) continue;
+			instances.append_range(parts);
+			drawn_entities[i] = DrawnEntity{.instance = parts[0], .graphics = wall_graphics, .height = 0.0f, .usual_model = parts[0].model_index, .has_crops = false, .more_parts = std::vector(parts.begin() + 1, parts.end())};
+			if (is_remembered) remembered_entities[i] = drawn_entities[i];
+			continue;
+		}
 		// those of the scenarios have a look and a transform already
 		const bool is_new_wall = i >= match.scenario.objects.size() && entity.type < ui.get_data().objects.size() && (type.is_gate || ui.get_data().objects[entity.type].name.contains("Wall"));
 		const Activity activity = get_activity(entity, i);
@@ -1504,7 +1657,8 @@ void GameView::update_instances(float seconds)
 				instance.transform = glm::scale(instance.transform, glm::vec3(float(type.size) * (type.runway_length > 0 ? 1.0f : 0.5f)));
 			}
 		}
-		else if (entity.ticks_to_build > 0)
+		// the second game has nothing for them
+		if (entity.ticks_to_build > 0 && (!is_site || ui.get_data().second_game))
 		{
 			const float built = 1.0f - float(entity.ticks_to_build) / float(entity.total_ticks_to_build);
 			instance.transform = glm::scale(instance.transform, glm::vec3(1.0f, 1.0f, glm::mix(min_built_height, 1.0f, built)));
@@ -1874,11 +2028,27 @@ void GameView::add_ghost()
 	if (is_placing_wall())
 	{
 		uint32_t count = 0;
-		for (const sim::Vec2 place : find_wall_places())
+		const std::vector<sim::Vec2> places = find_wall_places();
+		const auto has_wall = [&](glm::ivec2 cell)
+		{
+			if (cell.x < 0 || cell.y < 0 || cell.x >= int(terrain.size) || cell.y >= int(terrain.size)) return false;
+			return wall_cells[std::size_t(cell.y) * terrain.size + std::size_t(cell.x)] || std::ranges::contains(places, to_sim(glm::vec2(cell) + 0.5f));
+		};
+		for (const sim::Vec2 place : places)
 		{
 			const bool fits = can_place(place, count);
 			if (fits) count++;
-			add_ghost_at(type, place, fits);
+			if (!ui.get_data().second_game)
+			{
+				add_ghost_at(type, place, fits);
+				continue;
+			}
+			for (render::ModelInstance& part : make_second_wall(type, get_player(), glm::ivec2(glm::floor(to_vec2(place))), has_wall))
+			{
+				part.tint = fits ? glm::vec3(1.0f) : bad_place_tint;
+				part.layer = render::ModelLayer::Normal;
+				instances.push_back(part);
+			}
 		}
 	}
 	else if (is_placing_gate())
@@ -1891,6 +2061,15 @@ void GameView::add_ghost()
 void GameView::add_gate_ghost(uint32_t type, const GatePlace& place, bool fits)
 {
 	const std::array<sim::Vec2, sim::World::gate_length> cells = sim::World::get_gate_cells(place.position, place.direction);
+	if (ui.get_data().second_game)
+	{
+		std::optional<render::ModelInstance> gate = make_second_gate(type, get_player(), to_vec2(cells.front()), to_vec2(cells.back()), 0.0f);
+		if (!gate) return;
+		gate->tint = fits ? glm::vec3(1.0f) : bad_place_tint;
+		gate->layer = render::ModelLayer::Normal;
+		instances.push_back(*gate);
+		return;
+	}
 	for (const bool is_last : {false, true})
 	{
 		const sim::Vec2 way = is_last ? cells[0] - cells[1] : cells[1] - cells[0];
@@ -1904,7 +2083,7 @@ void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits, uint32_t 
 	const glm::vec2 position = to_vec2(place);
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, std::max(get_height(position), 0.0f) + 0.05f));
 	// red all over, as somebody's color may be red as well
-	const glm::vec3 tint = fits ? glm::vec3(1.0f) : glm::vec3(1.6f, 0.3f, 0.25f);
+	const glm::vec3 tint = fits ? glm::vec3(1.0f) : bad_place_tint;
 	const glm::vec3 player_color = get_player_color(ui.get_data(), match.colors, get_player());
 	const glm::vec3 color = fits ? player_color : glm::vec3(1.0f, 0.15f, 0.1f);
 	if (const std::optional<uint32_t> model = models.find(type, ui.get_data().second_game ? get_region(get_player()) : look, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(glm::rotate(transform, glm::radians(angle), glm::vec3(0.0f, 0.0f, 1.0f)), glm::vec3(ui.get_data().objects[type].scale)), .player_color = player_color, .tint = tint});

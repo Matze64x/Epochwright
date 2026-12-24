@@ -39,16 +39,18 @@ bool World::can_build_gate(PlayerId player, const EntityType& type, Vec2 positio
 	return std::ranges::all_of(get_gate_cells(position, direction), [&](Vec2 cell) { return grid.find_cell(cell) && (can_build_at(type, cell) || find_wall(player, cell)); });
 }
 
+void World::clear_wall(PlayerId player, Vec2 position)
+{
+	const std::optional<EntityId> wall = find_wall(player, position);
+	if (!wall) return;
+	if (entities[*wall].ticks_to_build > 0) abandon(*wall);
+	else remove_entity(*wall);
+}
+
 EntityId World::add_gate(uint32_t type, PlayerId player, Vec2 position, uint32_t direction)
 {
 	const std::array<Vec2, gate_length> cells = get_gate_cells(position, direction);
-	for (const Vec2 cell : cells)
-	{
-		const std::optional<EntityId> wall = find_wall(player, cell);
-		if (!wall) continue;
-		if (entities[*wall].ticks_to_build > 0) abandon(*wall);
-		else remove_entity(*wall);
-	}
+	for (const Vec2 cell : cells) clear_wall(player, cell);
 	const Vec2 facing = normalize(cells[1] - cells[0]);
 	const EntityId first = EntityId(entities.size());
 	for (std::size_t i = 0; i < gate_length; i++)

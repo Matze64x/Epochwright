@@ -90,6 +90,7 @@ uint64_t hash_setup(const Setup& setup)
 		}
 		if (type.shot_speed > Fixed()) hash.add(type.shot_speed);
 		if (type.is_wall) hash.add(true);
+		if (type.replaces_walls) hash.add(true);
 		if (type.is_market) hash.add(true);
 		if (type.ticks_per_food > 0) hash.add(type.ticks_per_food);
 		add_skills(hash, setup.rules, type.skills);

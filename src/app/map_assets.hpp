@@ -25,6 +25,9 @@ glm::mat4 get_transform(const formats::MapObject& object, const formats::Terrain
 glm::vec3 get_player_color(const GameData& data, std::span<const uint32_t> colors, uint32_t player);
 
 // Loads the models of the game's objects when they are first needed.
+// how the gates of the second game open, as they are in one piece
+constexpr formats::GraphicsEntry::Action gate_action = formats::GraphicsEntry::Action::Build;
+
 class ModelLibrary
 {
 public:

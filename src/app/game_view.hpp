@@ -301,6 +301,14 @@ private:
 	// the cells of a wall from where the mouse went down to where it is
 	std::vector<sim::Vec2> find_wall_places() const;
 	void find_walls();
+	// Walls, gates and towers of the second game, whose walls are pillars with segments between them.
+	bool is_second_wall(uint32_t type) const;
+	// the version of another part of the wall that belongs to this one
+	std::optional<uint32_t> find_second_wall_part(uint32_t type, std::string_view name) const;
+	// what is drawn in one cell; the first one stands for all of it
+	std::vector<render::ModelInstance> make_second_wall(uint32_t type, sim::PlayerId player, glm::ivec2 cell, const std::function<bool(glm::ivec2)>& has_wall);
+	std::optional<render::ModelInstance> make_second_gate(uint32_t type, sim::PlayerId player, glm::vec2 first, glm::vec2 last, float opening);
+	std::vector<render::ModelInstance> draw_second_wall(const sim::Entity& entity, std::size_t id, float seconds);
 	// which piece connects it to its neighbors, and how it is turned
 	std::pair<uint32_t, float> get_wall_look(int64_t x, int64_t y) const;
 	// of a part of a gate, by the direction in which it goes on

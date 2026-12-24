@@ -435,6 +435,7 @@ public:
 	// along the second axis, the first one, or one of the diagonals
 	static std::array<Vec2, gate_length> get_gate_cells(Vec2 position, uint32_t direction);
 	// takes the place of the player's walls as well
+	bool can_replace_wall(PlayerId player, const EntityType& type, Vec2 position) const { return type.replaces_walls && find_wall(player, position); }
 	bool can_build_gate(PlayerId player, const EntityType& type, Vec2 position, uint32_t direction) const;
 	// whether a friend is close to it
 	bool is_gate_open(const Entity& gate) const;
@@ -551,6 +552,8 @@ private:
 	void update_obstacle(const Entity& entity, bool is_added);
 	bool is_blocking(const Entity& entity) const;
 	std::optional<EntityId> find_wall(PlayerId player, Vec2 position) const;
+	// makes room for what replaces it, if there is one
+	void clear_wall(PlayerId player, Vec2 position);
 	EntityId add_gate(uint32_t type, PlayerId player, Vec2 position, uint32_t direction);
 	void find_gate_groups();
 	void set_gate_tower(EntityId id);

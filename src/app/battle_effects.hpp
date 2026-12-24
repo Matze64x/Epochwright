@@ -29,6 +29,8 @@ struct DrawnEntity
 	uint32_t usual_model;
 	// a finished farm
 	bool has_crops = false;
+	// what else belongs to it, such as the walls at a corner
+	std::vector<render::ModelInstance> more_parts{};
 };
 
 // What fighting looks like: shots, projectiles in the air, explosions, units that fall over and buildings that burn and collapse. The simulation only knows

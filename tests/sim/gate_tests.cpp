@@ -114,3 +114,23 @@ TEST_CASE("the gates of a map belong together")
 	CHECK(world.get_entities()[single].gate_group == single);
 	CHECK(!world.get_entities()[single].is_gate_tower);
 }
+
+TEST_CASE("a tower can take the place of a wall")
+{
+	sim::Setup setup = make_wall();
+	const uint32_t tower = uint32_t(setup.rules.types.size());
+	setup.rules.types.push_back({.size = 1, .is_obstacle = true, .hit_points = 300, .is_building = true, .replaces_walls = true});
+	setup.rules.techs.push_back({.type = tower, .costs = {}, .ticks = 20, .first_epoch = 0, .last_epoch = 9, .producers = {builder}});
+	World world(setup);
+	CHECK(world.can_replace_wall(1, setup.rules.types[tower], at(10, 14)));
+	CHECK(!world.can_replace_wall(2, setup.rules.types[tower], at(10, 14)));
+	CHECK(!world.can_replace_wall(1, setup.rules.types[tower], at(12, 14)));
+	const EntityId id = EntityId(world.get_entities().size());
+	run(world, {sim::BuildCommand{.player = 1, .entities = {0}, .tech = 1, .position = at(10, 14)}}, 400);
+	REQUIRE(world.get_entities().size() == id + 1);
+	CHECK(world.get_entities()[id].hit_points == 300);
+	CHECK(!world.get_entities()[1 + 14].is_alive);
+	// not in the place of the tower
+	run(world, {sim::BuildCommand{.player = 1, .entities = {0}, .tech = 1, .position = at(10, 14)}}, 2);
+	CHECK(world.get_entities().size() == id + 1);
+}

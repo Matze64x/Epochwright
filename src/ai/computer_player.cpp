@@ -652,7 +652,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		else if ((type.resource || type.ticks_per_food > 0) && farm_count < (type.ticks_per_food > 0 ? max_robotic_farm_count : farm_goal)) priority = needs_farms ? 70 : 50;
 		else if (type.is_market && count == 0 && military_count > 0) priority = 35;
 		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
-		else if ((type.damage > 0 || type.converts) && tower_count < epoch) priority = 20;
+		else if ((type.damage > 0 || type.converts) && !type.replaces_walls && tower_count < epoch) priority = 20;
 		else if (type.skills.ability == sim::Ability::LaunchMissile && count == 0 && military_count > 0) priority = 18;
 		else if (count == 0 && std::ranges::any_of(type.auras, [](const sim::Aura& aura) { return aura.kind == sim::Aura::Kind::Healing; })) priority = 15;
 		else if (count == 0 && military_count > 0 && offers_research(world, *techs[i].type, player)) priority = 12;

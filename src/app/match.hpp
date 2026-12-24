@@ -128,6 +128,8 @@ struct Match
 	std::shared_ptr<const formats::SecondMap> second_map{};
 	// for its missions; the script is empty then
 	std::shared_ptr<const script::MissionData> mission{};
+	// by player, only for them
+	std::vector<std::string> player_names{};
 };
 
 // what the name of a skirmish stands for; none if it is another name, a std::runtime_error if it is invalid

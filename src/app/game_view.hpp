@@ -21,7 +21,9 @@
 #include "app/hud.hpp"
 #include "app/map_assets.hpp"
 #include "app/match.hpp"
+#include "app/mission_screen.hpp"
 #include "app/mission_view.hpp"
+#include "app/second_mission_view.hpp"
 #include "app/diplomacy_window.hpp"
 #include "app/statistics_window.hpp"
 #include "app/music_box.hpp"
@@ -124,7 +126,7 @@ private:
 	SoundPlayer& sound_player;
 	MusicBox& music_box;
 	GameSounds sounds;
-	std::optional<MissionView> mission;
+	std::unique_ptr<MissionScreen> mission;
 	bool is_skipping = false;
 	std::vector<sim::EntityId> told_selection;
 	std::optional<Continuation> continuation;
@@ -317,7 +319,7 @@ private:
 	void run_net_ticks(float seconds);
 	void run_tick(std::vector<sim::Command> commands);
 	std::vector<sim::Command> take_computer_commands();
-	bool is_stopped() const { return is_paused || (is_menu_open && !net); }
+	bool is_stopped() const { return is_paused || (is_menu_open && !net) || (mission && !start.replay && mission->is_waiting()); }
 	void toggle_pause();
 	void change_speed(int new_speed);
 	// throws a std::runtime_error if it leads to a different game

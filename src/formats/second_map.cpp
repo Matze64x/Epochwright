@@ -329,7 +329,7 @@ SecondMap::Shot read_shot(const Chunk& chunk, std::string name)
 	{
 		const float progress = reader.read_f32();
 		const uint32_t kind = reader.read_u32();
-		if (kind < uint32_t(SecondMap::Shot::TargetKind::Point) || kind > uint32_t(SecondMap::Shot::TargetKind::Area)) throw FormatError("The map has a camera that looks at something unknown");
+		if (kind < uint32_t(SecondMap::Shot::TargetKind::Direction) || kind > uint32_t(SecondMap::Shot::TargetKind::Area)) throw FormatError("The map has a camera that looks at something unknown");
 		SecondMap::Shot::Target target{.progress = progress, .kind = SecondMap::Shot::TargetKind(kind), .position = read_floats<3>(reader), .name = {}};
 		if (target.kind == SecondMap::Shot::TargetKind::Unit || target.kind == SecondMap::Shot::TargetKind::Area) target.name = read_text(reader);
 		shot.targets.push_back(std::move(target));

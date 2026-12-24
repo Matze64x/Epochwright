@@ -61,7 +61,7 @@ expansion differ in some of this.
 - `GpNm` with children of the same name: groups of units, a count and the number of each unit twice
 - `DipM`: for each of 16 x 16 players, what the first is to the second one (0 hostile, 1 neutral, 2 allied) and when that ends, or -1; more follows
 - `ShtT` with its children `Shot`, ways of the camera: a float; a byte that says whether it follows a unit, whose name and the distance to it come next; a count of points with a position (3 floats), the
-  progress from 0 to 1 and a byte; a byte; a count of what it looks at, with the progress from which on, a kind (1 a point, 2 a direction, 3 a unit, 4 an area), 3 floats, and the name for the last two; a byte; a count of
+  progress from 0 to 1 and a byte; a byte; a count of what it looks at, with the progress from which on, a kind (1 a direction, 2 a point, 3 a unit, 4 an area), 3 floats, and the name for the last two; a byte; a count of
   times, with the progress, the seconds and a byte. Fading follows
 - `CinT` with its children `Cine`, cinematics: a count and the names of their shots
 - `EtyM` starts with the path of the library that has the [script](scriptlibs.md), or `NULL`

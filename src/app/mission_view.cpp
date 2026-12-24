@@ -19,14 +19,11 @@ using formats::ScriptEffect;
 
 constexpr float fade_seconds = 1.0f;
 constexpr float flare_seconds = 12.0f;
-constexpr std::size_t max_message_count = 5;
 constexpr std::size_t max_objective_count = 40;
 // how far the camera is away in cells, for 0 and 100 percent
 constexpr float closest_distance = 4.0f;
 constexpr float farthest_distance = 20.0f;
 constexpr float game_distance = 17.0f;
-constexpr ImU32 text_color = IM_COL32(248, 240, 222, 255);
-constexpr ImU32 title_color = IM_COL32(255, 224, 150, 255);
 
 float to_float(sim::Fixed value)
 {
@@ -36,19 +33,6 @@ float to_float(sim::Fixed value)
 glm::vec2 to_vec2(sim::Vec2 value)
 {
 	return {to_float(value.x), to_float(value.y)};
-}
-
-std::string trim(std::string_view text)
-{
-	const std::size_t first = text.find_first_not_of(" \t\r\n");
-	if (first == std::string_view::npos) return {};
-	return std::string(text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1));
-}
-
-float get_reading_seconds(const std::string& text)
-{
-	constexpr float letters_per_second = 15.0f;
-	return std::clamp(float(text.size()) / letters_per_second, 3.0f, 20.0f);
 }
 
 float get_smooth(float part)
@@ -64,13 +48,8 @@ float turn(float from, float to, float part)
 }
 } // namespace
 
-MissionView::MissionView(Ui& ui, SoundPlayer& sound_player, formats::ScenarioScript new_script, std::optional<CampaignFiles> new_files, sim::PlayerId player) : ui(ui), sound_player(sound_player), script(std::move(new_script)), files(std::move(new_files)), player(player)
+MissionView::MissionView(Ui& ui, SoundPlayer& sound_player, formats::ScenarioScript new_script, std::optional<CampaignFiles> new_files, sim::PlayerId player) : MissionScreen(ui, sound_player, player), script(std::move(new_script)), files(std::move(new_files))
 {}
-
-MissionView::~MissionView()
-{
-	sound_player.stop_voice();
-}
 
 std::string MissionView::get_name(const sim::World& world, sim::EntityId id) const
 {
@@ -151,8 +130,7 @@ void MissionView::show_text(const ScriptEffect& effect, const sim::World& world,
 		return;
 	}
 	if (text.empty()) return;
-	if (messages.size() >= max_message_count) messages.erase(messages.begin());
-	messages.push_back({.text = text, .seconds_left = std::max(get_reading_seconds(text), 8.0f)});
+	add_message(text, std::max(get_reading_seconds(text), 8.0f));
 }
 
 void MissionView::move_camera(const ScriptEffect& effect, const sim::World& world, RtsCamera& camera, bool is_watched)
@@ -315,66 +293,15 @@ void MissionView::animate(const sim::World& world, RtsCamera& camera, float seco
 			is_line_started = false;
 		}
 	}
-	for (Message& message : messages) message.seconds_left -= seconds;
-	std::erase_if(messages, [](const Message& message) { return message.seconds_left <= 0.0f; });
-	for (Flare& flare : flares) flare.seconds_left -= seconds;
-	std::erase_if(flares, [](const Flare& flare) { return flare.seconds_left <= 0.0f; });
-}
-
-// what is said now
-void MissionView::draw_line(float top) const
-{
-	const float scale = Ui::get_scale();
-	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	const Line& line = lines.front();
-	ImFont* const font = ui.get_text_font();
-	const float font_size = ImGui::GetFontSize() * (cinematic ? 1.15f : 1.0f);
-	const float padding = 18.0f * scale;
-	const float width = std::min((cinematic ? 1200.0f : 860.0f) * scale, screen.x - 4.0f * padding);
-	const ImVec2 text_size = font->CalcTextSizeA(font_size, FLT_MAX, width, line.text.c_str());
-	const float title_height = line.speaker.empty() ? 0.0f : font_size + 6.0f * scale;
-	const float height = title_height + text_size.y;
-	const float x = (screen.x - width) / 2.0f;
-	const float y = cinematic ? screen.y - height - 28.0f * scale : top + padding + 8.0f * scale;
-	ImDrawList* const list = ImGui::GetBackgroundDrawList();
-	list->AddRectFilled(ImVec2(x - padding, y - padding * 0.7f), ImVec2(x + width + padding, y + height + padding * 0.7f), IM_COL32(20, 14, 8, cinematic ? 150 : 225), 8.0f * scale);
-	if (!line.speaker.empty()) list->AddText(font, font_size, ImVec2(x, y), title_color, line.speaker.c_str());
-	list->AddText(font, font_size, ImVec2(x, y + title_height), text_color, line.text.c_str(), nullptr, width);
+	let_pass(seconds);
 }
 
 void MissionView::draw_scene(const sim::World&, float top)
 {
-	const float scale = Ui::get_scale();
-	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	ImDrawList* const list = ImGui::GetBackgroundDrawList();
 	ImGui::PushFont(ui.get_text_font());
-	if (darkness > 0.0f) list->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, int(255.0f * darkness)));
-	if (cinematic)
-	{
-		const float bar = screen.y * 0.09f;
-		list->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(screen.x, bar), IM_COL32(0, 0, 0, 255));
-		list->AddRectFilled(ImVec2(0.0f, screen.y - bar), screen, IM_COL32(0, 0, 0, 255));
-		const std::string key = ui.get_keys().get_name(KeyAction::SkipCinematic);
-		if (!key.empty())
-		{
-			const std::string text = key + " skips this";
-			const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-			list->AddText(ImVec2(screen.x - size.x - 24.0f * scale, (bar - size.y) / 2.0f), IM_COL32(190, 180, 160, 255), text.c_str());
-		}
-	}
-	if (!lines.empty() && is_line_started) draw_line(top);
-	// below what is said
-	float y = cinematic ? screen.y * 0.09f + 14.0f * scale : top + 170.0f * scale;
-	for (const Message& message : messages)
-	{
-		const float width = std::min(860.0f * scale, screen.x * 0.8f);
-		const int alpha = int(255.0f * std::min(message.seconds_left / 0.6f, 1.0f));
-		const ImVec2 size = ImGui::CalcTextSize(message.text.c_str(), nullptr, false, width);
-		const ImVec2 position((screen.x - size.x) / 2.0f, y);
-		list->AddRectFilled(ImVec2(position.x - 14.0f * scale, y - 5.0f * scale), ImVec2(position.x + size.x + 14.0f * scale, y + size.y + 5.0f * scale), IM_COL32(20, 14, 8, alpha * 190 / 255), 6.0f * scale);
-		list->AddText(ImGui::GetFont(), ImGui::GetFontSize(), position, IM_COL32(255, 230, 170, alpha), message.text.c_str(), nullptr, width);
-		y += size.y + 16.0f * scale;
-	}
+	draw_frame();
+	if (!lines.empty() && is_line_started) draw_line(lines.front().speaker, lines.front().text, top);
+	draw_messages(top);
 	ImGui::PopFont();
 }
 
@@ -383,41 +310,13 @@ bool MissionView::close_window()
 	return std::exchange(window, Window::None) != Window::None;
 }
 
-void MissionView::draw_text(const char* title, const std::string& text)
-{
-	const float scale = Ui::get_scale();
-	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	bool is_open = true;
-	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.42f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-	ImGui::SetNextWindowSize(ImVec2(std::min(980.0f * scale, screen.x * 0.9f), screen.y * 0.55f), ImGuiCond_Appearing);
-	if (ImGui::Begin(title, &is_open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse))
-	{
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextUnformatted(text.c_str());
-		ImGui::PopTextWrapPos();
-	}
-	ImGui::End();
-	if (!is_open) window = Window::None;
-}
-
 // how the others think of the player, and what they can be given
-void MissionView::draw_windows(float top)
+void MissionView::draw_windows(const sim::World&, RtsCamera&, float top)
 {
 	if (cinematic) return;
-	const float scale = Ui::get_scale();
-	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	ImGui::PushFont(ui.get_text_font());
-	ImGui::SetNextWindowPos(ImVec2(12.0f * scale, top + 12.0f * scale));
-	const float width = 400.0f * scale;
-	ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, screen.y * 0.45f));
-	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(24, 17, 10, 205));
-	ImGui::Begin("objectives", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing);
-	const std::string key = ui.get_keys().get_name(KeyAction::Objectives);
-	const std::string title = std::string("Objectives") + (key.empty() ? "" : " (" + key + ")");
-	if (ImGui::Selectable(title.c_str(), are_objectives_shown)) toggle_objectives();
-	if (are_objectives_shown)
+	if (begin_objectives(top))
 	{
-		has_new_objective = false;
 		ImGui::PushTextWrapPos(0.0f);
 		if (objectives.empty()) ImGui::TextDisabled("None yet");
 		for (const std::string& objective : objectives) ImGui::TextUnformatted(objective.c_str());
@@ -432,15 +331,15 @@ void MissionView::draw_windows(float top)
 		add_button("History", Window::History, !script.history.empty());
 		if (ImGui::Button("Diplomacy")) wants_diplomacy = true;
 	}
-	else if (has_new_objective) ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "There is a new one");
-	ImGui::End();
-	ImGui::PopStyleColor();
+	end_objectives();
+	bool is_open = true;
 	switch (window)
 	{
 	case Window::None: break;
-	case Window::Hints: draw_text("Hints", script.hints); break;
-	case Window::History: draw_text("History", script.history); break;
+	case Window::Hints: is_open = draw_text("Hints", script.hints); break;
+	case Window::History: is_open = draw_text("History", script.history); break;
 	}
+	if (!is_open) window = Window::None;
 	ImGui::PopFont();
 }
 } // namespace app

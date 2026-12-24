@@ -275,6 +275,8 @@ Match make_second_mission(const GameData& data, const GameRules& rules, const Mi
 	match.human = human;
 
 	match.players.resize(last_player + 1);
+	match.player_names.resize(match.players.size());
+	const std::map<std::string, std::string> texts = tables.read_texts();
 	match.civilizations.resize(match.players.size());
 	match.difficulties.assign(match.players.size(), ai::Difficulty::Normal);
 	match.colors.assign(match.players.size(), 0);
@@ -286,6 +288,7 @@ Match make_second_mission(const GameData& data, const GameRules& rules, const Mi
 		player.team = source.id;
 		player.epoch = std::max(source.epoch, 1u) - 1;
 		epochs[source.id] = player.epoch;
+		match.player_names[source.id] = get_plain_text(texts, source.name);
 		match.colors[source.id] = std::min(source.color, uint32_t(data.colors.size()) - 1);
 		if (source.civilization >= 0 && std::size_t(source.civilization) < civilization_names.size())
 		{

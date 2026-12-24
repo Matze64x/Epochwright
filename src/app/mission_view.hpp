@@ -11,6 +11,7 @@
 #include <glm/glm.hpp>
 
 #include "app/campaigns.hpp"
+#include "app/mission_screen.hpp"
 #include "app/rts_camera.hpp"
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
@@ -19,59 +20,19 @@
 
 namespace app
 {
-// What a mission tells and shows: its cinematics, dialogues and objectives. The simulation runs the script, and this does what only concerns whoever watches.
-class MissionView
+// For the missions of the first game, whose effects say what to show.
+class MissionView : public MissionScreen
 {
 public:
-	// a graphical effect at a place
-	struct Effect
-	{
-		enum class Kind : uint8_t
-		{
-			Explosion,
-			NuclearExplosion,
-			Fire,
-			Smoke
-		};
-		Kind kind;
-		glm::vec2 position;
-	};
-	struct Flare
-	{
-		glm::vec2 position;
-		float seconds_left;
-	};
-
 	// the files are none if they can't be read; then the voices are missing
 	MissionView(Ui& ui, SoundPlayer& sound_player, formats::ScenarioScript script, std::optional<CampaignFiles> files, sim::PlayerId player);
-	~MissionView();
-	MissionView(const MissionView&) = delete;
-	MissionView& operator=(const MissionView&) = delete;
 
-	// Has to be called after every tick. If the player doesn't watch, nothing is said and the camera is at its goal at once.
-	void update(const sim::World& world, RtsCamera& camera, bool is_watched);
-	// lets the time pass; nothing moves while it is paused
-	void animate(const sim::World& world, RtsCamera& camera, float seconds, bool is_paused);
-
-	// the player only watches
-	bool is_cinematic() const { return cinematic; }
-	bool shows_map() const { return map_shown; }
-	std::vector<Effect> take_effects() { return std::exchange(effects, {}); }
-	const std::vector<Flare>& get_flares() const { return flares; }
-	// those that have one of their own
-	const std::map<sim::EntityId, std::string>& get_names() const { return names; }
-
-	// Behind the interface. The top is where the resources end.
-	void draw_scene(const sim::World& world, float top);
-	// the objectives and what belongs to them
-	void draw_windows(float top);
-	// that the window with the players is to be opened or closed, once
-	bool takes_diplomacy() { return std::exchange(wants_diplomacy, false); }
-	void toggle_objectives() { are_objectives_shown = !are_objectives_shown; }
-	// that a cinematic has ended, once
-	bool take_end() { return std::exchange(has_ended, false); }
-	// closes what covers the game; returns whether there was anything
-	bool close_window();
+	void update(const sim::World& world, RtsCamera& camera, bool is_watched) override;
+	void animate(const sim::World& world, RtsCamera& camera, float seconds, bool is_paused) override;
+	bool shows_map() const override { return map_shown; }
+	void draw_scene(const sim::World& world, float top) override;
+	void draw_windows(const sim::World& world, RtsCamera& camera, float top) override;
+	bool close_window() override;
 
 private:
 	struct Line
@@ -81,11 +42,6 @@ private:
 		std::string sound;
 		// if there is no voice
 		float seconds;
-	};
-	struct Message
-	{
-		std::string text;
-		float seconds_left;
 	};
 	struct Shot
 	{
@@ -100,21 +56,12 @@ private:
 		History
 	};
 
-	Ui& ui;
-	SoundPlayer& sound_player;
 	formats::ScenarioScript script;
 	std::optional<CampaignFiles> files;
-	sim::PlayerId player;
 	std::size_t event_count = 0;
-	bool cinematic = false;
 	bool map_shown = false;
-	bool has_ended = false;
-	// from 0 to 1, and where it goes
-	float darkness = 0.0f;
+	// where the darkness goes
 	float darkness_goal = 0.0f;
-	std::vector<Effect> effects;
-	std::vector<Flare> flares;
-	std::map<sim::EntityId, std::string> names;
 
 	Shot first_shot{};
 	Shot last_shot{};
@@ -128,12 +75,8 @@ private:
 	std::deque<Line> lines;
 	float line_seconds_left = 0.0f;
 	bool is_line_started = false;
-	std::vector<Message> messages;
 	std::vector<std::string> objectives;
-	bool are_objectives_shown = true;
-	bool has_new_objective = false;
 	Window window = Window::None;
-	bool wants_diplomacy = false;
 
 	void show_text(const formats::ScriptEffect& effect, const sim::World& world, const std::vector<sim::EntityId>& subjects, bool is_watched);
 	void move_camera(const formats::ScriptEffect& effect, const sim::World& world, RtsCamera& camera, bool is_watched);
@@ -142,7 +85,5 @@ private:
 	std::optional<std::vector<std::byte>> find_sound(const std::string& name) const;
 	std::string get_name(const sim::World& world, sim::EntityId id) const;
 	std::optional<glm::vec2> find_place(const sim::World& world, std::optional<uint32_t> area, std::optional<uint32_t> selector) const;
-	void draw_line(float top) const;
-	void draw_text(const char* title, const std::string& text);
 };
 } // namespace app

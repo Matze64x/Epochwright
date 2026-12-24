@@ -54,12 +54,12 @@ Claude commits here on its own: one self-contained, working change per commit. P
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
   skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion; the 13th is the last epoch, five more per player are difficulty, color, team, kind (computer, person, open) and civilization), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
   mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation,
-  `mission_view` shows what it says (camera, dialogues, objectives), and `campaigns` finds the campaigns and keeps which missions are won. Missions need
+  `mission_view` shows what it says (camera, dialogues, objectives; `mission_screen` is what it shares with `second_mission_view`), and `campaigns` finds the campaigns and keeps which missions are won. Missions need
   `GameRules` of their own, which have what only scenarios use. `--simulate` with a mission lists what of its script isn't supported, and its effects in order, `--model <name>` in a viewer for models, with `--second-game <directory>`
   for those of Empire Earth II (`second_game`, whose `nif_converter` turns bones into poses for the renderer), and with
   `--map <part of a name>` its maps (`second_map_viewer`).
   Empire Earth II is played with the same views: `second_rules` turns its tables into a `GameData` and `GameRules` of our kind, `second_match` its maps into scenarios,
-  `second_terrain` makes the ground, `GameView::make_second_wall` puts its walls together from pillars and segments, and `second_pictures` knows which of its pictures replaces one of the first game's. What only one of the games has is asked with
+  `second_terrain` makes the ground, `GameView::make_second_wall` puts its walls together from pillars and segments, and `second_pictures` knows which of its pictures replaces one of the first game's. `second_mission` finds its campaigns and makes a match from a mission. What only one of the games has is asked with
   `GameData::second_game`. `--second-game <directory>` alone shows its menu, `--map "second:<name of the map>:<numbers of a skirmish>"` starts a skirmish, also with `--simulate`.
   `start_menu` is our own menu before that of a game: which one to play, their folders, options and updates; scripts only get it with `--choose-game`. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its

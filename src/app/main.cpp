@@ -37,6 +37,7 @@
 #include "app/model_viewer.hpp"
 #include "app/second_game.hpp"
 #include "app/second_map_viewer.hpp"
+#include "app/second_mission.hpp"
 #include "app/second_rules.hpp"
 #include "app/music_box.hpp"
 #include "app/net_game.hpp"
@@ -379,20 +380,22 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	app::MusicBox music_box(data, options.is_muted ? 0.0f : preferences.music_volume);
 
 	const std::filesystem::path save_directory = get_save_directory(options);
-	const std::vector<app::Campaign> campaigns = app::find_campaigns(data.game_directory, app::find_expansion(data.game_directory));
+	const std::vector<app::Campaign> campaigns = data.second_game ? app::find_second_campaigns(*data.second_game, data.second_game->read_texts()) : app::find_campaigns(data.game_directory, app::find_expansion(data.game_directory));
 	const std::vector<app::SecondMapInfo> second_maps = data.second_game ? app::find_second_maps(data.game_directory) : std::vector<app::SecondMapInfo>();
 	app::CampaignProgress progress(get_user_directory(options) / "campaigns.txt");
 	// made when they are first needed; the viewer uses them
 	std::optional<app::GameRules> mission_rules;
 	const auto get_rules = [&](const std::string& match_name) -> const app::GameRules&
 	{
-		if (!app::is_mission(match_name)) return rules;
+		// those of Empire Earth II are the same for both
+		if (!app::is_mission(match_name) || data.second_game) return rules;
 		if (!mission_rules) mission_rules.emplace(data, true);
 		return *mission_rules;
 	};
 	// of the campaign that a mission is from
 	const auto find_files = [&](const std::string& match_name) -> std::optional<app::CampaignFiles>
 	{
+		if (data.second_game) return std::nullopt;
 		for (const app::Campaign& campaign : campaigns)
 		{
 			if (std::ranges::contains(campaign.missions, match_name, &app::Campaign::Mission::match_name)) return app::CampaignFiles(campaign.path);
@@ -660,7 +663,7 @@ void run(const app::Options& options, app::Updates* updates)
 	const app::UiFonts fonts = app::UiFonts::load();
 
 	// it doesn't need the first game
-	const bool plays_second = app::is_second_skirmish(options.map_name);
+	const bool plays_second = app::is_second_skirmish(options.map_name) || (options.map_name.starts_with(app::mission_prefix) && app::get_version(options.map_name) == formats::GameVersion::Second);
 	if (options.second_game_directory && (!options.model_name.empty() || (!options.map_name.empty() && !plays_second)))
 	{
 		show_second_game(*options.second_game_directory, options, *renderer, fonts, shell);

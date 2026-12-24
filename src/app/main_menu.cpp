@@ -13,6 +13,8 @@
 
 #include "app/map_assets.hpp"
 #include "app/product.hpp"
+#include "app/second_game.hpp"
+#include "app/second_mission.hpp"
 
 namespace app
 {
@@ -152,7 +154,8 @@ bool MainMenu::open_campaign(std::size_t index)
 {
 	try
 	{
-		campaign_files.emplace(campaigns.at(index).path);
+		if (campaigns.at(index).version == formats::GameVersion::Second) campaign_files.reset();
+		else campaign_files.emplace(campaigns[index].path);
 		campaign_index = index;
 		message.clear();
 		return true;
@@ -169,6 +172,15 @@ void MainMenu::open_briefing(std::size_t index)
 {
 	mission_index = index;
 	message.clear();
+	if (const SecondGameModels* const second = ui.get_data().second_game.get())
+	{
+		const SecondBriefing second_briefing = read_second_briefing(*second, second->read_texts(), parse_mission(campaigns[campaign_index].missions[index].match_name).scenario);
+		briefing = {};
+		briefing.briefing = second_briefing.text;
+		briefing.briefing_picture = second_briefing.picture;
+		screen = Screen::Briefing;
+		return;
+	}
 	try
 	{
 		formats::Scenario scenario = campaign_files->read_scenario(campaigns[campaign_index].missions[index].match_name);
@@ -347,7 +359,7 @@ void MainMenu::draw_campaign_background()
 {
 	const Campaign& campaign = campaigns[campaign_index];
 	constexpr float ratio = 4.0f / 3.0f;
-	const std::optional<UiImage> background = ui.find_picture(campaign.path.string(), [&] { return campaign_files->find_background(); });
+	const std::optional<UiImage> background = campaign_files ? ui.find_picture(campaign.path.string(), [&] { return campaign_files->find_background(); }) : std::nullopt;
 	if (background) Ui::draw_full_picture(*background, ratio);
 	else ui.draw_background("textures/singleplayer");
 }
@@ -375,7 +387,7 @@ void MainMenu::draw_campaigns()
 			last_version = campaigns[i].version;
 			ImGui::PushFont(ui.get_text_font());
 			ImGui::SetCursorPos(ImVec2(44.0f * scale, y));
-			ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", campaigns[i].version == formats::GameVersion::Original ? "Empire Earth" : "The Art of Conquest");
+			ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", campaigns[i].version == formats::GameVersion::Original ? "Empire Earth" : campaigns[i].version == formats::GameVersion::Second ? "Empire Earth II" : "The Art of Conquest");
 			ImGui::PopFont();
 			y += 36.0f * scale;
 		}
@@ -443,7 +455,7 @@ void MainMenu::draw_briefing()
 	const float top = 104.0f * scale;
 	const ImVec2 button(360.0f * scale, 84.0f * scale);
 	const float text_height = size.y - top - button.y - 60.0f * scale;
-	if (const std::optional<UiImage> picture = ui.find_picture(mission.match_name, [&] { return campaign_files->find_picture(briefing.briefing_picture); }))
+	if (const std::optional<UiImage> picture = ui.find_picture(mission.match_name, [&] { return campaign_files ? campaign_files->find_picture(briefing.briefing_picture) : ui.get_data().second_game->load_sprite(briefing.briefing_picture); }))
 	{
 		const ImVec2 picture_size = ImGui::GetIO().DisplaySize.x < 1200.0f * scale ? ImVec2(320.0f * scale, 240.0f * scale) : ImVec2(720.0f * scale, 540.0f * scale);
 		const ImVec2 corner(origin.x + text_x, origin.y + top);

@@ -110,9 +110,9 @@ struct SecondMap
 		};
 		enum class TargetKind : uint8_t
 		{
-			Point = 1,
 			// in this direction
-			Direction,
+			Direction = 1,
+			Point,
 			Unit,
 			Area
 		};

@@ -418,7 +418,13 @@ const formats::DdfObject* SecondGameModels::find_look_with_model(std::string_vie
 
 std::optional<float> SecondGameModels::find_scale(const formats::DdfObject& look) const
 {
-	if (const formats::DdfValue* const forced = find_value(look, "ForceScale"); forced && forced->get_number() > 0.0f) return forced->get_number();
+	if (const formats::DdfValue* const forced = find_value(look, "ForceScale"); forced && forced->get_number() > 0.0f)
+	{
+		// Leaders have one for models that are smaller than theirs. They only stand out a little.
+		constexpr float largest_person = 0.1f;
+		const formats::DdfValue* const parent = look.value.find("Parent");
+		return parent && formats::is_same_name(parent->text, "BaseHuman") ? std::min(forced->get_number(), largest_person) : forced->get_number();
+	}
 	const formats::DdfValue* const name = find_value(look, "ScaleType");
 	const auto scale = name ? std::ranges::find_if(scales, [&](const Scale& other) { return formats::is_same_name(other.name, name->text); }) : scales.end();
 	return scale == scales.end() ? std::nullopt : std::optional(scale->cells_per_unit);

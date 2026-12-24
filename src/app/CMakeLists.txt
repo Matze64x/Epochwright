@@ -57,6 +57,8 @@ add_executable(engine
 	second_match.hpp
 	second_mission.cpp
 	second_mission.hpp
+	second_mission_view.cpp
+	second_mission_view.hpp
 	second_pictures.cpp
 	second_pictures.hpp
 	second_rules.cpp
@@ -68,6 +70,8 @@ add_executable(engine
 	mission.cpp
 	mission.hpp
 	mission_view.cpp
+	mission_screen.cpp
+	mission_screen.hpp
 	mission_view.hpp
 	chat_box.cpp
 	chat_box.hpp

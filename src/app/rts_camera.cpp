@@ -60,8 +60,27 @@ float RtsCamera::get_angle(glm::vec2 direction) const
 	return std::remainder(std::atan2(direction.y, direction.x) - std::atan2(up.y, up.x), 2.0f * std::numbers::pi_v<float>);
 }
 
+void RtsCamera::set_view(glm::vec3 eye, glm::vec3 direction)
+{
+	// straight down is no direction on the map
+	constexpr float min_length = 0.05f;
+	if (glm::length(glm::vec2(direction)) < min_length * glm::length(direction)) direction += glm::vec3(up, 0.0f) * (min_length * glm::length(direction) / glm::length(up));
+	view = {.eye = eye, .direction = glm::normalize(direction)};
+	// what is far away isn't in the middle anymore
+	constexpr float farthest = 40.0f;
+	const float length = view->direction.z < 0.0f ? std::min(-eye.z / view->direction.z, farthest) : farthest;
+	look_at(glm::vec2(eye + view->direction * std::max(length, 0.0f)));
+}
+
 glm::mat4 RtsCamera::get_view_projection(float aspect_ratio) const
 {
+	if (view)
+	{
+		constexpr float film_field_of_view = 0.75f;
+		constexpr float near_plane = 0.1f;
+		constexpr float far_plane = 250.0f;
+		return glm::perspectiveRH_ZO(film_field_of_view, aspect_ratio, near_plane, far_plane) * glm::lookAtRH(view->eye, view->eye + view->direction, glm::vec3(0.0f, 0.0f, 1.0f));
+	}
 	const glm::vec3 center(get_target(), 0.0f);
 	const float direction = std::atan2(up.y, up.x) + angle;
 	const glm::vec3 view_up(std::cos(direction), std::sin(direction), 0.0f);

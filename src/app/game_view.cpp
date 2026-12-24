@@ -260,10 +260,15 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	is_space = is_in_space(terrain);
 	ui.set_region(get_region(get_player()));
 	find_borders();
-	if (match.script)
+	if (match.mission)
+	{
+		player_names = match.player_names;
+		mission = std::make_unique<SecondMissionView>(ui, sound_player, rules, parse_mission(match.name).scenario, player_names, match.civilizations, get_player());
+	}
+	else if (match.script)
 	{
 		for (const formats::ScenarioPlayer& player : match.scenario.players) player_names.push_back(player.name);
-		mission.emplace(ui, sound_player, *match.scenario.script, std::move(start.campaign_files), get_player());
+		mission = std::make_unique<MissionView>(ui, sound_player, *match.scenario.script, std::move(start.campaign_files), get_player());
 	}
 	if (net)
 	{
@@ -1266,7 +1271,7 @@ void GameView::run_ticks(float seconds)
 		run_net_ticks(seconds);
 		return;
 	}
-	if (is_paused || (is_menu_open && match.human)) return;
+	if (is_stopped() && (is_paused || match.human)) return;
 	if (is_skipping && !is_watching()) is_skipping = false;
 	tick_seconds = std::min(tick_seconds + seconds * float(speed), seconds_per_tick * float(max_ticks_per_frame));
 	if (is_skipping) tick_seconds = seconds_per_tick * float(skipped_ticks_per_frame);
@@ -1329,15 +1334,16 @@ void GameView::update_mission(bool is_watched)
 		}
 		if (closest) camera.look_at(to_vec2(closest->position));
 	}
-	for (const MissionView::Effect& effect : mission->take_effects())
+	for (const MissionScreen::Discovery& discovery : mission->take_discoveries()) fog.explore(to_sim(discovery.position), std::lround(discovery.radius));
+	for (const MissionScreen::Effect& effect : mission->take_effects())
 	{
 		const glm::vec3 position(effect.position, std::max(get_height(effect.position), 0.0f));
 		switch (effect.kind)
 		{
-		case MissionView::Effect::Kind::Explosion: effects.add_explosion(position, 1.5f, false); break;
-		case MissionView::Effect::Kind::NuclearExplosion: effects.add_explosion(position, 5.0f, true); break;
-		case MissionView::Effect::Kind::Fire: effects.add_fire(position, false); break;
-		case MissionView::Effect::Kind::Smoke: effects.add_fire(position, true); break;
+		case MissionScreen::Effect::Kind::Explosion: effects.add_explosion(position, 1.5f, false); break;
+		case MissionScreen::Effect::Kind::NuclearExplosion: effects.add_explosion(position, 5.0f, true); break;
+		case MissionScreen::Effect::Kind::Fire: effects.add_fire(position, false); break;
+		case MissionScreen::Effect::Kind::Smoke: effects.add_fire(position, true); break;
 		}
 	}
 }
@@ -1672,7 +1678,7 @@ void GameView::update_instances(float seconds)
 	effects.draw(seconds, instances);
 	if (mission)
 	{
-		for (const MissionView::Flare& flare : mission->get_flares())
+		for (const MissionScreen::Flare& flare : mission->get_flares())
 		{
 			const float part = flare.seconds_left - std::floor(flare.seconds_left);
 			add_ring(glm::vec3(flare.position, std::max(get_height(flare.position), 0.0f) + 0.05f), 0.6f + 2.0f * part, glm::vec3(1.0f, 0.85f, 0.3f));
@@ -2302,7 +2308,7 @@ void GameView::draw_overlay()
 	std::vector<glm::vec2> marks;
 	if (mission)
 	{
-		for (const MissionView::Flare& flare : mission->get_flares()) marks.push_back(flare.position);
+		for (const MissionScreen::Flare& flare : mission->get_flares()) marks.push_back(flare.position);
 	}
 	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations, .colors = match.colors, .names = mission ? &mission->get_names() : nullptr, .marks = marks, .seconds = elapsed_seconds, .groups = groups, .formation = formation, .target_order = target_order, .ignores_keys = is_menu_open || is_watching() || building_tech.has_value() || is_choosing_ability_target};
 	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
@@ -2342,11 +2348,11 @@ void GameView::draw_overlay()
 	if (mission)
 	{
 		mission->draw_scene(get_world(), hud_top);
-		mission->draw_windows(hud_top);
+		mission->draw_windows(get_world(), camera, hud_top);
 		if (mission->takes_diplomacy()) diplomacy.toggle();
 	}
 	if (actions.wants_diplomacy) diplomacy.toggle();
-	if (!is_menu_open) diplomacy.draw({.world = get_world(), .player = get_player(), .names = player_names, .colors = match.colors, .civilizations = match.civilizations, .rules = rules, .is_mission = mission.has_value(), .can_give = !start.replay && match.human.has_value()}, pending_commands);
+	if (!is_menu_open) diplomacy.draw({.world = get_world(), .player = get_player(), .names = player_names, .colors = match.colors, .civilizations = match.civilizations, .rules = rules, .is_mission = mission != nullptr, .can_give = !start.replay && match.human.has_value()}, pending_commands);
 	CheatWindow::Actions cheat_actions = is_menu_open ? CheatWindow::Actions() : cheats.draw(get_world(), get_player(), fog.is_enabled());
 	for (sim::Command& command : cheat_actions.commands) pending_commands.push_back(std::move(command));
 	if (cheat_actions.reveals_map) fog.disable();
@@ -2539,7 +2545,7 @@ void GameView::draw_result()
 	const sim::World& world = get_world();
 	if (statistics.is_open())
 	{
-		statistics.draw({.world = world, .names = player_names, .colors = match.colors, .civilizations = match.civilizations, .rules = rules, .is_mission = mission.has_value()});
+		statistics.draw({.world = world, .names = player_names, .colors = match.colors, .civilizations = match.civilizations, .rules = rules, .is_mission = mission != nullptr});
 		return;
 	}
 	if (mission)

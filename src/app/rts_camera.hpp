@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <glm/glm.hpp>
 
 namespace app
@@ -29,6 +31,9 @@ public:
 	float get_angle() const { return angle; }
 	// the one with which it looks in this direction
 	float get_angle(glm::vec2 direction) const;
+	// From there in this direction, like the camera of a film, until it leaves the view. What it sees on the ground is in the middle afterwards.
+	void set_view(glm::vec3 eye, glm::vec3 direction);
+	void leave_view() { view.reset(); }
 	glm::mat4 get_view_projection(float aspect_ratio) const;
 
 private:
@@ -42,5 +47,11 @@ private:
 	float distance = 20.0f;
 	float angle = 0.0f;
 	float max_distance;
+	struct View
+	{
+		glm::vec3 eye;
+		glm::vec3 direction;
+	};
+	std::optional<View> view;
 };
 } // namespace app

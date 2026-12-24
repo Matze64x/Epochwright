@@ -129,6 +129,7 @@ std::vector<Command> ComputerPlayer::play(const World& world)
 	if (!is_mission) advance(world, overview, commands);
 	upgrade(world, overview, commands);
 	build(world, overview, commands);
+	build_walls(world, overview, commands);
 	rebalance(world, overview);
 	assign_workers(world, overview, commands);
 	train_aircraft(world, overview, commands);
@@ -173,6 +174,11 @@ ComputerPlayer::Overview ComputerPlayer::look_around(const World& world) const
 		if (type.is_building)
 		{
 			overview.building_counts[entity.type]++;
+			if (type.is_wall || type.is_gate)
+			{
+				(entity.ticks_to_build > 0 ? overview.unfinished_walls : overview.walls).push_back(id);
+				continue;
+			}
 			if (entity.ticks_to_build > 0) overview.unfinished_buildings.push_back(id);
 			else overview.buildings.push_back(id);
 			const bool is_center = entity.ticks_to_build == 0 && trains_workers(world, entity.type, player);

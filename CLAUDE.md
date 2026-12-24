@@ -38,7 +38,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   What only some units and civilizations can do is in `Skills` (`rules.hpp`); what a player triggers of it is an `AbilityCommand`. What units do with
   their energy (calamities of prophets, battle cries, powers of cybers, leaders and spies) is a `Power`, see `powers.cpp`; `power_effects` in `src/app` draws it.
   Units that pass forests have a grid of their own, so ask `World::get_grid(type)` for where a unit can go.
-- `src/ai`: the computer player; `air_force.cpp` is what it does with aircraft and against them. It only sees `sim::World` and only gives commands, so replays don't need it.
+- `src/ai`: the computer player; `air_force.cpp` is what it does with aircraft and against them. `town_walls.cpp` walls in its town. It only sees `sim::World` and only gives commands, so replays don't need it.
 - `src/music`: puts the game's music together from its patterns and plays it with its instruments, without SDL. Only `src/app` knows the
   sound device (`music_box`).
 - `src/net`: multiplayer over TCP, without SDL. The `Host` orders the commands of everybody and sends them out tick by tick; each `Client` only simulates

@@ -58,6 +58,9 @@ private:
 		std::vector<sim::EntityId> transports;
 		std::vector<sim::EntityId> buildings;
 		std::vector<sim::EntityId> unfinished_buildings;
+		// and gates; the others don't have them
+		std::vector<sim::EntityId> walls;
+		std::vector<sim::EntityId> unfinished_walls;
 		// where the town is
 		std::optional<sim::EntityId> center;
 		// with those that are about to start
@@ -82,6 +85,14 @@ private:
 	uint64_t next_raid_tick = 0;
 	// by type
 	std::vector<Role> roles;
+	// where the town ends; not everybody wants that
+	struct WallPlan
+	{
+		sim::Vec2 center;
+		int64_t radius;
+	};
+	std::optional<WallPlan> walls;
+	std::optional<bool> wants_walls;
 	// what is left after the commands of this turn
 	sim::Resources budget{};
 
@@ -99,6 +110,9 @@ private:
 	void rebalance(const sim::World& world, Overview& overview);
 	void assign_workers(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
 	void build(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
+	std::optional<uint32_t> find_wall_tech(const sim::World& world, uint32_t worker_type, bool is_gate) const;
+	void plan_walls(const sim::World& world, const Overview& overview);
+	void build_walls(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
 	bool build_storage(const sim::World& world, Overview& overview, std::vector<sim::Command>& commands);
 	void advance(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);
 	void train_soldiers(const sim::World& world, const Overview& overview, std::vector<sim::Command>& commands);

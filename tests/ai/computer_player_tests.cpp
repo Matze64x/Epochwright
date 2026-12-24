@@ -234,3 +234,36 @@ TEST_CASE("the computer uses the abilities of its units and buildings")
 	CHECK(has_launched);
 	CHECK(has_frenzy);
 }
+
+TEST_CASE("the computer walls in its town, but not itself")
+{
+	sim::Setup setup = make_setup();
+	setup.players[1].resources = {5000, 5000, 5000, 5000, 0};
+	const uint32_t wall = uint32_t(setup.rules.types.size());
+	setup.rules.types.push_back({.size = 1, .is_obstacle = true, .hit_points = 500, .is_building = true, .is_wall = true});
+	setup.rules.types.push_back({.size = 1, .hit_points = 500, .is_building = true, .is_gate = true});
+	for (const uint32_t type : {wall, wall + 1}) setup.rules.techs.push_back({.type = type, .costs = {0, 0, 10, 0, 0}, .ticks = 60, .first_epoch = 0, .last_epoch = 9, .producers = {Worker}});
+	setup.rules.max_population = 40;
+	// the other town only stands there, so that there is enough time
+	setup.rules.types.push_back({.size = 2, .is_obstacle = true, .hit_points = 100000000, .is_building = true});
+	setup.rules.techs[0].producers.push_back(wall + 2);
+	std::erase_if(setup.entities, [](const auto& entity) { return entity.player == 2; });
+	add_entity(setup, Type(wall + 2), 2, 46, 46);
+
+	std::size_t builder_count = 0;
+	for (uint32_t seed = 1; seed <= 6; seed++)
+	{
+		const World world = play({ai::ComputerPlayer(1, ai::Difficulty::Hard, seed)}, 20, setup);
+		const int wall_count = count(world, 1, Type(wall));
+		if (wall_count == 0) continue;
+		builder_count++;
+		CHECK(wall_count >= 40);
+		CHECK(count(world, 1, Type(wall + 1)) >= 8);
+		// from the center to the other town
+		const auto center = std::ranges::find_if(world.get_entities(), [](const sim::Entity& entity) { return entity.type == Worker && entity.is_alive; });
+		CHECK(world.can_reach(*center, {Fixed::from_int(46), Fixed::from_int(46)}, 1));
+	}
+	// not everybody likes walls
+	CHECK(builder_count >= 2);
+	CHECK(builder_count < 6);
+}

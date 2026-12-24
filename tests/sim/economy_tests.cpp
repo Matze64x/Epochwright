@@ -490,3 +490,19 @@ TEST_CASE("who starts in a later epoch has done the research up to that one")
 	CHECK(world.get_players()[1].research == std::set<uint32_t>{0, 1});
 	CHECK(world.get_entities()[unit].hit_points == 40);
 }
+
+TEST_CASE("special resources are only needed in the epochs of what costs them")
+{
+	sim::Rules rules;
+	rules.techs.push_back({.type = 0, .costs = {0, 0, 0, 0, 0, 10}, .first_epoch = 2, .last_epoch = 4});
+	constexpr std::size_t tin = std::size_t(sim::Resource::Tin);
+	CHECK(rules.is_needed(std::size_t(sim::Resource::Iron), 0));
+	CHECK(!rules.is_needed(tin, 3));
+	rules.resource_count = sim::resource_count;
+	CHECK(rules.is_needed(std::size_t(sim::Resource::Gold), 0));
+	CHECK(!rules.is_needed(std::size_t(sim::Resource::Iron), 3));
+	CHECK(!rules.is_needed(tin, 1));
+	CHECK(rules.is_needed(tin, 2));
+	CHECK(rules.is_needed(tin, 4));
+	CHECK(!rules.is_needed(tin, 5));
+}

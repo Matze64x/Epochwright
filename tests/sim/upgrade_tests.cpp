@@ -221,3 +221,58 @@ TEST_CASE("setups with impossible upgrades are rejected")
 	setup.rules.techs[3].upgrades = {{.old_type = clubman, .new_type = swordsman}};
 	CHECK_THROWS_AS(World(setup), std::invalid_argument);
 }
+
+TEST_CASE("automatic upgrades come with the epoch, for nothing")
+{
+	sim::Setup setup = make_advanced_game();
+	setup.rules.techs[upgrade_to_maceman].is_automatic = true;
+	const EntityId building = add_entity(setup, barracks, at(10, 10), 1);
+	const EntityId own = add_entity(setup, clubman, at(5, 5), 1);
+	const EntityId enemy = add_entity(setup, clubman, at(25, 25), 2);
+	World world(setup);
+	CHECK(!world.is_available(1, upgrade_to_maceman, barracks));
+	run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = advance}}, 3);
+	REQUIRE(world.get_players()[1].epoch == 1);
+	CHECK(world.get_entities()[own].type == maceman);
+	CHECK(world.get_entities()[own].hit_points == 200);
+	CHECK(world.get_entities()[enemy].type == clubman);
+	CHECK(world.get_players()[1].resources[0] == 1000);
+	CHECK(find_available(world, 1) == std::vector<uint32_t>{train_maceman, advance});
+}
+
+TEST_CASE("research can make something cheaper and faster to train")
+{
+	sim::Setup setup = make_game(0);
+	setup.rules.research.push_back({.types = {{clubman, {.cost_reduction = 20, .time_reduction = 50}}}});
+	setup.rules.techs.push_back({.type = std::nullopt, .costs = {}, .ticks = 1, .first_epoch = 0, .last_epoch = 9, .producers = {barracks}, .research = 0});
+	const uint32_t research = uint32_t(setup.rules.techs.size() - 1);
+	// whoever starts in this epoch would know it already
+	setup.rules.techs[research].first_epoch = 1;
+	setup.players[1].allowed_techs.insert(research);
+	const EntityId building = add_entity(setup, barracks, at(10, 10), 1);
+	add_entity(setup, clubman, at(25, 25), 2);
+	World world(setup);
+	const sim::Tech& training = world.get_rules().techs[train_clubman];
+	CHECK(world.get_costs(1, training)[0] == 10);
+	run(world, {sim::TrainCommand{.player = 1, .building = building, .tech = research}}, 3);
+	CHECK(world.get_costs(1, training)[0] == 8);
+	CHECK(world.get_ticks(1, training) == 10);
+	CHECK(world.get_costs(2, training)[0] == 10);
+	CHECK(world.get_ticks(2, training) == 20);
+}
+
+TEST_CASE("players can have to do the research of the epoch that they start in")
+{
+	for (const bool has_to : {false, true})
+	{
+		sim::Setup setup = make_game(1);
+		setup.rules.has_research_of_first_epoch = has_to;
+		for (const uint32_t epoch : {0u, 1u})
+		{
+			setup.rules.research.emplace_back();
+			setup.rules.techs.push_back({.type = std::nullopt, .costs = {}, .ticks = 1, .first_epoch = epoch, .last_epoch = 9, .producers = {barracks}, .research = epoch});
+		}
+		const World world(setup);
+		CHECK(world.get_players()[1].research == (has_to ? std::set<uint32_t>{0} : std::set<uint32_t>{0, 1}));
+	}
+}

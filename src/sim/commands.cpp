@@ -258,8 +258,7 @@ void World::execute(const CheatCommand& command)
 	{
 		const auto is_epoch = [&](uint32_t tech) { return rules.techs[tech].advances_epoch(); };
 		if (target.epoch >= rules.last_epoch || std::ranges::none_of(rules.techs, [&](const Tech& tech) { return tech.advances_epoch() && tech.first_epoch <= target.epoch && target.epoch <= tech.last_epoch; })) return;
-		target.epoch++;
-		target.statistics.epoch_ticks.emplace(target.epoch, tick_count);
+		advance_epoch(command.target);
 		// it would lead to the one after that
 		for (const EntityId id : buildings)
 		{

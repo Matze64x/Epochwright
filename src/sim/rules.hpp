@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -387,6 +388,9 @@ struct Research
 		bool converts_priests = false;
 		bool converts_buildings = false;
 		uint32_t recharge_rate = 0;
+		// of what it costs and takes to make one, in percent
+		uint32_t cost_reduction = 0;
+		uint32_t time_reduction = 0;
 	};
 
 	// by type
@@ -423,6 +427,8 @@ struct Tech
 	std::vector<uint32_t> producers;
 	// Until a player has done them, only the old types are available, and afterwards only the new ones.
 	std::vector<Upgrade> upgrades{};
+	// the upgrades come with the first epoch, for nothing
+	bool is_automatic = false;
 	// in Rules::research
 	std::optional<uint32_t> research{};
 	// only for civilizations with this power, or only for those without the other one, which have something better
@@ -436,6 +442,8 @@ struct Rules
 {
 	// the first ones that exist in this game
 	std::size_t resource_count = first_resource_count;
+	// whether players still have to do the research of the epoch that they start in
+	bool has_research_of_first_epoch = false;
 	std::vector<EntityType> types;
 	std::vector<Tech> techs;
 	// by the family of the defender, then by the class of the attacker; whoever is not in it takes all of the damage
@@ -460,7 +468,18 @@ struct Rules
 		Resources costs{};
 	};
 	std::optional<Capitol> capitol{};
+	// whether a resource is of any use in an epoch; workers don't have to get the others yet
+	bool is_needed(std::size_t resource, uint32_t epoch) const;
 	// see EntityType::powers
 	std::vector<Power> powers{};
 };
+
+inline bool Rules::is_needed(std::size_t resource, uint32_t epoch) const
+{
+	// the others are only needed for a while
+	constexpr std::size_t common_count = 4;
+	if (resource >= resource_count) return false;
+	if (resource_count == first_resource_count || resource < common_count) return true;
+	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.costs[resource] > 0 && tech.first_epoch <= epoch && epoch <= tech.last_epoch; });
+}
 } // namespace sim

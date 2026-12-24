@@ -128,6 +128,7 @@ uint64_t hash_setup(const Setup& setup)
 	for (const Tech& tech : setup.rules.techs)
 	{
 		if (tech.research) hash.add(*tech.research);
+		if (tech.is_automatic) hash.add(true);
 	}
 	for (const Research& research : setup.rules.research)
 	{
@@ -135,6 +136,8 @@ uint64_t hash_setup(const Setup& setup)
 		{
 			for (const uint32_t value : {type, change.hit_points, change.damage, change.recharge_rate, uint32_t(change.converts_priests), uint32_t(change.converts_buildings)}) hash.add(value);
 			for (const Fixed value : {change.speed, change.attack_range, change.sight_range}) hash.add(value);
+			// only if there are any, so that games without them stay the same
+			if (change.cost_reduction > 0 || change.time_reduction > 0) hash.add(uint64_t(change.cost_reduction) << 32 | change.time_reduction);
 			hash.add(change.auras.has_value());
 			if (!change.auras) continue;
 			for (const Aura& aura : *change.auras) add_aura(aura);
@@ -238,7 +241,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		{
 			if (tech.first_epoch > player.epoch || !is_for(id, tech) || player.forbidden_techs.contains(uint32_t(&tech - rules.techs.data()))) continue;
 			for (const Upgrade& upgrade : tech.upgrades) players[id].upgraded_types.emplace(upgrade.old_type, upgrade.new_type);
-			if (tech.research) finish_research(id, *tech.research);
+			if (tech.research && !(rules.has_research_of_first_epoch && tech.first_epoch == player.epoch)) finish_research(id, *tech.research);
 		}
 		for (const uint32_t index : player.done_techs)
 		{
@@ -533,13 +536,42 @@ Resources World::get_costs(PlayerId player, const Tech& tech) const
 	{
 		for (uint32_t& cost : costs) cost = (cost * (100 - bonus->cost_reduction) + 50) / 100;
 	}
+	if (const uint32_t reduction = get_reduction(player, tech, &Research::Change::cost_reduction); reduction > 0)
+	{
+		for (uint32_t& cost : costs) cost = (cost * (100 - reduction) + 50) / 100;
+	}
 	return costs;
 }
 
 uint32_t World::get_ticks(PlayerId player, const Tech& tech) const
 {
 	const Bonus* const bonus = find_bonus(player, tech);
-	return bonus ? tech.ticks * (100 - bonus->time_reduction) / 100 : tech.ticks;
+	const uint32_t ticks = bonus ? tech.ticks * (100 - bonus->time_reduction) / 100 : tech.ticks;
+	return ticks * (100 - get_reduction(player, tech, &Research::Change::time_reduction)) / 100;
+}
+
+uint32_t World::get_reduction(PlayerId player, const Tech& tech, uint32_t Research::Change::* reduction) const
+{
+	// nothing is for free
+	constexpr uint32_t max_reduction = 75;
+	if (!tech.type) return 0;
+	uint32_t sum = 0;
+	for (const uint32_t research : players[player].research)
+	{
+		const auto change = rules.research[research].types.find(*tech.type);
+		if (change != rules.research[research].types.end()) sum += change->second.*reduction;
+	}
+	return std::min(sum, max_reduction);
+}
+
+void World::advance_epoch(PlayerId player)
+{
+	players[player].epoch++;
+	players[player].statistics.epoch_ticks.emplace(players[player].epoch, tick_count);
+	for (const Tech& tech : rules.techs)
+	{
+		if (tech.is_automatic && tech.first_epoch == players[player].epoch && is_for(player, tech)) do_upgrades(player, tech);
+	}
 }
 
 uint32_t World::get_ticks(PlayerId player, const Tech& tech, uint32_t producer) const
@@ -636,7 +668,7 @@ bool World::is_for(PlayerId player, const Tech& tech) const
 bool World::is_available(PlayerId player, uint32_t tech_index, uint32_t producer_type) const
 {
 	const Tech& tech = rules.techs[tech_index];
-	if (!is_for(player, tech)) return false;
+	if (!is_for(player, tech) || tech.is_automatic) return false;
 	const uint32_t epoch = players[player].epoch;
 	if (players[player].forbidden_techs.contains(tech_index)) return false;
 	const bool is_allowed = players[player].allowed_techs.contains(tech_index);

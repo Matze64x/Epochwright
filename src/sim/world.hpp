@@ -624,6 +624,9 @@ private:
 	// null if the player doesn't own such a building or it isn't complete
 	Entity* find_building(PlayerId player, EntityId id);
 	void pay(PlayerId player, const Resources& costs);
+	// by research, in percent
+	uint32_t get_reduction(PlayerId player, const Tech& tech, uint32_t Research::Change::* reduction) const;
+	void advance_epoch(PlayerId player);
 
 	// behavior.cpp
 	void set_order(Entity& entity, Order order, EntityId target = 0);

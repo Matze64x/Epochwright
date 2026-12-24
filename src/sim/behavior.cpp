@@ -568,11 +568,7 @@ void World::update_production(EntityId id)
 	if (player.works_fast) entities[id].queue_ticks = ticks;
 	else if (entities[id].queue_ticks < ticks) entities[id].queue_ticks++;
 	if (entities[id].queue_ticks < ticks) return;
-	if (tech.advances_epoch())
-	{
-		player.epoch++;
-		player.statistics.epoch_ticks.emplace(player.epoch, tick_count);
-	}
+	if (tech.advances_epoch()) advance_epoch(player_id);
 	else if (tech.research) finish_research(player_id, *tech.research);
 	else if (!tech.type) do_upgrades(player_id, tech);
 	else

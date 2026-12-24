@@ -237,6 +237,12 @@ std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(c
 	}
 	for (std::size_t i = 0; i < resource_count; i++)
 	{
+		// a little before it is needed
+		if (!world.get_rules().is_needed(i, epoch) && !world.get_rules().is_needed(i, epoch + 1))
+		{
+			weights[i] = 0;
+			continue;
+		}
 		const uint32_t amount = world.get_players()[player].resources[i];
 		// nothing needs much stone
 		if (amount < scarce_amount && Resource(i) != Resource::Stone) weights[i] *= 3;

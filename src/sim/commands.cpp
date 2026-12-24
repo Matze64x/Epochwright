@@ -18,7 +18,7 @@ constexpr uint32_t ticks_to_explode = 10 * ticks_per_second;
 void World::execute(const MoveCommand& command)
 {
 	// what flies has no area, as it can go everywhere
-	std::map<std::pair<bool, uint32_t>, std::vector<EntityId>> groups;
+	std::map<std::pair<uint32_t, uint32_t>, std::vector<EntityId>> groups;
 	const Vec2 target = clamp_to_map(grid, command.target);
 	const std::vector<EntityId> selected = select_entities(command.player, command.entities);
 	Fixed pace;
@@ -35,7 +35,8 @@ void World::execute(const MoveCommand& command)
 			if (!cell || nav.get_area(*cell) == NavGrid::no_area) continue;
 			area = nav.get_area(*cell);
 		}
-		groups[{&get_grid(type) != &grid, area}].push_back(id);
+		const NavGrid* const nav = &get_grid(type);
+		groups[{nav == &grid ? 0 : water_grid && nav == &*water_grid ? 2 : 1, area}].push_back(id);
 		if (type.is_plane) continue;
 		pace = pace == Fixed() ? type.speed : std::min(pace, type.speed);
 		fastest = std::max(fastest, type.speed);
@@ -43,7 +44,7 @@ void World::execute(const MoveCommand& command)
 	if (!command.formation.keeps_pace || pace == fastest) pace = Fixed();
 	for (const auto& [key, group] : groups)
 	{
-		const NavGrid& nav = key.first ? *forest_grid : grid;
+		const NavGrid& nav = key.first == 0 ? grid : key.first == 1 ? *forest_grid : *water_grid;
 		std::vector<Vec2> starts;
 		for (const EntityId id : group) starts.push_back(command.is_queued ? get_last_position(entities[id]) : entities[id].position);
 		const std::vector<Vec2> places = find_places(group, starts, nav, key.second, target, command.formation);
@@ -106,6 +107,25 @@ void World::execute(const BuildCommand& command)
 	if (!tech.type || !rules.types[*tech.type].is_building || !can_afford(command.player, get_costs(command.player, tech))) return;
 	const uint32_t type_index = *get_created_type(command.player, tech);
 	const EntityType& type = rules.types[type_index];
+	if (type.is_bridge)
+	{
+		const std::optional<Bridge> bridge = find_bridge(clamp_to_map(grid, command.position), command.direction);
+		if (!bridge || !can_build_bridge(*bridge) || check_territory(command.player, type, bridge->middle) != TerritoryCheck::Allowed) return;
+		std::vector<EntityId> workers = select_entities(command.player, command.entities);
+		std::erase_if(workers, [&](EntityId id)
+		{
+			const Entity& worker = entities[id];
+			return !get_type(worker).is_worker || !is_available(command.player, command.tech, worker.type) || (!can_reach(worker, bridge->middle - bridge->span, 1) && !can_reach(worker, bridge->middle + bridge->span, 1));
+		});
+		if (workers.empty()) return;
+		pay(command.player, get_costs(command.player, tech));
+		const EntityId id = add_bridge(type_index, command.player, *bridge);
+		entities[id].total_ticks_to_build = std::max(get_ticks(command.player, tech), 1u);
+		entities[id].ticks_to_build = entities[id].total_ticks_to_build;
+		entities[id].hit_points = 1;
+		for (const EntityId worker : workers) add_order(worker, {.kind = QueuedOrder::Kind::Interact, .position = bridge->middle, .target = id}, command.is_queued);
+		return;
+	}
 	const Vec2 position = align_building(type, clamp_to_map(grid, command.position));
 	if (!grid.find_cell(position) || !(type.is_gate ? can_build_gate(command.player, type, position, command.direction) : can_build_at(type, position, command.direction) || can_replace_wall(command.player, type, position))) return;
 	if (check_territory(command.player, type, position) != TerritoryCheck::Allowed) return;
@@ -279,6 +299,7 @@ void World::execute(const CheatCommand& command)
 		Vec2 position = clamp_to_map(grid, command.position);
 		if (type.is_building)
 		{
+			if (type.is_bridge || type.is_road) return;
 			position = align_building(type, position);
 			if (type.is_gate)
 			{

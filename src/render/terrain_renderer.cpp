@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <utility>
@@ -45,7 +46,7 @@ struct PushConstants
 	float seconds;
 	uint32_t brightness_id;
 	uint32_t brightness_generation;
-	// 1 for a brightness per cell, 2 for kinds of terrain that belong to corners
+	// 1 for a brightness per cell, 2 for kinds of terrain that belong to corners, 4 for roads, which come after the brightness
 	uint32_t flags;
 	uint32_t shadow_map_id;
 	uint32_t shadow_map_generation;
@@ -105,6 +106,37 @@ Mesh build_mesh(const formats::TerrainMap& map, const std::vector<bool>& replace
 	return mesh;
 }
 } // namespace
+
+std::vector<uint32_t> pack_roads(uint32_t map_size, std::span<const RoadCell> cells)
+{
+	// the same as in terrain_common.slang
+	constexpr uint32_t road_bit = 1u << 8;
+	constexpr uint32_t style_shift = 9;
+	constexpr uint32_t planned_bit = 1u << 11;
+	constexpr uint32_t impossible_bit = 1u << 12;
+	constexpr uint32_t near_bit = 1u << 13;
+	constexpr uint32_t offset_x_shift = 14;
+	constexpr uint32_t offset_y_shift = 20;
+	constexpr float offset_steps = 63.0f;
+	if (std::ranges::none_of(cells, &RoadCell::is_road)) return {};
+	std::vector<uint32_t> packed(cells.size());
+	for (std::size_t i = 0; i < cells.size(); i++)
+	{
+		const RoadCell& cell = cells[i];
+		if (!cell.is_road) continue;
+		const glm::uvec2 offset(glm::round((glm::clamp(cell.offset, -0.5f, 0.5f) + 0.5f) * offset_steps));
+		packed[i] |= road_bit | cell.links | uint32_t(cell.style) << style_shift | offset.x << offset_x_shift | offset.y << offset_y_shift;
+		if (cell.is_planned) packed[i] |= planned_bit;
+		if (cell.is_impossible) packed[i] |= impossible_bit;
+		const int64_t x = int64_t(i % map_size);
+		const int64_t y = int64_t(i / map_size);
+		for (int64_t near_y = std::max<int64_t>(y - 1, 0); near_y <= std::min<int64_t>(y + 1, int64_t(map_size) - 1); near_y++)
+		{
+			for (int64_t near_x = std::max<int64_t>(x - 1, 0); near_x <= std::min<int64_t>(x + 1, int64_t(map_size) - 1); near_x++) packed[std::size_t(near_y) * map_size + std::size_t(near_x)] |= near_bit;
+		}
+	}
+	return packed;
+}
 
 void TerrainRenderer::declare_resources(vkte::ResourceDeclarations& declarations, vkte::MemoryManager& memory_manager, const vkte::FrameSettings& frame_settings)
 {
@@ -171,6 +203,17 @@ void TerrainRenderer::set_terrain(vkte::MemoryManager& memory_manager, const Ter
 		references.push_back(TextureReference{.id = texture.id, .generation = texture.generation, .cell_counts = glm::vec2(asset.water_cell_count)});
 	}
 
+	// after those of the water
+	has_road_textures = std::ranges::all_of(asset.road_textures, [](const formats::PixelImage& image) { return !image.pixels.empty(); });
+	if (has_road_textures)
+	{
+		for (const formats::PixelImage& road : asset.road_textures)
+		{
+			const vkte::ImageHandle texture = textures.emplace_back(add_texture(memory_manager, "road texture", road));
+			references.push_back(TextureReference{.id = texture.id, .generation = texture.generation, .cell_counts = glm::vec2(1.0f)});
+		}
+	}
+
 	map_size = asset.map.size;
 	constexpr vk::BufferUsageFlags storage_usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
 	texture_buffer = add_buffer(memory_manager, "terrain texture references", references, storage_usage);
@@ -203,8 +246,19 @@ void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memo
 {
 	if (ground_index_count == 0) return;
 	const vkte::BufferHandle brightness_buffer = brightness_buffers[engine.get_current_frame()].handle;
-	const bool has_brightness = view.brightness.size() == std::size_t(map_size) * map_size;
-	if (has_brightness) memory_manager.get_buffer(brightness_buffer).update_data(std::vector<float>(view.brightness.begin(), view.brightness.end()));
+	const std::size_t cell_count = std::size_t(map_size) * map_size;
+	const bool has_roads = has_road_textures && view.roads.size() == cell_count;
+	// roads come after it, so they need one
+	const bool has_brightness = view.brightness.size() == cell_count || has_roads;
+	if (has_brightness)
+	{
+		std::vector<uint32_t> cells;
+		cells.reserve(cell_count + view.roads.size());
+		for (const float brightness : view.brightness) cells.push_back(std::bit_cast<uint32_t>(brightness));
+		if (cells.size() != cell_count) cells.assign(cell_count, std::bit_cast<uint32_t>(1.0f));
+		if (has_roads) cells.insert(cells.end(), view.roads.begin(), view.roads.end());
+		memory_manager.get_buffer(brightness_buffer).update_data(cells);
+	}
 	const PushConstants push_constants{
 		.view_projection = view.view_projection,
 		.vertices_id = vertex_buffer.id,
@@ -219,7 +273,7 @@ void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memo
 		.seconds = view.seconds,
 		.brightness_id = has_brightness ? brightness_buffer.id : cell_buffer.id,
 		.brightness_generation = has_brightness ? brightness_buffer.generation : cell_buffer.generation,
-		.flags = (has_brightness ? 1u : 0u) | (has_corner_terrain ? 2u : 0u),
+		.flags = (has_brightness ? 1u : 0u) | (has_corner_terrain ? 2u : 0u) | (has_roads ? 4u : 0u),
 		.shadow_map_id = shadow_map.id,
 		.shadow_map_generation = shadow_map.generation
 	};

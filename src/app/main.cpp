@@ -813,7 +813,7 @@ void print_mission(const script::MissionData& data, const script::CampaignMissio
 	}
 	for (const script::MissionObjective& objective : mission.get_objectives()) std::printf("Objective %s: %s\n", objective.id.c_str(), states.at(std::size_t(objective.state)));
 	std::size_t missing = 0;
-	for (const formats::SecondMap::Unit& unit : data.map->units) missing += data.units.contains(unit.id) ? 0 : 1;
+	for (const formats::SecondMap::Unit& unit : data.map->units) missing += data.units.contains(unit.id) || unit.type.starts_with("Road") || unit.type.starts_with("Path") ? 0 : 1;
 	if (missing > 0) std::printf("%zu units of the map are missing\n", missing);
 	for (const std::string& name : mission.get_unsupported()) std::printf("Unsupported: %s\n", name.c_str());
 	if (!mission.get_error().empty()) std::printf("The mission has stopped: %s\n", mission.get_error().c_str());

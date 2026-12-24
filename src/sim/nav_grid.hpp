@@ -36,6 +36,12 @@ public:
 	void add_obstacle(int64_t first_x, int64_t first_y, uint32_t cell_count);
 	void remove_obstacle(int64_t first_x, int64_t first_y, uint32_t cell_count);
 	void update_areas();
+	// whoever walks prefers roads, as they are faster there
+	void add_road(CellIndex cell);
+	// such as for a bridge; the areas change with the next update_areas()
+	void set_terrain(CellIndex cell, Terrain kind) { terrain[cell] = kind; }
+	bool has_roads() const { return !roads.empty(); }
+	bool is_road(CellIndex cell) const { return !roads.empty() && roads[cell]; }
 
 	bool is_inside(int64_t x, int64_t y) const { return x >= 0 && y >= 0 && x < int64_t(size) && y < int64_t(size); }
 	bool is_free(CellIndex cell) const { return terrain[cell] != Terrain::None && obstacle_counts[cell] == 0; }
@@ -59,6 +65,8 @@ private:
 	std::vector<Terrain> terrain;
 	std::vector<uint16_t> obstacle_counts;
 	std::vector<uint32_t> areas;
+	// per cell; empty without any
+	std::vector<bool> roads;
 
 	bool has_free_line(Vec2 from, Vec2 to, Terrain kind) const;
 	void change_obstacles(int64_t first_x, int64_t first_y, uint32_t cell_count, int change);

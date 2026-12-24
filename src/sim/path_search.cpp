@@ -38,10 +38,12 @@ void PathSearch::run(const NavGrid& grid, CellIndex new_goal, std::span<const Ce
 
 			const int64_t x = entry.cell % size;
 			const int64_t y = entry.cell / size;
-			const auto visit = [&](int64_t step_x, int64_t step_y, uint32_t step_cost)
+			const bool is_on_road = grid.is_road(entry.cell);
+			const auto visit = [&](int64_t step_x, int64_t step_y, uint32_t usual_cost)
 			{
 				const CellIndex neighbor = CellIndex((y + step_y) * size + x + step_x);
 				Node& neighbor_node = nodes[neighbor];
+				const uint32_t step_cost = !is_on_road || !grid.is_road(neighbor) ? usual_cost : usual_cost == straight_cost ? straight_road_cost : diagonal_road_cost;
 				const uint32_t neighbor_cost = entry.cost + step_cost;
 				if (neighbor_node.search == search && neighbor_node.cost <= neighbor_cost) return;
 				neighbor_node = Node{.search = search, .cost = neighbor_cost, .next = entry.cell, .is_done = false};

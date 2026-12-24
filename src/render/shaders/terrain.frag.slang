@@ -40,6 +40,8 @@ float4 main(terrain.GroundVaryings input) : SV_Target0
 		weight_sum += weight;
 	}
 	color /= max(weight_sum, 0.0001);
+	const float4 road = terrain.get_road(pc, input.map_position, map_position_dx, map_position_dy);
+	color = lerp(color, road.rgb, road.a);
 
 	return float4(terrain.get_brightness(pc, input.map_position) * color * light.get_brightness(pc.shadow_map, float3(input.map_position, input.height), input.normal), 1.0);
 }

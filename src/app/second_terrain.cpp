@@ -29,6 +29,9 @@ constexpr std::array cliff_textures{CliffTexture{"Temperate", "terr_cliff01"}, C
 // how many cells the images of the ground and the water cover; only the program knew
 constexpr float ground_cell_count = 8.0f;
 constexpr float water_cell_count = 10.0f;
+// by render::RoadStyle
+constexpr std::array<std::string_view, render::road_style_count> road_textures{"road1_piece_r", "road2_piece_r", "road3_piece_r", "path_piece"};
+constexpr std::array<std::pair<std::string_view, std::string_view>, 3> bridge_files{{{"bld_bridge1_span", "bld_bridge1_span"}, {"bld_bridge5_span", "bld_bridge5_end"}, {"bld_bridge10_span", "bld_bridge10_end"}}};
 // which of the twelve months the ground is shown in, starting with 0
 constexpr std::size_t month = 6;
 
@@ -90,6 +93,10 @@ render::TerrainAsset make_terrain(const SecondGameModels& game, const formats::S
 	}
 	if (std::optional<formats::PixelImage> water = game.load_texture(water_texture)) asset.water_frames.push_back(std::move(*water));
 	asset.water_cell_count = water_cell_count;
+	for (std::size_t i = 0; i < road_textures.size(); i++)
+	{
+		if (std::optional<formats::PixelImage> road = game.load_texture(road_textures[i])) asset.road_textures[i] = std::move(*road);
+	}
 	return asset;
 }
 // Puts the pieces of the cliffs into the ground; returns their rock.
@@ -193,6 +200,17 @@ SecondTerrain make_second_terrain(const SecondGameModels& game, const formats::S
 {
 	SecondTerrain terrain{.ground = make_terrain(game, map), .rock = std::nullopt};
 	terrain.rock = add_cliffs(game, map, terrain.ground);
+	for (const auto& [middle, end] : bridge_files)
+	{
+		const auto load = [&](std::string_view file)
+		{
+			render::ModelAsset asset = std::move(game.load_file(file).asset);
+			// what it is built with is always there
+			std::erase_if(asset.model.materials, [](const formats::CemMaterial& material) { return material.texture_name.starts_with("scaffold"); });
+			return asset;
+		};
+		terrain.bridges.push_back({.middle = load(middle), .end = load(end)});
+	}
 	return terrain;
 }
 

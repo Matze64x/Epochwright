@@ -37,6 +37,9 @@ private:
 
 	static constexpr uint32_t straight_cost = 10;
 	static constexpr uint32_t diagonal_cost = 14;
+	// between two cells of a road, about as much less as it takes less time, see road_speed in movement.cpp
+	static constexpr uint32_t straight_road_cost = 8;
+	static constexpr uint32_t diagonal_road_cost = 11;
 
 	uint32_t search = 0;
 	CellIndex goal = 0;

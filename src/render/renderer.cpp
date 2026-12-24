@@ -129,7 +129,7 @@ bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui
 	const FrameResources& frame = frames[engine.get_current_frame()];
 	model_renderer.reserve_instances(engine.get_memory_manager(), engine.get_current_frame(), view.model.instances.size());
 	particle_renderer.reserve(engine.get_memory_manager(), engine.get_current_frame(), view.particles.size());
-	terrain_renderer.reserve_brightness(engine.get_memory_manager(), engine.get_current_frame(), view.terrain.brightness.size());
+	terrain_renderer.reserve_brightness(engine.get_memory_manager(), engine.get_current_frame(), std::max(view.terrain.brightness.size(), view.terrain.roads.size()) + view.terrain.roads.size());
 	engine.begin_frame();
 	const std::optional<uint32_t> image_idx = acquire_image(frame);
 	if (!image_idx)

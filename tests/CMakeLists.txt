@@ -63,6 +63,7 @@ add_executable(sim_tests
 	sim/order_tests.cpp
 	sim/power_tests.cpp
 	sim/replay_tests.cpp
+	sim/road_tests.cpp
 	sim/script_tests.cpp
 	sim/skill_tests.cpp
 	sim/territory_tests.cpp

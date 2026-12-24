@@ -16,6 +16,8 @@ namespace
 constexpr Fixed half = Fixed::from_ratio(1, 2);
 constexpr Fixed one = Fixed::from_int(1);
 // how close it has to come to a point on the way
+// how much faster it is there
+constexpr Fixed road_speed = Fixed::from_ratio(13, 10);
 constexpr Fixed waypoint_radius = Fixed::from_ratio(3, 10);
 // how many cells of its path it looks ahead for a shortcut
 constexpr uint32_t max_look_ahead = 24;
@@ -154,6 +156,23 @@ std::pair<Vec2, uint32_t> World::find_waypoint(const Entity& entity, Vec2 positi
 	{
 		return type.medium == Medium::Air || (get_length(point - position) <= max_direct_distance && nav.has_free_line(position, point, type.radius, kind));
 	};
+	if (nav.has_roads() && type.medium == Medium::Land && path_position < entity.path.size())
+	{
+		// it doesn't cut corners as long as the way uses a road
+		constexpr uint32_t road_look_ahead = 4;
+		const uint32_t last = uint32_t(std::min<std::size_t>(entity.path.size(), std::size_t(path_position) + max_look_ahead));
+		const auto is_road = [&](CellIndex cell) { return nav.is_road(cell); };
+		const auto path = std::span(entity.path).subspan(path_position, last - path_position);
+		if (const auto road = std::ranges::find_if(path, is_road); road != path.end())
+		{
+			uint32_t next = path_position;
+			// up to the road, or along it
+			const uint32_t start = uint32_t(road - path.begin()) + path_position;
+			const uint32_t end = start > path_position ? start + 1 : std::min(path_position + road_look_ahead, last);
+			for (uint32_t i = next + 1; i < end && is_direct(nav.get_center(entity.path[i])); i++) next = i;
+			return {nav.get_center(entity.path[next]), next + 1};
+		}
+	}
 	if (path_position >= entity.path.size() || is_direct(entity.destination)) return {entity.destination, uint32_t(entity.path.size())};
 	uint32_t next = path_position;
 	const uint32_t end = uint32_t(std::min<std::size_t>(entity.path.size(), std::size_t(path_position) + max_look_ahead));
@@ -220,7 +239,12 @@ void World::move(Entity& entity)
 	const EntityType& type = get_type(entity);
 	const bool is_last = entity.path_position >= entity.path.size();
 	const bool keeps_pace = entity.pace > Fixed() && (entity.order == Order::Move || entity.order == Order::AttackMove);
-	const Fixed speed = keeps_pace ? std::min(type.speed, entity.pace) : type.speed;
+	Fixed speed = keeps_pace ? std::min(type.speed, entity.pace) : type.speed;
+	if (const NavGrid& nav = get_grid(type); nav.has_roads() && type.medium == Medium::Land)
+	{
+		const std::optional<CellIndex> cell = nav.find_cell(entity.position);
+		if (cell && nav.is_road(*cell)) speed = speed * road_speed;
+	}
 	Vec2 way = entity.waypoint - entity.position;
 	Fixed distance = get_length(way);
 	if (is_last && distance <= speed)

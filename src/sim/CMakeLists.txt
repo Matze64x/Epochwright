@@ -1,5 +1,6 @@
 add_library(sim STATIC
 	behavior.cpp
+	bridges.cpp
 	command.hpp
 	commands.cpp
 	fixed.hpp

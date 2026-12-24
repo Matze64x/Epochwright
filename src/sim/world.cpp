@@ -91,6 +91,8 @@ uint64_t hash_setup(const Setup& setup)
 		if (type.shot_speed > Fixed()) hash.add(type.shot_speed);
 		if (type.is_wall) hash.add(true);
 		if (type.replaces_walls) hash.add(true);
+		if (type.is_road) hash.add(true);
+		if (type.is_bridge) hash.add(true);
 		if (type.is_market) hash.add(true);
 		if (type.ticks_per_food > 0) hash.add(type.ticks_per_food);
 		add_skills(hash, setup.rules, type.skills);
@@ -171,6 +173,7 @@ uint64_t hash_setup(const Setup& setup)
 	for (const Fixed height : setup.heights) hash.add(height);
 	// only if there are any, so that games without them stay the same
 	for (const uint16_t territory : setup.territories) hash.add(territory);
+	for (const CellIndex cell : setup.roads) hash.add(cell);
 	if (!setup.territories.empty())
 	{
 		for (const EntityType& type : setup.rules.types) hash.add(type.claims_territory);
@@ -268,6 +271,12 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	};
 	has_hiding = has_skill([](const Skills& skills) { return skills.is_cloaked || skills.hides_when_idle || skills.ability == Ability::Cloak; });
 	if (has_skill([](const Skills& skills) { return skills.passes_forests; })) forest_grid.emplace(setup.map_size, setup.terrain);
+	if (std::ranges::any_of(rules.types, &EntityType::is_bridge)) water_grid.emplace(setup.map_size, setup.terrain);
+	for (const CellIndex cell : setup.roads)
+	{
+		if (cell >= grid.get_cell_count()) throw std::invalid_argument("A road is outside of the map");
+		add_road(cell);
+	}
 	first_in_cell.resize(grid.get_cell_count() + 1);
 	for (const Setup::Entity& entity : setup.entities)
 	{
@@ -276,7 +285,13 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 		if (entity.player >= players.size()) players.resize(std::size_t(entity.player) + 1);
 		player_types.resize(players.size());
 		civilizations.resize(players.size());
-		add_entity(entity.type, entity.player, entity.position, entity.facing);
+		const EntityId id = add_entity(entity.type, entity.player, entity.position, entity.facing);
+		if (!rules.types[entity.type].is_bridge) continue;
+		// from the maps of others, so it could be anything
+		constexpr Fixed max_span = Fixed::from_int(20);
+		if (get_length(entity.span) > max_span) throw std::invalid_argument("A bridge is too long");
+		entities[id].span = entity.span;
+		open_bridge(entities[id], true);
 	}
 	find_gate_groups();
 	if (players.empty()) players.resize(1);
@@ -284,6 +299,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	civilizations.resize(players.size());
 	grid.update_areas();
 	if (forest_grid) forest_grid->update_areas();
+	if (water_grid) water_grid->update_areas();
 	has_grid_changed = false;
 	for (std::size_t i = 0; i < setup.entities.size(); i++)
 	{
@@ -354,6 +370,7 @@ void World::tick(std::span<const Command> commands)
 	{
 		grid.update_areas();
 		if (forest_grid) forest_grid->update_areas();
+		if (water_grid) water_grid->update_areas();
 	}
 	has_grid_changed = false;
 	if (std::exchange(has_new_obstacle, false)) avoid_new_obstacles();
@@ -777,13 +794,16 @@ bool World::can_build_at(const EntityType& type, Vec2 position, uint32_t directi
 	const int64_t first_y = first.y.floor();
 	const Terrain kind = type.medium == Medium::Water ? Terrain::Water : Terrain::Land;
 	const Area area = get_area(type, position, get_building_facing(direction));
+	const NavGrid& nav = kind == Terrain::Water && water_grid ? *water_grid : grid;
 	for (int64_t y = area.first_y; y < area.last_y; y++)
 	{
 		for (int64_t x = area.first_x; x < area.last_x; x++)
 		{
-			if (!grid.is_free(x, y, kind)) return false;
+			if (!nav.is_free(x, y, kind)) return false;
+			if (water_grid && is_under_bridge(grid.get_index(uint32_t(x), uint32_t(y)))) return false;
 		}
 	}
+	if (type.is_road && grid.is_road(*grid.find_cell(position))) return false;
 	// some are no obstacles, such as farms and runways
 	for (const EntityId id : buildings)
 	{
@@ -811,7 +831,7 @@ Vec2 World::get_first_cell(Vec2 position, uint32_t size)
 
 Fixed World::get_distance(const Entity& from, const Entity& to) const
 {
-	Vec2 offset = to.position - from.position;
+	Vec2 offset = (to.span == Vec2() ? to.position : get_closest_point(to.position, to.span, from.position)) - from.position;
 	const Fixed extent = Fixed::from_ratio(get_type(to).size, 2) + Fixed::from_ratio(get_type(from).size, 2);
 	const auto shorten = [&](Fixed value) { return std::max((value < Fixed() ? -value : value) - extent, Fixed()); };
 	offset = {shorten(offset.x), shorten(offset.y)};
@@ -820,7 +840,19 @@ Fixed World::get_distance(const Entity& from, const Entity& to) const
 
 bool World::can_reach(const Entity& entity, const Entity& target) const
 {
-	return can_reach(entity, target.position, get_type(target).size);
+	if (target.span == Vec2()) return can_reach(entity, target.position, get_type(target).size);
+	return can_reach(entity, target.position, 1) || can_reach(entity, target.position + target.span, 1) || can_reach(entity, target.position - target.span, 1);
+}
+
+Vec2 World::get_place_of(const Entity& target, const Entity& visitor) const
+{
+	if (target.span == Vec2()) return target.position;
+	if (get_type(visitor).medium != Medium::Land) return get_closest_point(target.position, target.span, visitor.position);
+	const Vec2 first = target.position - target.span;
+	const Vec2 last = target.position + target.span;
+	const bool is_first = get_length(first - visitor.position) <= get_length(last - visitor.position);
+	const Vec2 closer = is_first ? first : last;
+	return can_reach(visitor, closer, 1) ? closer : is_first ? last : first;
 }
 
 bool World::can_reach(const Entity& entity, Vec2 position, uint32_t target_size) const
@@ -861,6 +893,7 @@ uint64_t World::get_hash() const
 	hash.add(setup_hash);
 	hash.add(tick_count);
 	for (const PlayerId owner : territory_owners) hash.add(owner);
+	for (const CellIndex cell : roads) hash.add(cell);
 	for (const Player& player : players)
 	{
 		for (const uint32_t value : {player.team, player.epoch, player.population, uint32_t(player.is_defeated), player.wonder_ticks}) hash.add(value);
@@ -1015,6 +1048,7 @@ uint64_t World::get_hash() const
 			for (const uint32_t value : {uint32_t(entity.flight_phase), entity.flight_ticks_left, uint32_t(entity.is_breaking_off), entity.home ? *entity.home + 1 : 0}) hash.add(value);
 		}
 		if (entity.launch_ticks > 0) hash.add(entity.launch_ticks);
+		if (entity.span != Vec2()) hash.add(entity.span);
 		if (entity.gate_group)
 		{
 			for (const uint32_t value : {*entity.gate_group, uint32_t(entity.is_gate_tower), uint32_t(entity.is_locked)}) hash.add(value);
@@ -1111,6 +1145,14 @@ void World::put_inside(EntityId id, EntityId carrier_id)
 	entity.waypoint = entity.position;
 }
 
+void World::add_road(CellIndex cell)
+{
+	if (grid.is_road(cell)) return;
+	grid.add_road(cell);
+	if (forest_grid) forest_grid->add_road(cell);
+	roads.push_back(cell);
+}
+
 void World::remove_entity(EntityId id)
 {
 	Entity& entity = entities[id];
@@ -1124,6 +1166,7 @@ void World::remove_entity(EntityId id)
 	entity.queue.clear();
 	players[entity.player].population -= get_type(entity).population;
 	update_obstacle(entity, false);
+	if (get_type(entity).is_bridge && entity.ticks_to_build == 0) open_bridge(Entity(entity), false);
 	if (entity.gate_group)
 	{
 		const std::vector<EntityId> parts = gates;
@@ -1165,6 +1208,7 @@ void World::update_obstacle(const Entity& entity, bool is_added)
 	};
 	change(grid);
 	if (forest_grid && (type.is_building || type.resource != Resource::Wood)) change(*forest_grid);
+	if (water_grid) change(*water_grid);
 	has_grid_changed = true;
 	has_new_obstacle = has_new_obstacle || is_added;
 }

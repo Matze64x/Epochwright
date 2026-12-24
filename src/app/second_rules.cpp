@@ -470,7 +470,9 @@ private:
 		object.scale = 1.0f;
 		const std::string movement = get_word("moveType");
 		const std::string combat_class = get_word("rps");
-		type.is_building = is_a("BareBoneBuilding") || is_a("Farm");
+		type.is_road = formats::is_same_name(name, "Road");
+		type.is_building = is_a("BareBoneBuilding") || is_a("Farm") || type.is_road;
+		type.is_bridge = formats::is_same_name(name, "Bridge");
 		const bool is_on_water = is_a("Dock") || is_a("ResourceFish") || movement.contains("naval");
 		type.medium = is_on_water ? sim::Medium::Water : movement.ends_with("air") ? sim::Medium::Air : sim::Medium::Land;
 
@@ -495,7 +497,7 @@ private:
 			// with some room between buildings, as the game wants it
 			const float footprint = std::max(get_property("FootprintSizeX"), get_property("FootprintSizeY"));
 			type.size = type.is_building ? std::max(uint32_t(std::lround(footprint > 0.0f ? footprint : size)), 1u) : std::max(uint32_t(std::lround(size)), 1u);
-			type.is_obstacle = !is_a("Farm") && (type.is_building || is_a("Resource"));
+			type.is_obstacle = !is_a("Farm") && !type.is_road && !type.is_bridge && (type.is_building || is_a("Resource"));
 			object.tile_count = type.size;
 		}
 
@@ -520,7 +522,7 @@ private:
 		type.replaces_walls = formats::is_same_name(name, wall_tower);
 		// it takes up four of its cells, through which friends can walk
 		if (type.is_gate) type.is_obstacle = false;
-		if (type.is_wall || type.is_gate || type.replaces_walls) type.size = object.tile_count = 1;
+		if (type.is_wall || type.is_gate || type.replaces_walls || type.is_road || type.is_bridge) type.size = object.tile_count = 1;
 		type.is_market = is_a("Market");
 		type.is_wonder = is_a("Wonder");
 		type.improvement = (type.damage > 0 && is_mobile) || type.is_worker ? std::optional(0u) : std::nullopt;
@@ -669,12 +671,12 @@ private:
 	bool is_wanted(uint32_t type) const
 	{
 		const std::string& name = objects[type].type;
-		constexpr std::array<std::string_view, 9> unwanted{"Road", "Road_Elbow", "Bridge", "Outpost2", "Missile_Silo", "UraniumMine", "OilRig", "TradeCart", "ObservationBalloon"};
+		constexpr std::array<std::string_view, 7> unwanted{"Road_Elbow", "Outpost2", "Missile_Silo", "UraniumMine", "OilRig", "TradeCart", "ObservationBalloon"};
 		if (std::ranges::any_of(unwanted, [&](std::string_view other) { return formats::is_same_name(name, other); })) return false;
 		// parts of walls that aren't built on their own
 		if (name.ends_with("_Connector") || name.ends_with("_Fragment")) return false;
-		if (!data.objects[type].graphics_index && !name.starts_with("Farm")) return false;
 		const sim::EntityType& rule = rules.types[type];
+		if (!data.objects[type].graphics_index && !name.starts_with("Farm") && !rule.is_road && !rule.is_bridge) return false;
 		return rule.is_building || rule.is_worker || rule.damage > 0 || rule.converts || rule.capacity > 0 || rule.hangar_capacity > 0 || !rule.auras.empty();
 	}
 

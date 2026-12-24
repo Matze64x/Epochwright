@@ -58,7 +58,7 @@ World::TerritoryCheck World::check_territory(PlayerId player, const EntityType& 
 		return is_taken ? TerritoryCheck::Claimed : TerritoryCheck::Allowed;
 	}
 	if (owner != 0) return is_friendly ? TerritoryCheck::Allowed : TerritoryCheck::Foreign;
-	// the coast is open to everybody
-	return type.medium == Medium::Water ? TerritoryCheck::Allowed : territory ? TerritoryCheck::Unclaimed : TerritoryCheck::Unclaimable;
+	// the coast is open to everybody, and roads may lead anywhere
+	return type.medium == Medium::Water || type.is_road || type.is_bridge ? TerritoryCheck::Allowed : territory ? TerritoryCheck::Unclaimed : TerritoryCheck::Unclaimable;
 }
 } // namespace sim

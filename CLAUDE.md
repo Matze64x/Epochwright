@@ -31,7 +31,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   the objectives, and what a mission asked for that isn't there.
 - `src/sim`: the state of a game and its rules, without any dependencies. Fixed tick of 20 per second, fixed-point numbers, and
   every order is a command, so that a replay gives the same state on every machine. `statistics.cpp` counts what everybody does, which `statistics_window` shows after a game. `flight.cpp` is how planes move, which live in
-  hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. `orders.cpp` has what units do one after another (`Entity::orders`, whose first one is the current order once
+  hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. A finished road is no entity but a property of its cell in `NavGrid`. `bridges.cpp` turns water into land for those who walk; ships have a grid of their own then (`water_grid`). `orders.cpp` has what units do one after another (`Entity::orders`, whose first one is the current order once
   `has_started_orders` is set), patrols, guarding and scouting. `script.cpp` runs the triggers of missions; what
   only concerns the view goes out as a `ScriptEvent`, whose effect has the same number in the scenario's script. The expected hashes in
   `tests/sim/replay_tests.cpp` have to be updated whenever its rules change.
@@ -59,7 +59,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   for those of Empire Earth II (`second_game`, whose `nif_converter` turns bones into poses for the renderer), and with
   `--map <part of a name>` its maps (`second_map_viewer`).
   Empire Earth II is played with the same views: `second_rules` turns its tables into a `GameData` and `GameRules` of our kind, `second_match` its maps into scenarios,
-  `second_terrain` makes the ground, `GameView::make_second_wall` puts its walls together from pillars and segments, and `second_pictures` knows which of its pictures replaces one of the first game's. `second_mission` finds its campaigns and makes a match from a mission. What only one of the games has is asked with
+  `second_terrain` makes the ground, `GameView::make_second_wall` puts its walls together from pillars and segments, and `second_pictures` knows which of its pictures replaces one of the first game's. Roads are drawn by the ground's shader (`GameView::find_roads`, `render::pack_roads`). In its maps, roads and walls are pieces at any angle, which `second_match` lays out in cells. `second_mission` finds its campaigns and makes a match from a mission. What only one of the games has is asked with
   `GameData::second_game`. `--second-game <directory>` alone shows its menu, `--map "second:<name of the map>:<numbers of a skirmish>"` starts a skirmish, also with `--simulate`.
   `start_menu` is our own menu before that of a game: which one to play, their folders, options and updates; scripts only get it with `--choose-game`. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its

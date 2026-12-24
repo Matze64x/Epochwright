@@ -175,28 +175,208 @@ float get_tree_angle(std::size_t index)
 {
 	return float(index * 7 % 63) * 0.1f;
 }
+
+bool is_road(const formats::SecondMap::Unit& unit)
+{
+	return std::ranges::any_of(std::array<std::string_view, 4>{"Road", "Road_Elbow", "Path", "Path_Elbow"}, [&](std::string_view name) { return formats::is_same_name(unit.type, name); });
+}
+
+// the cells from one position to another; those outside of the map are only left out at its lower edges
+template<class Visit>
+void visit_line(std::array<float, 2> start, std::array<float, 2> end, const Visit& visit)
+{
+	const float x = std::floor(start[0]);
+	const float y = std::floor(start[1]);
+	const float width = std::floor(end[0]) - x;
+	const float height = std::floor(end[1]) - y;
+	const int step_count = int(std::max(std::abs(width), std::abs(height)));
+	for (int i = 0; i <= step_count; i++)
+	{
+		const float part = step_count == 0 ? 0.0f : float(i) / float(step_count);
+		const int cell_x = int(x + std::round(width * part));
+		const int cell_y = int(y + std::round(height * part));
+		if (cell_x >= 0 && cell_y >= 0) visit(cell_x, cell_y);
+	}
+}
+
+bool is_wall(const formats::SecondMap::Unit& unit)
+{
+	const std::string name = formats::normalize_entry_name(unit.type);
+	return name.starts_with("wall") || name.starts_with("palisade");
+}
+
+// what the walls of a map become
+struct WallCell
+{
+	std::string_view type;
+	uint32_t player;
+	// of the units in it, for the scripts
+	std::vector<uint32_t> units;
+};
+
+// Its walls are pieces at any angle, too. Gates are one of them, but take up four cells here, which come one after the other.
+std::vector<std::pair<std::array<int, 2>, WallCell>> make_walls(const formats::SecondMap& map)
+{
+	constexpr int gate_length = int(sim::World::gate_length);
+	std::map<uint32_t, const formats::SecondMap::Unit*> pieces;
+	for (const formats::SecondMap::Unit& unit : map.units)
+	{
+		if (is_wall(unit)) pieces.emplace(unit.id, &unit);
+	}
+	std::vector<std::pair<std::array<int, 2>, WallCell>> cells;
+	std::map<std::array<int, 2>, std::size_t> indices;
+	const auto get_kind = [](const formats::SecondMap::Unit& unit, std::string_view of_wall, std::string_view of_palisade) { return formats::normalize_entry_name(unit.type).starts_with("wall") ? of_wall : of_palisade; };
+	const auto add = [&](std::array<int, 2> cell, std::string_view type, uint32_t player) -> WallCell*
+	{
+		if (cell[0] < 0 || cell[1] < 0 || cell[0] >= int(map.width) || cell[1] >= int(map.height)) return nullptr;
+		const auto [index, is_new] = indices.try_emplace(cell, cells.size());
+		if (is_new) cells.push_back({cell, WallCell{.type = type, .player = player, .units = {}}});
+		return &cells[index->second].second;
+	};
+	const auto get_cell = [](std::array<float, 2> position) { return std::array<int, 2>{int(std::floor(position[0])), int(std::floor(position[1]))}; };
+
+	// by piece, the middles of the first and the last cell
+	std::map<uint32_t, std::array<std::array<float, 2>, 2>> gates;
+	for (const auto& [id, piece] : pieces)
+	{
+		if (!formats::normalize_entry_name(piece->type).ends_with("_gate")) continue;
+		std::array<int, 2> step{};
+		float best = -1.0f;
+		for (const std::array<int, 2> other : {std::array<int, 2>{1, 0}, std::array<int, 2>{0, 1}, std::array<int, 2>{1, 1}, std::array<int, 2>{1, -1}})
+		{
+			const float fit = std::abs(std::cos(piece->angle) * float(other[0]) + std::sin(piece->angle) * float(other[1])) / std::hypot(float(other[0]), float(other[1]));
+			if (fit <= best) continue;
+			best = fit;
+			step = other;
+		}
+		const std::array<int, 2> first = get_cell({piece->position[0] - 1.5f * float(step[0]), piece->position[1] - 1.5f * float(step[1])});
+		std::vector<std::array<int, 2>> own;
+		for (int i = 0; i < gate_length; i++) own.push_back({first[0] + i * step[0], first[1] + i * step[1]});
+		const bool has_room = std::ranges::all_of(own, [&](std::array<int, 2> cell) { return cell[0] >= 0 && cell[1] >= 0 && cell[0] < int(map.width) && cell[1] < int(map.height) && !indices.contains(cell); });
+		if (!has_room) continue;
+		for (const std::array<int, 2> cell : own) add(cell, get_kind(*piece, "wall_gate", "palisade_gate"), piece->player);
+		cells[cells.size() - own.size()].second.units.push_back(id);
+		const auto get_middle = [](std::array<int, 2> cell) { return std::array<float, 2>{float(cell[0]) + 0.5f, float(cell[1]) + 0.5f}; };
+		gates.emplace(id, std::array{get_middle(own.front()), get_middle(own.back())});
+	}
+	// where a line from a piece to another one starts
+	const auto get_start = [&](uint32_t id, std::array<float, 2> other)
+	{
+		const auto gate = gates.find(id);
+		if (gate == gates.end()) return pieces.at(id)->position;
+		return get_distance(gate->second[0], other) < get_distance(gate->second[1], other) ? gate->second[0] : gate->second[1];
+	};
+	for (const auto& [id, piece] : pieces)
+	{
+		if (gates.contains(id)) continue;
+		WallCell* const cell = add(get_cell(piece->position), get_kind(*piece, "wall", "palisade"), piece->player);
+		if (!cell) continue;
+		cell->units.push_back(id);
+		if (formats::normalize_entry_name(piece->type).ends_with("_tower") && !cell->type.ends_with("_gate")) cell->type = "wall_tower";
+	}
+	for (const auto& [id, piece] : pieces)
+	{
+		if (!piece->connection) continue;
+		for (const uint32_t neighbor : piece->connection->neighbors)
+		{
+			const auto other = pieces.find(neighbor);
+			// once for both; those that are far from each other only had the same number
+			constexpr float max_gap = 8.0f;
+			if (other == pieces.end() || neighbor <= id || get_distance(piece->position, other->second->position) > max_gap) continue;
+			visit_line(get_start(id, other->second->position), get_start(neighbor, piece->position), [&](int x, int y) { add({x, y}, get_kind(*piece, "wall", "palisade"), piece->player); });
+		}
+	}
+
+	// Steps of a slanted wall are twice as thick as they have to be. What only connects cells that touch each other anyway isn't needed.
+	const auto touch = [](std::array<int, 2> a, std::array<int, 2> b) { return a != b && std::abs(a[0] - b[0]) <= 1 && std::abs(a[1] - b[1]) <= 1; };
+	for (std::size_t i = 0; i < cells.size(); i++)
+	{
+		const auto [x, y] = cells[i].first;
+		if (cells[i].second.type != "wall" && cells[i].second.type != "palisade") continue;
+		std::vector<std::array<int, 2>> neighbors;
+		for (int other_y = y - 1; other_y <= y + 1; other_y++)
+		{
+			for (int other_x = x - 1; other_x <= x + 1; other_x++)
+			{
+				if ((other_x != x || other_y != y) && indices.contains({other_x, other_y})) neighbors.push_back({other_x, other_y});
+			}
+		}
+		if (neighbors.size() < 2) continue;
+		std::vector<std::array<int, 2>> connected{neighbors[0]};
+		for (std::size_t next = 0; next < connected.size(); next++)
+		{
+			for (const std::array<int, 2> other : neighbors)
+			{
+				if (touch(connected[next], other) && !std::ranges::contains(connected, other)) connected.push_back(other);
+			}
+		}
+		if (connected.size() < neighbors.size()) continue;
+		cells[indices.at(neighbors[0])].second.units.append_range(cells[i].second.units);
+		indices.erase(cells[i].first);
+		cells[i].second.type = {};
+	}
+	std::erase_if(cells, [](const auto& cell) { return cell.second.type.empty(); });
+	return cells;
+}
+
+// Its roads are pieces at any angle; ours are cells, for which it only counts what a piece is connected to.
+void add_roads(const formats::SecondMap& map, formats::TerrainMap& terrain)
+{
+	std::map<uint32_t, const formats::SecondMap::Unit*> pieces;
+	for (const formats::SecondMap::Unit& unit : map.units)
+	{
+		if (is_road(unit)) pieces.emplace(unit.id, &unit);
+	}
+	std::set<uint32_t> roads;
+	std::set<uint32_t> paths;
+	for (const auto& [id, piece] : pieces)
+	{
+		std::set<uint32_t>& cells = formats::normalize_entry_name(piece->type).starts_with("path") ? paths : roads;
+		const auto add_line = [&](std::array<float, 2> end) { visit_line(piece->position, end, [&](int x, int y) { if (x < int(map.width) && y < int(map.height)) cells.insert(uint32_t(y) * terrain.size + uint32_t(x)); }); };
+		add_line(piece->position);
+		if (!piece->connection) continue;
+		for (const uint32_t neighbor : piece->connection->neighbors)
+		{
+			// once for both
+			if (const auto other = pieces.find(neighbor); other != pieces.end() && neighbor > id) add_line(other->second->position);
+		}
+	}
+	terrain.roads.assign(roads.begin(), roads.end());
+	terrain.paths.assign(paths.begin(), paths.end());
+}
+
 } // namespace
 
 SecondMissionScenario make_second_mission_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, const std::vector<uint32_t>& epochs)
 {
 	SecondMissionScenario result{.scenario = {.terrain = make_terrain(data, map), .objects = {}, .players = {}, .script = std::nullopt}, .units = {}};
 	if (!map.territories.empty()) add_territories(map, result.scenario.terrain);
+	add_roads(map, result.scenario.terrain);
 	const std::map<std::string, uint32_t> types = find_first_types(data);
 	std::map<std::pair<uint32_t, uint32_t>, uint32_t> newest;
+	const auto find_version = [&](uint32_t type, uint32_t player)
+	{
+		if (player == 0) return type;
+		const auto [known, is_new] = newest.try_emplace({type, epochs[player]});
+		if (is_new) known->second = find_newest(data, rules, type, epochs[player]);
+		return known->second;
+	};
+	for (const auto& [cell, wall] : make_walls(map))
+	{
+		const auto type = types.find(std::string(wall.type));
+		if (type == types.end() || wall.player >= epochs.size()) continue;
+		for (const uint32_t unit : wall.units) result.units.emplace(unit, sim::EntityId(result.scenario.objects.size()));
+		result.scenario.objects.push_back(make_object(map, find_version(type->second, wall.player), wall.player, {float(cell[0]) + 0.5f, float(cell[1]) + 0.5f}, 0.0f));
+	}
 	for (const formats::SecondMap::Unit& unit : map.units)
 	{
 		const auto type = types.find(formats::normalize_entry_name(unit.type));
-		if (type == types.end() || unit.player >= epochs.size()) continue;
-		uint32_t index = type->second;
-		if (unit.player != 0)
-		{
-			const auto [known, is_new] = newest.try_emplace({index, epochs[unit.player]});
-			if (is_new) known->second = find_newest(data, rules, index, epochs[unit.player]);
-			index = known->second;
-		}
+		if (type == types.end() || unit.player >= epochs.size() || is_road(unit) || is_wall(unit)) continue;
+		const uint32_t index = find_version(type->second, unit.player);
 		// they have the same order in the game, see make_setup()
 		result.units.emplace(unit.id, sim::EntityId(result.scenario.objects.size()));
 		result.scenario.objects.push_back(make_object(map, index, unit.player, unit.position, unit.angle));
+		if (rules.rules.types[index].is_bridge && unit.connection) result.scenario.objects.back().length = std::clamp(unit.connection->length, 1.0f, 39.0f);
 	}
 	for (std::size_t i = 0; i < map.trees.size(); i++)
 	{
@@ -250,7 +430,7 @@ formats::Scenario make_second_scenario(const GameData& data, const GameRules& ru
 		const auto type = types.find(formats::normalize_entry_name(name));
 		if (type != types.end()) scenario.objects.push_back(make_object(map, player == 0 ? type->second : find_newest(data, rules, type->second, epoch), player, position, angle));
 	};
-	// what belongs to players is only for scenarios
+	// what belongs to players is only for scenarios, and no map for skirmishes has roads
 	for (const formats::SecondMap::Unit& unit : map.units)
 	{
 		if (unit.player == 0) add(unit.type, 0, unit.position, unit.angle);

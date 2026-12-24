@@ -358,6 +358,10 @@ struct EntityType
 	bool replaces_walls = false;
 	// A gate takes up four of its cells: a tower at each end and a passage between them for friends, unless it is locked.
 	bool is_gate = false;
+	// Once it is finished, it is no entity anymore, but its cell has a road, where everybody walks faster.
+	bool is_road = false;
+	// from one bank to the other, over water that stays open for ships
+	bool is_bridge = false;
 	// can become a part of a gate
 	bool is_wall = false;
 	// how many units on land it can carry

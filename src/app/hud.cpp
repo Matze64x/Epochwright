@@ -859,7 +859,7 @@ BuildingGroup find_building_group(const sim::Rules& rules, uint32_t type_index)
 	if (type.is_wonder) return BuildingGroup::Wonders;
 	if (type.skills.ability != sim::Ability::None && !std::ranges::contains(type.accepts, true)) return BuildingGroup::Special;
 	if (type.medium == sim::Medium::Water || type.hangar_capacity > 0) return BuildingGroup::Fleet;
-	if (type.is_house || type.is_market || type.resource || type.ticks_per_food > 0 || std::ranges::contains(type.accepts, true)) return BuildingGroup::Town;
+	if (type.is_house || type.is_market || type.is_road || type.is_bridge || type.resource || type.ticks_per_food > 0 || std::ranges::contains(type.accepts, true)) return BuildingGroup::Town;
 	if (type.damage > 0 || type.converts || type.is_wall || type.is_gate) return BuildingGroup::Defense;
 	if (trains([](const sim::EntityType& unit) { return unit.medium != sim::Medium::Land; })) return BuildingGroup::Fleet;
 	if (trains([](const sim::EntityType& unit) { return unit.damage > 0 && !unit.converts && !unit.is_worker; })) return BuildingGroup::Army;

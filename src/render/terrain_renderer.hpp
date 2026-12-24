@@ -29,6 +29,32 @@ struct TerrainTexture
 	glm::vec2 cell_counts;
 };
 
+// of old, of stones, and of asphalt
+enum class RoadStyle : uint8_t
+{
+	Dirt,
+	Stone,
+	Modern,
+	Path
+};
+constexpr std::size_t road_style_count = 4;
+
+// What is known of the roads in a cell. They go from its node to those of the cells that it is linked to.
+struct RoadCell
+{
+	bool is_road = false;
+	// east, north, northeast, northwest, west, south, southwest, southeast
+	uint8_t links = 0;
+	RoadStyle style = RoadStyle::Dirt;
+	// one that isn't finished yet is faint
+	bool is_planned = false;
+	bool is_impossible = false;
+	// from the middle of the cell, less than half a cell in each direction
+	glm::vec2 offset{0.0f};
+};
+// For TerrainView::roads; the cells are those of the map's square. Empty if there are no roads.
+std::vector<uint32_t> pack_roads(uint32_t map_size, std::span<const RoadCell> cells);
+
 struct TerrainAsset
 {
 	formats::TerrainMap map;
@@ -46,6 +72,8 @@ struct TerrainAsset
 	float water_cell_count = 1.0f;
 	// stars instead of water
 	bool is_space = false;
+	// By RoadStyle; one side of the road is at the top of the image, and it repeats from left to right. Those without pixels are not drawn.
+	std::array<formats::PixelImage, road_style_count> road_textures{};
 };
 
 struct TerrainView
@@ -55,6 +83,8 @@ struct TerrainView
 	float seconds = 0.0f;
 	// per cell of the map's square; empty for everywhere the same. It has to exist until the frame is recorded.
 	std::span<const float> brightness;
+	// of pack_roads()
+	std::span<const uint32_t> roads{};
 };
 
 // Draws the ground of a map, whose kinds of terrain blend into each other, and the water above it.
@@ -99,6 +129,7 @@ private:
 	uint32_t water_index_count = 0;
 	uint32_t first_water_texture = 0;
 	uint32_t water_frame_count = 0;
+	bool has_road_textures = false;
 	bool is_space = false;
 	bool has_corner_terrain = false;
 	// see TerrainAsset

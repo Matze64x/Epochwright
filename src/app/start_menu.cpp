@@ -143,7 +143,7 @@ void StartMenu::draw_overlay()
 	ImGui::TextDisabled("%s", version.c_str());
 	const float width = size.x - 2.0f * padding.x;
 	draw_game(Game::First, "Empire Earth", installations.has_expansion ? "With The Art of Conquest" : "The original game, as The Art of Conquest isn't installed next to it", installations.first, width);
-	draw_game(Game::Second, "Empire Earth II", "In development: skirmishes and campaigns, without roads yet", installations.second, width);
+	draw_game(Game::Second, "Empire Earth II", "In development: skirmishes and campaigns", installations.second, width);
 	draw_later_game("Empire Earth III", width);
 	if (updates) draw_updates();
 	if (!message.empty())

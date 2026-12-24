@@ -903,10 +903,13 @@ sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_r
 			// where the second axis of the model points to
 			const sim::Vec2 facing = sim::normalize({to_fixed(rows[1]), to_fixed(rows[5])});
 			if (facing != sim::Vec2()) entity.facing = facing;
+			// they run along the first axis
+			if (object.length > 0.0f) entity.span = sim::normalize({to_fixed(rows[0]), to_fixed(rows[4])}) * to_fixed(object.length / 2.0f);
 		}
 		setup.entities.push_back(entity);
 	}
 	setup.territories = scenario.terrain.territories;
+	setup.roads = scenario.terrain.roads;
 	return setup;
 }
 } // namespace app

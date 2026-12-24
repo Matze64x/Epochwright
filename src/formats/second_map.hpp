@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,15 @@ struct SecondMap
 		float angle;
 		// 0 is nature
 		uint32_t player;
+		// of pieces of roads and bridges
+		struct Connection
+		{
+			// along the angle
+			float length;
+			// the ids of others that it touches
+			std::vector<uint32_t> neighbors;
+		};
+		std::optional<Connection> connection{};
 	};
 	struct Tree
 	{

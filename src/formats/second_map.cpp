@@ -191,6 +191,18 @@ SecondMap::Unit read_unit(const Chunk& chunk, const SecondMap& map)
 	unit.type = read_text(reader);
 	constexpr uint32_t player_shift = 27;
 	unit.player = unit.id >> player_shift;
+	// abilities have no names, but only roads, bridges and walls have one with this size
+	constexpr std::size_t neighbor_count = 4;
+	constexpr std::size_t connection_size = sizeof(float) + neighbor_count * sizeof(uint32_t) + 1;
+	constexpr uint32_t no_unit = 0xffffffff;
+	const auto ability = std::ranges::find_if(chunk.children, [](const Chunk& child) { return child.name == "UAbD" && child.data.size() == connection_size; });
+	if (ability == chunk.children.end()) return unit;
+	ByteReader connection(ability->data);
+	unit.connection.emplace().length = connection.read_f32();
+	for (std::size_t i = 0; i < neighbor_count; i++)
+	{
+		if (const uint32_t neighbor = connection.read_u32(); neighbor != no_unit) unit.connection->neighbors.push_back(neighbor);
+	}
 	return unit;
 }
 

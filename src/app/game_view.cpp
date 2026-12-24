@@ -282,6 +282,10 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 		if (player_names[i].empty()) player_names[i] = std::format("Player {}", i);
 	}
 	if (second_terrain && second_terrain->rock) rock_model_index = renderer.add_model(*second_terrain->rock);
+	if (second_terrain)
+	{
+		for (const SecondTerrain::Bridge& bridge : second_terrain->bridges) bridge_models.push_back({.middle = renderer.add_model(bridge.middle), .end = renderer.add_model(bridge.end)});
+	}
 	renderer.set_terrain(second_terrain ? second_terrain->ground : load_terrain(ui.get_data(), terrain));
 	camera.show_all();
 	const std::span<const sim::Entity> entities = get_world().get_entities();
@@ -453,7 +457,18 @@ void GameView::give_commands(const vkte::EventHandler& event_handler)
 			}
 		}
 		else if (event_handler.was_key_pressed(vkte::Key::MouseLeft)) place_building(is_shift_down);
-		else if (!is_placing_gate() && keys.was_pressed(KeyAction::TurnGate)) building_direction = (building_direction + 1) % sim::World::building_direction_count;
+		else if (!is_placing_gate() && !is_placing_bridge() && keys.was_pressed(KeyAction::TurnGate)) building_direction = (building_direction + 1) % sim::World::building_direction_count;
+		else if (is_placing_bridge() && keys.was_pressed(KeyAction::TurnGate))
+		{
+			// only those that go over this water
+			const std::optional<BridgePlace> current = find_bridge_place();
+			const uint32_t first = current ? current->direction : 0;
+			for (uint32_t i = 1; i <= sim::World::bridge_direction_count; i++)
+			{
+				gate_direction = (first + i) % sim::World::bridge_direction_count;
+				if (find_bridge_place()) break;
+			}
+		}
 		else if (is_placing_gate() && keys.was_pressed(KeyAction::TurnGate))
 		{
 			const std::optional<GatePlace> gate = find_gate_place();
@@ -756,6 +771,7 @@ std::optional<sim::Vec2> GameView::find_building_place() const
 		const std::optional<GatePlace> gate = find_gate_place();
 		return gate ? std::optional(gate->position) : std::nullopt;
 	}
+	if (is_placing_bridge()) return to_sim(*ground);
 	return sim::World::align_building(get_world().get_rules().types[*rules.rules.techs[*building_tech].type], to_sim(*ground));
 }
 
@@ -763,12 +779,77 @@ bool GameView::is_placing_wall() const
 {
 	if (!building_tech) return false;
 	const uint32_t type = *rules.rules.techs[*building_tech].type;
-	return ui.get_data().second_game ? rules.rules.types[type].is_wall : ui.get_data().objects[type].name.contains("Wall");
+	return ui.get_data().second_game ? rules.rules.types[type].is_wall || rules.rules.types[type].is_road : ui.get_data().objects[type].name.contains("Wall");
+}
+
+bool GameView::is_placing_road() const
+{
+	return building_tech && rules.rules.types[*rules.rules.techs[*building_tech].type].is_road;
 }
 
 bool GameView::is_placing_gate() const
 {
 	return building_tech && get_world().get_rules().types[*rules.rules.techs[*building_tech].type].is_gate;
+}
+
+bool GameView::is_placing_bridge() const
+{
+	return building_tech && rules.rules.types[*rules.rules.techs[*building_tech].type].is_bridge;
+}
+
+std::optional<GameView::BridgePlace> GameView::find_bridge_place() const
+{
+	const std::optional<glm::vec2> ground = find_ground(mouse_position);
+	if (!ground) return std::nullopt;
+	std::optional<BridgePlace> best;
+	for (uint32_t direction = 0; direction < sim::World::bridge_direction_count; direction++)
+	{
+		if (gate_direction && direction != *gate_direction) continue;
+		const std::optional<sim::World::Bridge> bridge = get_world().find_bridge(to_sim(*ground), direction);
+		if (!bridge) continue;
+		const BridgePlace place{.position = to_sim(*ground), .direction = direction, .bridge = *bridge, .fits = get_world().can_build_bridge(*bridge)};
+		if (!best || std::pair(!place.fits, sim::get_length(bridge->span)) < std::pair(!best->fits, sim::get_length(best->bridge.span))) best = place;
+	}
+	return best;
+}
+
+std::pair<float, float> GameView::get_bridge_heights(glm::vec2 middle, glm::vec2 span) const
+{
+	// above the water, even if the banks are flat
+	constexpr float min_height = 0.3f;
+	return {std::max(get_ground_height(middle - span), min_height), std::max(get_ground_height(middle + span), min_height)};
+}
+
+std::vector<render::ModelInstance> GameView::make_bridge(uint32_t type, glm::vec2 middle, glm::vec2 span, float built) const
+{
+	std::vector<render::ModelInstance> parts;
+	const std::vector<formats::ObjectEntry>& objects = ui.get_data().objects;
+	std::size_t version = 0;
+	while (version < type && objects[type - version - 1].name == objects[type].name) version++;
+	const float length = 2.0f * glm::length(span);
+	if (version >= bridge_models.size() || length <= 0.0f) return parts;
+	constexpr float model_length = 100.0f;
+	constexpr float scale = 0.0145f;
+	// their deck has to be as wide as the way over it in the simulation
+	constexpr float side_scale = 0.024f;
+	const int count = std::max(int(std::round(length / (model_length * scale))), 2);
+	const glm::vec2 way = span * 2.0f / length;
+	const auto [lower, upper] = get_bridge_heights(middle, span);
+	const auto get_point = [&](float part) { return glm::vec3(middle + span * (2.0f * part - 1.0f), glm::mix(lower, upper, part)); };
+	for (int i = 0; i < count; i++)
+	{
+		// it grows from both banks
+		const float place = (float(i) + 0.5f) / float(count);
+		if (std::min(place, 1.0f - place) > std::max(0.5f * built, 0.5f / float(count) + 0.001f)) continue;
+		const glm::vec3 from = get_point(float(i) / float(count));
+		const glm::vec3 end = get_point(float(i + 1) / float(count));
+		// the last one is turned around
+		const float turn = i == count - 1 ? -1.0f : 1.0f;
+		const glm::mat4 transform(glm::vec4(way.y * side_scale * turn, -way.x * side_scale * turn, 0.0f, 0.0f), glm::vec4((end - from) / model_length * turn, 0.0f), glm::vec4(0.0f, 0.0f, scale, 0.0f), glm::vec4((from + end) / 2.0f, 1.0f));
+		const bool is_end = i == 0 || i == count - 1;
+		parts.push_back({.model_index = is_end ? bridge_models[version].end : bridge_models[version].middle, .transform = transform, .layer = render::ModelLayer::Building});
+	}
+	return parts;
 }
 
 // where it fits best into the walls around the mouse
@@ -848,6 +929,16 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 	sim::Resources costs = world.get_costs(get_player(), tech);
 	for (uint32_t& cost : costs) cost *= earlier_count + 1;
 	if (!world.can_afford(get_player(), costs)) return describe_missing(world.get_players()[get_player()].resources, costs);
+	if (type.is_bridge)
+	{
+		const std::optional<BridgePlace> bridge = find_bridge_place();
+		if (!bridge) return "It has to go over water that isn't too wide, from one bank to the other";
+		if (!bridge->fits) return "Something is in its way";
+		const auto reaches = [&](sim::Vec2 end) { return std::ranges::any_of(selection, [&](sim::EntityId id) { return world.can_reach(world.get_entities()[id], end, 1); }); };
+		if (!reaches(bridge->bridge.middle - bridge->bridge.span) && !reaches(bridge->bridge.middle + bridge->bridge.span)) return "Nobody can get there";
+		if (world.check_territory(get_player(), type, bridge->bridge.middle) != sim::World::TerritoryCheck::Allowed) return "This territory belongs to somebody else";
+		return std::nullopt;
+	}
 	const std::optional<GatePlace> gate = type.is_gate ? find_gate_place() : std::nullopt;
 	const auto is_unknown = [&](sim::Vec2 cell) { return !world.get_grid().find_cell(cell) || !fog.is_explored(uint32_t(cell.x.floor()), uint32_t(cell.y.floor())); };
 	if (is_unknown(place)) return "Nobody has been there yet";
@@ -921,6 +1012,87 @@ void GameView::find_walls()
 		const bool is_in_wall = ui.get_data().second_game ? is_second_wall(entity.type) : name.contains("Wall") || name.contains("Gate") || name.contains("Tower");
 		if (is_in_wall) wall_cells[std::size_t(entity.position.y.floor()) * terrain.size + std::size_t(entity.position.x.floor())] = true;
 	}
+}
+
+void GameView::find_roads()
+{
+	const sim::World& world = get_world();
+	const std::span<const sim::CellIndex> roads = world.get_roads();
+	// cells, and whether there can be a road
+	std::vector<std::pair<uint32_t, bool>> planned;
+	if (rules.rules.types.size() > 0 && ui.get_data().second_game)
+	{
+		for (const sim::Entity& entity : world.get_entities())
+		{
+			if (entity.is_alive && world.get_type(entity).is_road && fog.is_visible(sim::EntityId(&entity - world.get_entities().data()))) planned.emplace_back(*world.get_grid().find_cell(entity.position), true);
+		}
+		if (is_placing_road())
+		{
+			uint32_t count = 0;
+			for (const sim::Vec2 place : find_wall_places())
+			{
+				const std::optional<sim::CellIndex> cell = world.get_grid().find_cell(place);
+				if (!cell || world.get_grid().is_road(*cell)) continue;
+				const bool fits = can_place(place, count);
+				if (fits) count++;
+				planned.emplace_back(*cell, fits);
+			}
+		}
+	}
+	uint32_t epoch = 0;
+	for (std::size_t i = 1; i < world.get_players().size(); i++) epoch = std::max(epoch, world.get_players()[i].epoch);
+	std::tuple<std::size_t, std::vector<std::pair<uint32_t, bool>>, uint32_t> current(roads.size(), std::move(planned), epoch);
+	if (current == known_roads) return;
+	known_roads = std::move(current);
+
+	std::vector<render::RoadCell> cells(std::size_t(terrain.size) * terrain.size);
+	// the best roads that anybody can build by now
+	constexpr uint32_t first_stone_epoch = 4;
+	constexpr uint32_t first_modern_epoch = 9;
+	const render::RoadStyle style = epoch >= first_modern_epoch ? render::RoadStyle::Modern : epoch >= first_stone_epoch ? render::RoadStyle::Stone : render::RoadStyle::Dirt;
+	for (const uint32_t cell : match.scenario.terrain.paths) cells[cell] = {.is_road = true, .style = render::RoadStyle::Path};
+	for (const auto& [cell, fits] : std::get<1>(known_roads)) cells[cell] = {.is_road = true, .style = style, .is_planned = true, .is_impossible = !fits};
+	for (const sim::CellIndex cell : roads) cells[cell] = {.is_road = true, .style = style};
+
+	// see RoadCell::links
+	constexpr std::array<glm::ivec2, 8> directions{{{1, 0}, {0, 1}, {1, 1}, {-1, 1}, {-1, 0}, {0, -1}, {-1, -1}, {1, -1}}};
+	const int size = int(terrain.size);
+	const auto has_road = [&](glm::ivec2 cell) { return cell.x >= 0 && cell.y >= 0 && cell.x < size && cell.y < size && cells[std::size_t(cell.y) * terrain.size + std::size_t(cell.x)].is_road; };
+	std::vector<std::size_t> used;
+	for (std::size_t i = 0; i < cells.size(); i++)
+	{
+		if (!cells[i].is_road) continue;
+		used.push_back(i);
+		const glm::ivec2 cell(int(i % terrain.size), int(i / terrain.size));
+		for (std::size_t link = 0; link < directions.size(); link++)
+		{
+			const glm::ivec2 direction = directions[link];
+			if (!has_road(cell + direction)) continue;
+			// around a corner, there is no shortcut
+			if (direction.x != 0 && direction.y != 0 && (has_road(cell + glm::ivec2(direction.x, 0)) || has_road(cell + glm::ivec2(0, direction.y)))) continue;
+			cells[i].links |= uint8_t(1u << link);
+		}
+	}
+	// what goes on between two others bends less than the cells do
+	constexpr int smoothing_steps = 4;
+	for (int step = 0; step < smoothing_steps; step++)
+	{
+		std::vector<std::pair<std::size_t, glm::vec2>> changes;
+		for (const std::size_t i : used)
+		{
+			if (std::popcount(cells[i].links) != 2) continue;
+			glm::vec2 sum(0.0f);
+			for (std::size_t link = 0; link < directions.size(); link++)
+			{
+				if ((cells[i].links & (1u << link)) == 0) continue;
+				const std::size_t other = std::size_t(int64_t(i) + int64_t(directions[link].y) * size + directions[link].x);
+				sum += glm::vec2(directions[link]) + cells[other].offset;
+			}
+			changes.emplace_back(i, glm::clamp((cells[i].offset + sum / 2.0f) / 2.0f, -0.45f, 0.45f));
+		}
+		for (const auto& [i, offset] : changes) cells[i].offset = offset;
+	}
+	packed_roads = render::pack_roads(terrain.size, cells);
 }
 
 bool GameView::is_second_wall(uint32_t type) const
@@ -1094,7 +1266,7 @@ void GameView::place_building(bool keeps_going)
 		return;
 	}
 	confirm(to_vec2(*place), Pointer::Build);
-	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place, .direction = is_placing_gate() ? find_gate_place()->direction : building_direction, .is_queued = keeps_going});
+	give_command(sim::BuildCommand{.player = get_player(), .entities = selection, .tech = *building_tech, .position = *place, .direction = is_placing_gate() ? find_gate_place()->direction : is_placing_bridge() ? find_bridge_place()->direction : building_direction, .is_queued = keeps_going});
 	if (!keeps_going) stop_placing();
 }
 
@@ -1555,7 +1727,13 @@ void GameView::update_instances(float seconds)
 	const std::span<const sim::Entity> entities = world.get_entities();
 	const float blend = tick_seconds / seconds_per_tick;
 	find_walls();
+	find_roads();
 	level_ground();
+	bridge_decks.clear();
+	for (const sim::Entity& entity : entities)
+	{
+		if (entity.is_alive && entity.span != sim::Vec2() && entity.ticks_to_build == 0) bridge_decks.push_back({.middle = to_vec2(entity.position), .span = to_vec2(entity.span), .heights = get_bridge_heights(to_vec2(entity.position), to_vec2(entity.span))});
+	}
 	const bool is_random_map = is_skirmish(match.name);
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
@@ -1578,6 +1756,17 @@ void GameView::update_instances(float seconds)
 		}
 		if (is_remembered) remembered_entities[i].reset();
 		if (!entity.is_on_map() || !fog.is_visible(sim::EntityId(i))) continue;
+		if (type.is_bridge)
+		{
+			const float built = entity.ticks_to_build == 0 ? 1.0f : 1.0f - float(entity.ticks_to_build) / float(entity.total_ticks_to_build);
+			std::vector<render::ModelInstance> parts = make_bridge(entity.type, to_vec2(entity.position), to_vec2(entity.span), built);
+			if (parts.empty()) continue;
+			for (render::ModelInstance& part : parts) part.brightness = fog.get_brightness(to_sim(glm::vec2(part.transform[3])));
+			instances.append_range(parts);
+			drawn_entities[i] = DrawnEntity{.instance = parts[0], .graphics = &bridge_graphics, .height = 0.0f, .usual_model = parts[0].model_index, .has_crops = false, .more_parts = std::vector(parts.begin() + 1, parts.end())};
+			remembered_entities[i] = drawn_entities[i];
+			continue;
+		}
 		if (is_second_wall(entity.type) && entity.player != 0)
 		{
 			std::vector<render::ModelInstance> parts = draw_second_wall(entity, i, seconds);
@@ -2031,6 +2220,8 @@ void GameView::add_ghost()
 	}
 	if (!building_tech) return;
 	const uint32_t type = *rules.rules.techs[*building_tech].type;
+	// those are drawn on the ground
+	if (is_placing_road()) return;
 	if (is_placing_wall())
 	{
 		uint32_t count = 0;
@@ -2055,6 +2246,18 @@ void GameView::add_ghost()
 				part.layer = render::ModelLayer::Normal;
 				instances.push_back(part);
 			}
+		}
+	}
+	else if (is_placing_bridge())
+	{
+		const std::optional<BridgePlace> place = find_bridge_place();
+		if (!place) return;
+		const bool fits = can_place(place->position, 0);
+		for (render::ModelInstance& part : make_bridge(type, to_vec2(place->bridge.middle), to_vec2(place->bridge.span), 1.0f))
+		{
+			part.tint = fits ? glm::vec3(1.0f) : bad_place_tint;
+			part.layer = render::ModelLayer::Normal;
+			instances.push_back(part);
 		}
 	}
 	else if (is_placing_gate())
@@ -2194,7 +2397,7 @@ std::optional<sim::EntityId> GameView::find_entity_at(glm::vec2 window_position,
 	{
 		const sim::EntityType& type = world.get_type(entities[id]);
 		if (!entities[id].is_on_map() || !fog.is_visible(id) || type.size == 0 || (!type.is_building && !type.resource) || (filter && !filter(id))) continue;
-		const glm::vec2 offset = glm::abs(to_vec2(entities[id].position) - *ground);
+		const glm::vec2 offset = glm::abs(to_vec2(sim::World::get_closest_point(entities[id].position, entities[id].span, to_sim(*ground))) - *ground);
 		const float distance = std::max(offset.x, offset.y) - float(type.size) / 2.0f;
 		// a bit around it as well, since most of them are high
 		if (distance > 0.4f || (best && distance >= best_cell_distance)) continue;
@@ -2225,6 +2428,21 @@ glm::vec3 GameView::get_position(const sim::Entity& entity) const
 }
 
 float GameView::get_height(glm::vec2 position) const
+{
+	float height = get_ground_height(position);
+	for (const BridgeDeck& deck : bridge_decks)
+	{
+		constexpr float half_width = 1.3f;
+		const float length = glm::length(deck.span);
+		const glm::vec2 way = deck.span / length;
+		const float along = glm::dot(position - deck.middle, way);
+		const float beside = glm::dot(position - deck.middle, glm::vec2(-way.y, way.x));
+		if (std::abs(along) <= length && std::abs(beside) <= half_width) height = std::max(height, glm::mix(deck.heights.first, deck.heights.second, (along / length + 1.0f) / 2.0f));
+	}
+	return height;
+}
+
+float GameView::get_ground_height(glm::vec2 position) const
 {
 	const glm::vec2 inside = glm::clamp(position, glm::vec2(0.0f), glm::vec2(float(terrain.size) - 0.001f));
 	const glm::uvec2 cell(inside);
@@ -2258,7 +2476,7 @@ render::View GameView::get_view(vk::Extent2D resolution) const
 	const glm::mat4 view_projection = camera.get_view_projection(float(resolution.width) / float(resolution.height));
 	return render::View{
 		.model = {.view_projection = view_projection, .instances = instances, .seconds = elapsed_seconds},
-		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds, .brightness = fog.get_brightness()},
+		.terrain = {.view_projection = view_projection, .seconds = elapsed_seconds, .brightness = fog.get_brightness(), .roads = packed_roads},
 		.particles = effects.get_particles(),
 		.has_shadows = true
 	};

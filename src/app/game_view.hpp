@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -205,6 +206,23 @@ private:
 	void add_crops(const DrawnEntity& farm);
 	// that of the cliffs, which is always drawn
 	std::optional<uint32_t> rock_model_index;
+	// see SecondTerrain::bridges
+	struct BridgeModels
+	{
+		uint32_t middle;
+		uint32_t end;
+	};
+	std::vector<BridgeModels> bridge_models;
+	// they aren't animated and have no sounds
+	formats::GraphicsEntry bridge_graphics{};
+	// the finished ones, which units walk on
+	struct BridgeDeck
+	{
+		glm::vec2 middle;
+		glm::vec2 span;
+		std::pair<float, float> heights;
+	};
+	std::vector<BridgeDeck> bridge_decks;
 	std::vector<render::ModelInstance> instances;
 	// a side of a cell where its territory ends
 	struct Border
@@ -225,6 +243,9 @@ private:
 	std::map<std::size_t, float> carcass_ages;
 	// per cell, whether a wall, gate or tower is there
 	std::vector<bool> wall_cells;
+	std::vector<uint32_t> packed_roads;
+	// what they were made of: the roads that are there, those that are not, and the epoch
+	std::tuple<std::size_t, std::vector<std::pair<uint32_t, bool>>, uint32_t> known_roads;
 	std::optional<glm::vec2> wall_start;
 	// an order whose target is chosen with the next click
 	std::optional<TargetOrder> target_order;
@@ -299,10 +320,27 @@ private:
 		uint32_t direction;
 	};
 	std::optional<GatePlace> find_gate_place() const;
+	bool is_placing_bridge() const;
+	struct BridgePlace
+	{
+		sim::Vec2 position;
+		uint32_t direction;
+		sim::World::Bridge bridge;
+		bool fits;
+	};
+	// the shortest one over the water at the mouse, unless a direction was chosen
+	std::optional<BridgePlace> find_bridge_place() const;
+	// built is 1 for a finished one
+	std::vector<render::ModelInstance> make_bridge(uint32_t type, glm::vec2 middle, glm::vec2 span, float built) const;
+	// the height of the way over it at both ends
+	std::pair<float, float> get_bridge_heights(glm::vec2 middle, glm::vec2 span) const;
 	void add_gate_ghost(uint32_t type, const GatePlace& place, bool fits);
 	// the cells of a wall from where the mouse went down to where it is
 	std::vector<sim::Vec2> find_wall_places() const;
 	void find_walls();
+	// what the ground shows of the roads, with those that are built or placed
+	void find_roads();
+	bool is_placing_road() const;
 	// Walls, gates and towers of the second game, whose walls are pillars with segments between them.
 	bool is_second_wall(uint32_t type) const;
 	// the version of another part of the wall that belongs to this one
@@ -352,7 +390,9 @@ private:
 	float get_elevation(uint32_t type) const;
 	bool is_submarine(const sim::Entity& entity) const;
 	glm::vec3 get_position(const sim::Entity& entity) const;
+	// of the ground, or the bridge over it
 	float get_height(glm::vec2 position) const;
+	float get_ground_height(glm::vec2 position) const;
 	std::optional<glm::vec2> find_ground(glm::vec2 window_position) const;
 	void draw_health_bars();
 	void draw_power_area();

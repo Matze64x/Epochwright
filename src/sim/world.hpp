@@ -121,6 +121,8 @@ struct Entity
 	Vec2 previous_position;
 	Vec2 previous_facing;
 	uint32_t hit_points = 0;
+	// of a bridge, from its middle to one of its ends
+	Vec2 span;
 
 	Order order = Order::Idle;
 	// of Attack, Gather, Build and Board
@@ -336,6 +338,8 @@ struct Setup
 		Vec2 facing;
 		// the position in the list of a transport or hangar that it is in
 		std::optional<uint32_t> carrier{};
+		// of bridges, see sim::Entity
+		Vec2 span{};
 	};
 	struct Player
 	{
@@ -358,6 +362,8 @@ struct Setup
 	std::vector<Fixed> heights;
 	// The number of the territory that each cell belongs to. If there are any, players can only build in those that their team owns.
 	std::vector<uint16_t> territories{};
+	// the cells with roads
+	std::vector<CellIndex> roads{};
 	Rules rules;
 	// Starts with nature. There can be entities of players that are not in it, who are all in the team 0.
 	std::vector<Player> players;
@@ -390,8 +396,10 @@ public:
 	const Rules& get_rules() const { return rules; }
 	std::span<const Player> get_players() const { return players; }
 	const NavGrid& get_grid() const { return grid; }
+	// the cells that have one, in the order in which they got it
+	std::span<const CellIndex> get_roads() const { return roads; }
 	// where this one can go
-	const NavGrid& get_grid(const EntityType& type) const { return type.skills.passes_forests && forest_grid ? *forest_grid : grid; }
+	const NavGrid& get_grid(const EntityType& type) const { return type.medium == Medium::Water && water_grid ? *water_grid : type.skills.passes_forests && forest_grid ? *forest_grid : grid; }
 	// the team that has defeated all others, once there is one
 	std::optional<uint32_t> get_winner() const;
 	// that the first one attacks the second one
@@ -453,6 +461,18 @@ public:
 	static constexpr uint32_t gate_direction_count = 4;
 	// along the second axis, the first one, or one of the diagonals
 	static std::array<Vec2, gate_length> get_gate_cells(Vec2 position, uint32_t direction);
+	struct Bridge
+	{
+		Vec2 middle;
+		// to one of its ends
+		Vec2 span;
+	};
+	static constexpr uint32_t bridge_direction_count = 8;
+	// the one over the water at this position; none if it would be too long or doesn't reach land
+	std::optional<Bridge> find_bridge(Vec2 position, uint32_t direction) const;
+	bool can_build_bridge(const Bridge& bridge) const;
+	// on a line that goes as far as the span to both sides of its middle
+	static Vec2 get_closest_point(Vec2 middle, Vec2 span, Vec2 from);
 	// takes the place of the player's walls as well
 	bool can_replace_wall(PlayerId player, const EntityType& type, Vec2 position) const { return type.replaces_walls && find_wall(player, position); }
 	bool can_build_gate(PlayerId player, const EntityType& type, Vec2 position, uint32_t direction) const;
@@ -515,6 +535,9 @@ private:
 	NavGrid grid;
 	// the same without the trees, if there is anybody who gets through
 	std::optional<NavGrid> forest_grid;
+	// If there can be bridges, which are land in the others. It has the ground as it is.
+	std::optional<NavGrid> water_grid;
+	std::vector<CellIndex> roads;
 	// both never change; by player and by cell
 	std::vector<Civilization> civilizations;
 	std::vector<Fixed> heights;
@@ -579,6 +602,12 @@ private:
 	void update_obstacle(const Entity& entity, bool is_added);
 	bool is_blocking(const Entity& entity) const;
 	std::optional<EntityId> find_wall(PlayerId player, Vec2 position) const;
+	void add_road(CellIndex cell);
+	EntityId add_bridge(uint32_t type, PlayerId player, const Bridge& bridge);
+	bool is_under_bridge(CellIndex cell) const;
+	void open_bridge(const Entity& bridge, bool is_open);
+	// where one has to go to be at it; for bridges the closer end
+	Vec2 get_place_of(const Entity& target, const Entity& visitor) const;
 	// makes room for what replaces it, if there is one
 	void clear_wall(PlayerId player, Vec2 position);
 	EntityId add_gate(uint32_t type, PlayerId player, Vec2 position, uint32_t direction);

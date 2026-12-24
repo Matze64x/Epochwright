@@ -407,6 +407,13 @@ void World::update_construction(EntityId id)
 		const uint32_t total = std::max(building.total_ticks_to_build, uint32_t(30 * ticks_per_second));
 		// the parts of a hit point add up over the ticks
 		const auto get_part = [&](uint32_t tick) { return uint32_t(uint64_t(type.hit_points) * tick / total); };
+		if (type.is_road && (building.ticks_to_build <= 1 || players[building.player].works_fast))
+		{
+			add_road(*grid.find_cell(building.position));
+			remove_entity(entity.target);
+			update_construction(id);
+			return;
+		}
 		if (building.ticks_to_build > 0)
 		{
 			const auto get_built = [&] { return uint32_t(uint64_t(type.hit_points) * (building.total_ticks_to_build - building.ticks_to_build) / building.total_ticks_to_build); };
@@ -414,6 +421,7 @@ void World::update_construction(EntityId id)
 			building.ticks_to_build = players[building.player].works_fast ? 0 : building.ticks_to_build - 1;
 			building.hit_points = std::min(building.hit_points + get_built() - before, type.hit_points);
 			if (building.ticks_to_build == 0) players[building.player].statistics.buildings_built++;
+			if (building.ticks_to_build == 0 && type.is_bridge) open_bridge(building, true);
 		}
 		else
 		{
@@ -698,7 +706,7 @@ bool World::can_attack(const Entity& attacker, const Entity& target) const
 		// but not what holds a town together
 		const bool is_center = std::ranges::all_of(target_type.accepts, std::identity());
 		if (is_center && type.skills.takes_towns && target_type.is_building) return target.ticks_to_build == 0;
-		return type.converts_buildings && target_type.is_building && target.ticks_to_build == 0 && !is_center && !target_type.is_wonder && !target_type.is_wall && !target_type.is_gate && !target.gate_group;
+		return type.converts_buildings && target_type.is_building && target.ticks_to_build == 0 && !is_center && !target_type.is_wonder && !target_type.is_wall && !target_type.is_gate && !target_type.is_bridge && !target.gate_group;
 	}
 	if (type.damage == 0 || target_type.hit_points == 0) return false;
 	if (target_type.family >= rules.family_percentages.size()) return true;
@@ -1122,7 +1130,8 @@ bool World::approach(Entity& entity, const Entity& target, Fixed range)
 		if (entity.is_moving) stop(entity);
 		return true;
 	}
-	const bool has_moved = get_length(target.position - entity.destination) > chase_tolerance + Fixed::from_int(target_type.size);
+	const Vec2 place = get_place_of(target, entity);
+	const bool has_moved = get_length(place - entity.destination) > chase_tolerance + Fixed::from_int(target_type.size);
 	if (type.speed == Fixed() || (entity.is_moving && !has_moved) || tick_count < entity.next_path_tick) return false;
 	if (!entity.is_moving && ++entity.approach_attempts > max_approach_attempts)
 	{
@@ -1130,7 +1139,7 @@ bool World::approach(Entity& entity, const Entity& target, Fixed range)
 		return false;
 	}
 	entity.next_path_tick = tick_count + ticks_between_paths;
-	move_to(entity, target_type.size > 0 ? find_place_next_to(entity, target) : target.position);
+	move_to(entity, target_type.size > 0 && !target_type.is_bridge ? find_place_next_to(entity, target) : place);
 	return false;
 }
 
@@ -1140,7 +1149,7 @@ bool World::approach_work(Entity& entity, const Entity& target)
 	const EntityType& target_type = get_type(target);
 	const Fixed distance = get_distance(entity, target) - get_type(entity).radius - (target_type.size > 0 ? Fixed() : target_type.radius);
 	// farms are worked on from within
-	const bool is_field = target_type.size > 0 && !target_type.is_obstacle && !target_type.is_gate;
+	const bool is_field = target_type.size > 0 && !target_type.is_obstacle && !target_type.is_gate && !target_type.is_bridge;
 	const Fixed inside = -get_type(entity).radius;
 	if (!entity.is_moving && distance <= (is_field ? inside : max_contact_range)) return true;
 	const bool has_tried = entity.is_moving ? entity.ticks_since_closest > ticks_until_crowded : entity.approach_attempts > 0;

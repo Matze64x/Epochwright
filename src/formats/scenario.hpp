@@ -36,6 +36,9 @@ struct TerrainMap
 	std::vector<bool> blocked_cells{};
 	// per cell, whose territory it is; empty if they don't matter, and the highest number for those without one
 	std::vector<uint16_t> territories{};
+	// the cells with roads, and those with paths, on which nobody is faster
+	std::vector<uint32_t> roads{};
+	std::vector<uint32_t> paths{};
 
 	uint8_t get_terrain_index(uint32_t x, uint32_t y) const { return terrain_indices[std::size_t(y) * size + x]; }
 	float get_corner_height(uint32_t x, uint32_t y) const { return corner_heights[std::size_t(y) * (size + 1) + x]; }
@@ -63,6 +66,8 @@ struct MapObject
 	uint32_t instance_id = 0;
 	// the instance_id of the transport, airport or fortress that it is in; its own cell means nothing then
 	std::optional<uint32_t> carrier_id{};
+	// of bridges, in cells
+	float length = 0.0f;
 };
 
 // what a player starts with

@@ -29,6 +29,12 @@ void NavGrid::remove_obstacle(int64_t first_x, int64_t first_y, uint32_t cell_co
 	change_obstacles(first_x, first_y, cell_count, -1);
 }
 
+void NavGrid::add_road(CellIndex cell)
+{
+	if (roads.empty()) roads.resize(terrain.size());
+	roads[cell] = true;
+}
+
 void NavGrid::change_obstacles(int64_t first_x, int64_t first_y, uint32_t cell_count, int change)
 {
 	for (int64_t y = first_y; y < first_y + cell_count; y++)

@@ -78,6 +78,14 @@ struct Muzzle
 	glm::vec3 direction;
 };
 
+// places that models tell for effects
+enum class ModelPoint : uint8_t
+{
+	// where it burns when it is damaged
+	Fire,
+	Chimney
+};
+
 struct ModelView
 {
 	glm::mat4 view_projection{1.0f};
@@ -101,6 +109,8 @@ public:
 	uint32_t add_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset);
 	// in its pose; empty if the model doesn't tell
 	std::vector<Muzzle> find_muzzles(const ModelInstance& instance) const;
+	// in the world; empty if the model doesn't tell
+	std::vector<glm::vec3> find_points(const ModelInstance& instance, ModelPoint kind) const;
 	// their resources live on until no frame uses them
 	void clear_models(vkte::MemoryManager& memory_manager);
 	// makes room for the instances; has to come before the engine begins the frame
@@ -159,6 +169,8 @@ private:
 		std::vector<vkte::ImageHandle> textures;
 		std::vector<Draw> draws;
 		std::vector<Muzzle> muzzles;
+		// those in the first frame, as only buildings have them
+		std::vector<std::pair<ModelPoint, glm::vec3>> points;
 		bool casts_shadow = true;
 	};
 	struct InstanceBuffer

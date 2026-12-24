@@ -719,7 +719,9 @@ private:
 		if (range >= min_shooting_range)
 		{
 			type.shot_speed = to_fixed(float(shot_speed / double(sim::ticks_per_second)));
-			if (const formats::DdfValue* const missile = attack ? attack->find("missileName") : nullptr) missiles[object.id] = missile->text;
+			const formats::DdfValue* const missile = attack ? attack->find("missileName") : nullptr;
+			if (missile) missiles[object.id] = missile->text;
+			type.weapon = uint32_t(find_weapon(missile ? missile->text : std::string_view()));
 		}
 		const std::string& combat_class = combat_classes[type.family];
 		type.is_plane = combat_class == "airsuperiority" || combat_class == "closeairsupport" || combat_class.ends_with("bomber");
@@ -730,6 +732,21 @@ private:
 		type.ammunition = is_nuclear ? 1 : bombs_per_flight;
 		type.ticks_to_rearm = to_ticks(is_nuclear ? seconds_per_nuclear_bomb : seconds_per_bomb);
 		type.splash_radius = std::max(type.splash_radius, sim::Fixed::from_ratio(is_nuclear ? 5 : 1, 1));
+	}
+
+	// it only makes a difference for how a shot looks
+	static formats::WeaponType find_weapon(std::string_view missile)
+	{
+		using enum formats::WeaponType;
+		// parts of the names of what isn't shot with a gun
+		constexpr std::array<std::pair<std::string_view, formats::WeaponType>, 11> kinds{{
+			{"arrow", Arrow}, {"spear", Arrow}, {"ballista", Arrow}, {"stone", Pierce}, {"rockammo", Pierce}, {"boulder", Pierce},
+			// before other rocks
+			{"rocket", Missile}, {"projectilerock", Pierce}, {"missile", Missile}, {"icbm", Missile}, {"torpedo", Missile}
+		}};
+		const std::string name = simplify(missile);
+		const auto kind = std::ranges::find_if(kinds, [&](const auto& other) { return name.contains(other.first); });
+		return kind == kinds.end() ? Gun : kind->second;
 	}
 
 	// by the type, the names of what they shoot

@@ -55,6 +55,7 @@ public:
 	uint32_t add_model(const ModelAsset& asset);
 	// where the guns of a model shoot from; empty if it doesn't tell
 	std::vector<Muzzle> find_muzzles(const ModelInstance& instance) const { return model_renderer.find_muzzles(instance); }
+	std::vector<glm::vec3> find_points(const ModelInstance& instance, ModelPoint kind) const { return model_renderer.find_points(instance, kind); }
 	void clear_models();
 	// returns what Particle::image refers to
 	uint32_t add_particle_image(const formats::PixelImage& image);

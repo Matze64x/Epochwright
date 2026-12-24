@@ -1,10 +1,13 @@
 #include "app/nif_converter.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -86,6 +89,7 @@ public:
 	ConvertedNif convert(std::span<const NifState> states)
 	{
 		find_parts();
+		find_points();
 		converted.model.levels.emplace_back();
 		add_materials();
 		for (const NifState& state : states)
@@ -106,6 +110,8 @@ private:
 	const formats::NifModel& nif;
 	ConvertedNif converted;
 	std::vector<Part> parts;
+	// the nodes of those that effects need
+	std::vector<uint32_t> points;
 	uint32_t vertex_count = 0;
 
 	// those and everything below them
@@ -132,6 +138,21 @@ private:
 			if (mesh.indices.empty()) continue;
 			parts.push_back(Part{uint32_t(i), &mesh, vertex_count});
 			vertex_count += uint32_t(mesh.positions.size());
+		}
+	}
+
+	// the names that the first game has for them
+	void find_points()
+	{
+		constexpr std::array<std::pair<std::string_view, std::string_view>, 3> kinds{{{"tag_muzzle", "weapon_mount"}, {"tag_fire", "fire"}, {"tag_smoke_chimney", "chimney"}}};
+		for (std::size_t i = 0; i < nif.nodes.size(); i++)
+		{
+			std::string name = nif.nodes[i].name;
+			std::ranges::transform(name, name.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; });
+			const auto kind = std::ranges::find_if(kinds, [&](const auto& other) { return name.starts_with(other.first); });
+			if (kind == kinds.end()) continue;
+			points.push_back(uint32_t(i));
+			converted.model.attachment_point_names.emplace_back(kind->second);
 		}
 	}
 
@@ -187,6 +208,7 @@ private:
 		formats::CemFrame frame{};
 		frame.transform = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 		frame.vertices.reserve(vertex_count);
+		for (const uint32_t point : points) frame.attachment_points.push_back({places[point][3].x, places[point][3].y, places[point][3].z});
 		glm::vec3 lower(std::numeric_limits<float>::max());
 		glm::vec3 upper(std::numeric_limits<float>::lowest());
 		for (const Part& part : parts)

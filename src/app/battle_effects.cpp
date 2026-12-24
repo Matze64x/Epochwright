@@ -131,7 +131,7 @@ void BattleEffects::update(const sim::World& world, const FogOfWar& fog, const s
 				else particles.add_dust(position, 0.6f);
 			}
 		}
-		if (entity.is_on_map() && fog.is_seen_now(entity)) show_damage(entity, type, glm::vec3(drawn_entities[i]->instance.transform[3]));
+		if (entity.is_on_map() && fog.is_seen_now(entity)) show_damage(entity, type, *drawn_entities[i]);
 		const bool has_attacked = entity.is_alive && entity.ticks_until_attack > known[i].ticks_until_attack && !type.converts;
 		if (!has_attacked || !was_drawn(entity.target)) continue;
 		const sim::Entity& target = entities[entity.target];
@@ -229,11 +229,12 @@ void BattleEffects::show_shot(const sim::Entity& attacker, const sim::World& wor
 	const bool is_soldier = drawn.graphics->animations[std::size_t(Animator::Action::Death)].seconds_per_frame > 0.0f;
 	// bombs only fall
 	if (type.ammunition > 0) return;
-	const float size = (is_soldier ? 0.16f : 0.34f) * (type.splash_radius > sim::Fixed() ? 1.4f : 1.0f);
+	// the vehicles of the second game are larger
+	const float size = (is_soldier ? 0.16f : data.second_game ? 0.55f : 0.34f) * (type.splash_radius > sim::Fixed() ? 1.4f : 1.0f);
 	if (const std::optional<render::Muzzle> muzzle = find_muzzle(type, drawn))
 	{
 		if (is_laser) particles.add_laser(muzzle->position, target_position, size);
-		else particles.add_muzzle_flash(muzzle->position, is_soldier ? direction : muzzle->direction, size);
+		else particles.add_muzzle_flash(muzzle->position, is_soldier || data.second_game ? direction : muzzle->direction, size);
 		return;
 	}
 	const float reach = type.size > 0 ? float(type.size) * 0.3f : to_float(type.radius) * 0.9f;
@@ -241,15 +242,32 @@ void BattleEffects::show_shot(const sim::Entity& attacker, const sim::World& wor
 	else particles.add_muzzle_flash(position + direction * reach, direction, size);
 }
 
-void BattleEffects::show_damage(const sim::Entity& entity, const sim::EntityType& type, glm::vec3 position)
+void BattleEffects::show_damage(const sim::Entity& entity, const sim::EntityType& type, const DrawnEntity& drawn)
 {
+	const glm::vec3 position(drawn.instance.transform[3]);
 	const bool is_vehicle = type.speed > sim::Fixed() && (is_weapon(type, formats::WeaponType::Gun) || is_weapon(type, formats::WeaponType::Missile)) && type.damage > 0;
 	const float part = std::min(float(entity.hit_points) / float(std::max(type.hit_points, 1u)), entity.burning_ticks > 0 ? burning_part * 0.6f : 1.0f);
+	if (type.is_building && entity.ticks_to_build == 0 && particles.get_random() < 0.12f)
+	{
+		const std::vector<glm::vec3> chimneys = renderer.find_points(drawn.instance, render::ModelPoint::Chimney);
+		if (!chimneys.empty()) particles.add_smoke(chimneys[std::size_t(particles.get_random() * float(chimneys.size())) % chimneys.size()], 0.22f);
+	}
 	if (type.hit_points == 0 || entity.ticks_to_build > 0 || part >= burning_part || (!type.is_building && !is_vehicle)) return;
 	const float strength = 1.0f - part / burning_part;
 	if (type.is_building)
 	{
 		const float size = float(std::max(type.size, 1u));
+		// in the second game, they know where they burn
+		const std::vector<glm::vec3> places = renderer.find_points(drawn.instance, render::ModelPoint::Fire);
+		if (!places.empty())
+		{
+			// the more of them, the worse it is
+			const std::size_t count = std::clamp(std::size_t(strength * float(places.size()) + 1.0f), std::size_t(1), places.size());
+			const glm::vec3 place = places[std::size_t(particles.get_random() * float(count)) % count];
+			if (particles.get_random() < 0.25f + 0.1f * float(count)) particles.add_fire(place, 0.45f + 0.3f * strength);
+			if (particles.get_random() < 0.12f + 0.08f * float(count)) particles.add_smoke(place + glm::vec3(0.0f, 0.0f, 0.7f), 0.6f);
+			return;
+		}
 		const auto get_place = [&](float height) { return position + glm::vec3((particles.get_random() - 0.5f) * size * 0.6f, (particles.get_random() - 0.5f) * size * 0.6f, size * height); };
 		if (particles.get_random() < 0.08f + 0.2f * strength * size) particles.add_fire(get_place(0.15f + 0.25f * particles.get_random()), 0.22f + 0.12f * strength);
 		if (particles.get_random() < 0.08f + 0.14f * strength * size) particles.add_smoke(get_place(0.45f), 0.4f);

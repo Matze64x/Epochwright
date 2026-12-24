@@ -4,7 +4,9 @@
 #include <cmath>
 #include <numbers>
 #include <string>
+#include <string_view>
 
+#include "app/second_game.hpp"
 #include "formats/sst.hpp"
 
 namespace app
@@ -36,6 +38,73 @@ formats::PixelImage make_beam(const formats::PixelImage& image)
 	return result;
 }
 
+// where the second game has something like that
+struct SecondSprite
+{
+	std::string_view texture;
+	// all steps of its animation are in one texture
+	uint32_t column_count = 1;
+	uint32_t row_count = 1;
+	// ours are in a color of their own, or are given one when they are used
+	glm::vec3 color{1.0f};
+	bool is_gray = false;
+};
+
+formats::PixelImage cut_out(const formats::PixelImage& image, const SecondSprite& sprite, uint32_t index)
+{
+	formats::PixelImage result{.width = image.width / sprite.column_count, .height = image.height / sprite.row_count, .has_alpha = true, .pixels = {}};
+	result.pixels.reserve(std::size_t(result.width) * result.height * 4);
+	const uint32_t left = index % sprite.column_count * result.width;
+	const uint32_t top = index / sprite.column_count * result.height;
+	for (uint32_t y = 0; y < result.height; y++)
+	{
+		for (uint32_t x = 0; x < result.width; x++)
+		{
+			const std::size_t offset = (std::size_t(top + y) * image.width + left + x) * 4;
+			const auto get = [&](std::size_t channel) { return std::to_integer<uint32_t>(image.pixels[offset + channel]); };
+			const uint32_t brightness = std::max({get(0), get(1), get(2)});
+			for (std::size_t i = 0; i < 3; i++) result.pixels.push_back(std::byte(uint8_t(float(sprite.is_gray ? brightness : get(i)) * sprite.color[int(i)])));
+			// black is meant to be clear in those without
+			result.pixels.push_back(std::byte(uint8_t(image.has_alpha ? get(3) : brightness)));
+		}
+	}
+	return result;
+}
+
+// it has none, as its lasers are models
+formats::PixelImage make_second_beam()
+{
+	formats::PixelImage result{.width = 4, .height = 32, .has_alpha = true, .pixels = {}};
+	for (uint32_t y = 0; y < result.height; y++)
+	{
+		const float distance = std::abs((float(y) + 0.5f) / float(result.height) * 2.0f - 1.0f);
+		const float core = std::exp(-distance * distance * 40.0f);
+		const float glow = std::exp(-distance * distance * 5.0f) * (1.0f - distance);
+		for (uint32_t x = 0; x < result.width; x++)
+		{
+			for (const float value : {0.35f + 0.65f * core, 0.65f + 0.35f * core, 1.0f, std::min(core + 0.6f * glow, 1.0f)}) result.pixels.push_back(std::byte(uint8_t(value * 255.0f)));
+		}
+	}
+	return result;
+}
+
+// its lights have few steps between bright and dark, which shows when they are large
+formats::PixelImage make_second_glow()
+{
+	formats::PixelImage result{.width = 128, .height = 128, .has_alpha = true, .pixels = {}};
+	for (uint32_t y = 0; y < result.height; y++)
+	{
+		for (uint32_t x = 0; x < result.width; x++)
+		{
+			const glm::vec2 place = (glm::vec2(float(x), float(y)) + 0.5f) / float(result.width) * 2.0f - 1.0f;
+			const float rest = std::max(1.0f - glm::length(place), 0.0f);
+			result.pixels.insert(result.pixels.end(), 3, std::byte(255));
+			result.pixels.push_back(std::byte(uint8_t(rest * rest * rest * (3.0f - 2.0f * rest) * 255.0f)));
+		}
+	}
+	return result;
+}
+
 glm::vec4 fade(glm::vec4 color)
 {
 	return {glm::vec3(color), 0.0f};
@@ -47,6 +116,28 @@ ParticleEffects::ParticleEffects(const GameData& data, render::Renderer& rendere
 	// by Sprite
 	constexpr std::array<const char*, std::size_t(Sprite::Count)> names{"sfx_muzzle1", "sfx_light_glow", "sfx_fiery explosion", "sfx_smokepuff", "sfx_sparks1", "sfx_fire1", "sfx_shockwave", "fx_laser_00t"};
 	renderer.clear_particle_images();
+	if (data.second_game)
+	{
+		constexpr glm::vec3 fire(1.0f, 0.78f, 0.45f);
+		// by Sprite
+		const std::array<SecondSprite, std::size_t(Sprite::Count)> sprites{{
+			{.texture = "flash.tga", .color = fire}, {}, {.texture = "fx_land_explosion1.tga", .column_count = 8, .row_count = 4}, {.texture = "fx_smoke_03.tga", .is_gray = true},
+			{.texture = "flash.tga", .color = fire}, {.texture = "fire_1_1024.tga", .column_count = 8, .row_count = 8}, {.texture = "fx_shockwave.tga", .color = glm::vec3(0.55f), .is_gray = true}, {}
+		}};
+		for (std::size_t i = 0; i < sprites.size(); i++)
+		{
+			const SecondSprite& sprite = sprites[i];
+			const std::optional<formats::PixelImage> image = sprite.texture.empty() ? std::nullopt : data.second_game->load_texture(sprite.texture);
+			if (!image && !sprite.texture.empty()) continue;
+			images[i].count = sprite.column_count * sprite.row_count;
+			for (uint32_t step = 0; step < images[i].count; step++)
+			{
+				const uint32_t index = renderer.add_particle_image(image ? cut_out(*image, sprite, step) : Sprite(i) == Sprite::Glow ? make_second_glow() : make_second_beam());
+				if (step == 0) images[i].first = index;
+			}
+		}
+		return;
+	}
 	for (std::size_t i = 0; i < names.size(); i++)
 	{
 		const formats::SsaArchive::Entry* const entry = data.archive.find("textures/" + std::string(names[i]) + ".sst");

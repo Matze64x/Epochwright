@@ -140,6 +140,16 @@ std::vector<Muzzle> ModelRenderer::find_muzzles(const ModelInstance& instance) c
 	return muzzles;
 }
 
+std::vector<glm::vec3> ModelRenderer::find_points(const ModelInstance& instance, ModelPoint kind) const
+{
+	std::vector<glm::vec3> positions;
+	for (const auto& [other_kind, position] : models[instance.model_index].points)
+	{
+		if (other_kind == kind) positions.push_back(glm::vec3(instance.transform * glm::vec4(position, 1.0f)));
+	}
+	return positions;
+}
+
 uint32_t ModelRenderer::add_model(vkte::MemoryManager& memory_manager, const ModelAsset& asset)
 {
 	Model model;
@@ -315,7 +325,9 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 	const bool is_on_turret = turret || part.name.starts_with("turret");
 	for (std::size_t i = 0; i < part.attachment_point_names.size() && !transforms.empty(); i++)
 	{
-		if (!part.attachment_point_names[i].starts_with("weapon_mount")) continue;
+		const std::string& name = part.attachment_point_names[i];
+		if (name == "fire" || name == "chimney") model.points.emplace_back(name == "fire" ? ModelPoint::Fire : ModelPoint::Chimney, glm::vec3(transforms[0] * glm::vec4(glm::make_vec3(part.frames[0].attachment_points[i].data()), 1.0f)));
+		if (!name.starts_with("weapon_mount")) continue;
 		Model::Muzzle& muzzle = model.muzzles.emplace_back();
 		for (std::size_t j = 0; j < part.frames.size(); j++) muzzle.positions.push_back(glm::vec3(transforms[j] * glm::vec4(glm::make_vec3(part.frames[j].attachment_points[i].data()), 1.0f)));
 		if (is_on_turret) muzzle.turret_position = turret ? glm::make_vec3(turret->position.data()) : glm::vec3(transforms[0][3]);

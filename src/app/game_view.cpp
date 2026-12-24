@@ -18,6 +18,7 @@
 #include <imgui.h>
 #include <spdlog/spdlog.h>
 
+#include "app/citizen_assignment.hpp"
 #include "app/replay_file.hpp"
 
 namespace app
@@ -1321,6 +1322,21 @@ void GameView::draw_saved_games()
 }
 
 // the next one after the last one, so that all of them can be visited
+void GameView::send_citizens(sim::Resource resource, uint32_t count)
+{
+	const auto is_known = [&](const sim::Entity& entity) { return fog.is_explored(uint32_t(entity.position.x.floor()), uint32_t(entity.position.y.floor())); };
+	// they only have their new work in the next tick
+	std::vector<sim::InteractCommand> sent;
+	while (sent.size() < count)
+	{
+		std::optional<sim::InteractCommand> command = assign_citizen(get_world(), get_player(), resource, is_known, sent);
+		if (!command) break;
+		sent.push_back(std::move(*command));
+	}
+	if (sent.empty()) show_message("No citizen can get more of that, or you know no place where there is any");
+	pending_commands.insert(pending_commands.end(), sent.begin(), sent.end());
+}
+
 void GameView::select_idle_worker()
 {
 	const std::span<const sim::Entity> entities = get_world().get_entities();
@@ -2572,6 +2588,7 @@ void GameView::draw_overlay()
 	if (!actions.selected_entities.empty()) selection = actions.selected_entities;
 	if (actions.message) show_message(*actions.message);
 	if (actions.wants_idle_worker) select_idle_worker();
+	if (actions.wanted_resource && !start.replay && match.human) send_citizens(actions.wanted_resource->first, actions.wanted_resource->second);
 	if (mission)
 	{
 		mission->draw_scene(get_world(), hud_top);

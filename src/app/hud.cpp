@@ -216,7 +216,12 @@ void Hud::draw_resources(const State& state, Actions& actions)
 				list->AddRectFilled(ImVec2(count_x - 6.0f * scale, corner.y), end, IM_COL32(92, 64, 26, 255), 4.0f);
 				list->AddText(ImVec2(count_x, text_y), gatherers[i] > 0 ? bonus_color : dim_text_color, count.c_str());
 			}
-			if (ImGui::IsMouseHoveringRect(ImVec2(x, 0.0f), ImVec2(end.x, height))) ImGui::SetTooltip("%u %s\n%u %s on it", player.resources[i], resource_names[i], gatherers[i], gatherers[i] == 1 ? "citizen works" : "citizens work");
+			ImGui::SetCursorScreenPos(ImVec2(x, 0.0f));
+			ImGui::PushID(int(i));
+			constexpr uint32_t many = 5;
+			if (ImGui::InvisibleButton("resource", ImVec2(end.x - x, height))) actions.wanted_resource.emplace(sim::Resource(i), ui.get_keys().is_down(KeyAction::Add) ? many : 1);
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("%u %s\n%u %s on it\nClick to send another one (%s: %u), idle ones first", player.resources[i], resource_names[i], gatherers[i], gatherers[i] == 1 ? "citizen works" : "citizens work", ui.get_keys().get_name(KeyAction::Add).c_str(), many);
+			ImGui::PopID();
 		}
 		x += item_width;
 	}

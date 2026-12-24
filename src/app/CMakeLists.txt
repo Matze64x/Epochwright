@@ -13,6 +13,7 @@ add_executable(engine
 	start_menu.hpp
 	statistics_window.cpp
 	statistics_window.hpp
+	citizen_assignment.cpp
 	civilizations.cpp
 	civilizations.hpp
 	console.cpp

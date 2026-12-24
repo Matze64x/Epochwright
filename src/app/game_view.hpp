@@ -363,6 +363,7 @@ private:
 	// throws a std::runtime_error if it leads to a different game
 	void resume(const sim::Replay& saved_game);
 	void select_idle_worker();
+	void send_citizens(sim::Resource resource, uint32_t count);
 	void draw_saved_games();
 	void update_instances(float seconds);
 	std::optional<uint32_t> find_foundation(const sim::EntityType& type);

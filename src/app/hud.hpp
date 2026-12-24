@@ -85,6 +85,8 @@ public:
 		std::optional<glm::vec2> order_target;
 		std::vector<sim::EntityId> selected_entities;
 		bool wants_idle_worker = false;
+		// of which somebody else is to get more, and how many of them
+		std::optional<std::pair<sim::Resource, uint32_t>> wanted_resource;
 		// opens or closes the window with the players
 		bool wants_diplomacy = false;
 		// why a click did nothing

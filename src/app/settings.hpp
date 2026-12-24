@@ -46,6 +46,8 @@ struct GraphicsSettings
 struct Settings
 {
 	std::optional<std::filesystem::path> game_directory;
+	// of Empire Earth II
+	std::optional<std::filesystem::path> second_game_directory;
 	// from 0 to 1
 	float sound_volume = 0.7f;
 	float music_volume = 0.6f;

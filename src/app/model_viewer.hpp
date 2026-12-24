@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -7,6 +8,7 @@
 
 #include "app/model_source.hpp"
 #include "app/orbit_camera.hpp"
+#include "app/ui.hpp"
 #include "app/viewer.hpp"
 
 namespace app
@@ -16,14 +18,17 @@ class ModelViewer : public Viewer
 {
 public:
 	// starts with the first model if the name is empty
-	ModelViewer(render::Renderer& renderer, std::unique_ptr<const ModelSource> source, const std::string& model_name);
+	ModelViewer(render::Renderer& renderer, const UiFonts& fonts, std::unique_ptr<const ModelSource> source, const std::string& model_name);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
 	void draw_debug_ui() override;
+	void draw_overlay() override;
+	bool is_done() const override { return is_closing; }
 
 private:
 	render::Renderer& renderer;
+	UiFonts fonts;
 	std::unique_ptr<const ModelSource> source;
 	OrbitCamera camera;
 	render::ModelInstance instance;
@@ -38,6 +43,10 @@ private:
 	std::size_t part_count = 0;
 	std::size_t texture_count = 0;
 	std::string error;
+	// only models whose names contain it are listed
+	std::array<char, 64> filter{};
+	bool scrolls_to_model = true;
+	bool is_closing = false;
 
 	void show(std::size_t new_index);
 };

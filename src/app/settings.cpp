@@ -14,6 +14,7 @@ namespace app
 namespace
 {
 constexpr std::string_view game_directory_prefix = "game_directory=";
+constexpr std::string_view second_game_directory_prefix = "second_game_directory=";
 constexpr std::string_view sound_volume_prefix = "sound_volume=";
 constexpr std::string_view music_volume_prefix = "music_volume=";
 constexpr std::string_view player_name_prefix = "player_name=";
@@ -79,6 +80,19 @@ std::optional<ScreenSize> read_size(std::string_view text)
 	if (height.ec != std::errc() || std::min(size.width, size.height) < min_size || std::max(size.width, size.height) > max_size) return std::nullopt;
 	return size;
 }
+
+std::optional<std::filesystem::path> read_directory(std::string_view text)
+{
+	try
+	{
+		return std::filesystem::path(text);
+	}
+	catch (const std::system_error&)
+	{
+		// not UTF-8; the player is asked for it again
+		return std::nullopt;
+	}
+}
 } // namespace
 
 Settings load_settings(const std::filesystem::path& path)
@@ -88,17 +102,8 @@ Settings load_settings(const std::filesystem::path& path)
 	std::string line;
 	while (std::getline(file, line))
 	{
-		if (line.starts_with(game_directory_prefix))
-		{
-			try
-			{
-				settings.game_directory = line.substr(game_directory_prefix.size());
-			}
-			catch (const std::system_error&)
-			{
-				// not UTF-8; the player is asked for it again
-			}
-		}
+		if (line.starts_with(game_directory_prefix)) settings.game_directory = read_directory(std::string_view(line).substr(game_directory_prefix.size()));
+		else if (line.starts_with(second_game_directory_prefix)) settings.second_game_directory = read_directory(std::string_view(line).substr(second_game_directory_prefix.size()));
 		else if (line.starts_with(sound_volume_prefix)) read_volume(std::string_view(line).substr(sound_volume_prefix.size()), settings.sound_volume);
 		else if (line.starts_with(music_volume_prefix)) read_volume(std::string_view(line).substr(music_volume_prefix.size()), settings.music_volume);
 		else if (line.starts_with(player_name_prefix)) settings.player_name = line.substr(player_name_prefix.size());
@@ -136,6 +141,7 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	new_path += ".new";
 	std::ofstream file(new_path);
 	if (settings.game_directory) file << game_directory_prefix << settings.game_directory->string() << '\n';
+	if (settings.second_game_directory) file << second_game_directory_prefix << settings.second_game_directory->string() << '\n';
 	file << sound_volume_prefix << settings.sound_volume << '\n' << music_volume_prefix << settings.music_volume << '\n' << updates_prefix << (settings.updates_automatically ? "automatic" : "off") << '\n';
 	file << title_prefix << (settings.shows_expansion_title ? "expansion" : "original") << '\n';
 	file << player_name_prefix << settings.player_name << '\n' << host_address_prefix << settings.host_address << '\n';

@@ -52,7 +52,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
   mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation,
   `mission_view` shows what it says (camera, dialogues, objectives), and `campaigns` finds the campaigns and keeps which missions are won. Missions need
   `GameRules` of their own, which have what only scenarios use. `--simulate` with a mission lists what of its script isn't supported, and its effects in order, `--model <name>` in a viewer for models, with `--second-game <directory>`
-  for those of Empire Earth II (`second_game`, whose `nif_converter` turns bones into poses for the renderer). `--record`, `--replay` and `--check-replay`
+  for those of Empire Earth II (`second_game`, whose `nif_converter` turns bones into poses for the renderer).
+  `game_chooser` asks which game to play if the second one is found as well; scripts only get it with `--choose-game`. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have
   has to be asked from `sim::World` (`get_costs`, `get_ticks`, `get_type`), not from the rules.

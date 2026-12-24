@@ -8,17 +8,18 @@
 #include <string>
 #include <vector>
 
+#include "app/installation.hpp"
 #include "app/ui.hpp"
 #include "app/viewer.hpp"
 
 namespace app
 {
-// Asks where the game is installed. It can't use any of the game's pictures yet.
+// Asks where one of the games is installed. It can't use any of the game's pictures yet.
 class SetupScreen : public Viewer
 {
 public:
 	// the current directory if there is one, which can be kept; the message tells what is wrong with it
-	SetupScreen(const UiFonts& fonts, std::optional<std::filesystem::path> current, std::string message);
+	SetupScreen(const UiFonts& fonts, Game game, std::optional<std::filesystem::path> current, std::string message);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D) const override { return {}; }
@@ -40,6 +41,7 @@ private:
 	};
 
 	UiFonts fonts;
+	Game game;
 	std::optional<std::filesystem::path> current;
 	std::vector<std::filesystem::path> installations;
 	std::array<char, 1024> directory{};

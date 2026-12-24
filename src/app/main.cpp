@@ -33,6 +33,7 @@
 #include "app/key_bindings.hpp"
 #include "app/main_menu.hpp"
 #include "app/match.hpp"
+#include "app/game_chooser.hpp"
 #include "app/model_browser.hpp"
 #include "app/model_viewer.hpp"
 #include "app/second_game.hpp"
@@ -113,6 +114,17 @@ std::expected<std::filesystem::path, std::string> find_game(const app::Options& 
 	const std::vector<std::filesystem::path> installations = app::find_installations();
 	if (installations.empty()) return std::unexpected("");
 	return installations[0];
+}
+
+// the same for Empire Earth II, which isn't needed; if it can't be found, that is nothing to tell
+std::optional<std::filesystem::path> find_second_game(const app::Options& options)
+{
+	if (const std::optional<std::filesystem::path> directory = app::load_settings(get_settings_path(options)).second_game_directory)
+	{
+		if (const std::expected<std::filesystem::path, std::string> game = app::find_game_in(*directory, app::Game::Second)) return *game;
+	}
+	const std::vector<std::filesystem::path> installations = app::find_installations(app::Game::Second);
+	return installations.empty() ? std::nullopt : std::optional(installations[0]);
 }
 
 // for what runs without a player who could be asked
@@ -296,6 +308,8 @@ struct PlayResult
 {
 	// whether the player wants to choose another installation of the game
 	bool wants_other_game = false;
+	// or another part of the series
+	bool wants_game_choice = false;
 	std::optional<Continuation> continuation;
 };
 
@@ -388,7 +402,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		std::unique_ptr<const app::ModelSource> source;
 		if (options.second_game_directory) source = std::make_unique<app::SecondGameModels>(*options.second_game_directory);
 		else source = std::make_unique<app::ModelBrowser>(data.game_directory);
-		viewer = std::make_unique<app::ModelViewer>(renderer, std::move(source), options.model_name);
+		viewer = std::make_unique<app::ModelViewer>(renderer, fonts, std::move(source), options.model_name);
 	}
 	else
 	{
@@ -420,6 +434,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 			const std::optional<app::GameView::Continuation> next = game_view ? game_view->take_continuation() : std::nullopt;
 			keep_game();
 			result.wants_other_game = menu && menu->wants_other_game();
+			result.wants_game_choice = menu && menu->wants_game_choice();
 			if (menu || !starts_with_menu) break;
 			show_menu();
 			// the view used it until now
@@ -520,6 +535,68 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	return result;
 }
 
+enum class ShowResult
+{
+	// the window was closed
+	Quit,
+	Back
+};
+
+constexpr const char* first_shown_model = "CitizenM";
+
+// Empire Earth II, of which only the models can be seen yet; throws if it can't be read
+ShowResult show_second_game(const std::filesystem::path& directory, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
+{
+	app::ModelViewer viewer(renderer, fonts, std::make_unique<app::SecondGameModels>(directory), first_shown_model);
+	spdlog::info("Empire Earth II is in {}", directory.string());
+	shell.restart_time();
+	while (!viewer.is_done())
+	{
+		if (!shell.show(viewer)) return ShowResult::Quit;
+	}
+	renderer.clear_models();
+	return ShowResult::Back;
+}
+
+// Lets the player choose between the games until it is the first one, which is told by returning true. Returns false to quit.
+bool choose_game(const app::Options& options, const std::optional<std::filesystem::path>& first_directory, std::optional<std::filesystem::path>& second_directory, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
+{
+	std::string message;
+	while (true)
+	{
+		app::GameChooser chooser(fonts, first_directory.has_value(), first_directory && app::find_expansion(*first_directory), second_directory.has_value(), std::exchange(message, {}));
+		while (!chooser.is_done())
+		{
+			if (!shell.show(chooser)) return false;
+		}
+		if (!chooser.get_result()) return false;
+		if (*chooser.get_result() == app::Game::First) return true;
+		if (!second_directory)
+		{
+			app::SetupScreen setup(fonts, app::Game::Second, std::nullopt, "");
+			while (!setup.is_done())
+			{
+				if (!shell.show(setup)) return false;
+			}
+			if (!setup.get_result()) continue;
+			second_directory = setup.get_result();
+			app::Settings settings = app::load_settings(get_settings_path(options));
+			settings.second_game_directory = second_directory;
+			save_settings(settings, options);
+		}
+		try
+		{
+			if (show_second_game(*second_directory, renderer, fonts, shell) == ShowResult::Quit) return false;
+		}
+		catch (const std::exception& e)
+		{
+			spdlog::error("{}: {}", second_directory->string(), e.what());
+			message = std::string("This copy of Empire Earth II can't be read: ") + e.what();
+			second_directory.reset();
+		}
+	}
+}
+
 void run(const app::Options& options, app::Updates* updates)
 {
 	if (options.input_path) app::InputScript::prepare();
@@ -544,15 +621,20 @@ void run(const app::Options& options, app::Updates* updates)
 
 	// from when the player hosts or joins one until it ends, whichever version is loaded
 	std::unique_ptr<app::NetGame> net_game;
+	std::optional<std::filesystem::path> second_directory = find_second_game(options);
+	// with a single game, there is nothing to choose
+	const bool is_for_player = can_ask && !options.input_path && !options.frame_limit && !options.host_address;
+	bool chooses = options.chooses_game || (is_for_player && second_directory);
 	bool is_first = true;
 	bool asks = !directory;
 	Continuation continuation{.version = app::get_version(options.map_name)};
 	while (true)
 	{
+		if (std::exchange(chooses, false) && !choose_game(options, directory, second_directory, *renderer, fonts, shell)) return;
 		bool is_new = false;
 		if (asks)
 		{
-			app::SetupScreen setup(fonts, directory, message);
+			app::SetupScreen setup(fonts, app::Game::First, directory, message);
 			while (!setup.is_done())
 			{
 				if (!shell.show(setup)) return;
@@ -594,10 +676,11 @@ void run(const app::Options& options, app::Updates* updates)
 			save_settings(settings, options);
 		}
 		PlayResult result = play(options, *data, *rules, *renderer, display, keys, fonts, shell, updates, net_game, std::exchange(is_first, false), continuation);
-		if (!result.wants_other_game && !result.continuation) return;
+		if (!result.wants_other_game && !result.wants_game_choice && !result.continuation) return;
 		renderer->clear_models();
 		renderer->clear_ui_textures();
 		asks = result.wants_other_game;
+		chooses = result.wants_game_choice;
 		continuation = result.continuation ? *std::move(result.continuation) : Continuation();
 	}
 }

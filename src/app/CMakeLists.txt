@@ -19,6 +19,8 @@ add_executable(engine
 	display.hpp
 	fog_of_war.cpp
 	fog_of_war.hpp
+	game_chooser.cpp
+	game_chooser.hpp
 	game_setup.cpp
 	game_setup.hpp
 	installation.cpp

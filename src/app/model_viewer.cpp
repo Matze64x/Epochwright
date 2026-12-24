@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <print>
 #include <span>
 #include <utility>
@@ -18,22 +19,25 @@ constexpr float animation_frames_per_second = 15.0f;
 constexpr float rotation_per_pixel = 0.008f;
 } // namespace
 
-ModelViewer::ModelViewer(render::Renderer& renderer, std::unique_ptr<const ModelSource> source, const std::string& model_name) : renderer(renderer), source(std::move(source))
+ModelViewer::ModelViewer(render::Renderer& renderer, const UiFonts& fonts, std::unique_ptr<const ModelSource> source, const std::string& model_name) : renderer(renderer), fonts(fonts), source(std::move(source))
 {
-	show(this->source->find(model_name));
+	show(model_name.empty() ? 0 : this->source->find(model_name));
 }
 
 void ModelViewer::handle_input(const vkte::EventHandler& event_handler, float seconds)
 {
+	if (event_handler.was_key_pressed(vkte::Key::Escape)) is_closing = true;
 	const std::size_t count = source->get_names().size();
-	if (event_handler.was_key_pressed(vkte::Key::Right)) show((index + 1) % count);
-	if (event_handler.was_key_pressed(vkte::Key::Left)) show((index + count - 1) % count);
-	if (event_handler.is_key_down(vkte::Key::MouseLeft))
+	const bool is_typing = ImGui::GetIO().WantTextInput;
+	if (event_handler.was_key_pressed(vkte::Key::Right) && !is_typing) show((index + 1) % count);
+	if (event_handler.was_key_pressed(vkte::Key::Left) && !is_typing) show((index + count - 1) % count);
+	const bool is_in_panel = ImGui::GetIO().WantCaptureMouse;
+	if (event_handler.is_key_down(vkte::Key::MouseLeft) && !is_in_panel)
 	{
 		const vkte::MouseVector motion = event_handler.get_mouse_motion();
 		camera.rotate(glm::vec2(-motion.x, motion.y) * rotation_per_pixel);
 	}
-	camera.zoom(event_handler.get_mouse_wheel_motion().y);
+	if (!is_in_panel) camera.zoom(event_handler.get_mouse_wheel_motion().y);
 	const auto change_animation = [&](std::size_t steps)
 	{
 		animation_index = (animation_index + steps) % animations.size();
@@ -69,8 +73,58 @@ void ModelViewer::draw_debug_ui()
 	ImGui::Text("Left and right change the model, up and down what it does, drag to rotate, scroll to zoom");
 }
 
+void ModelViewer::draw_overlay()
+{
+	const float scale = Ui::get_scale();
+	const ImVec2 size(430.0f * scale, ImGui::GetIO().DisplaySize.y);
+	ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+	ImGui::SetNextWindowSize(size);
+	ImGui::Begin("models", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PushFont(fonts.get_text());
+	if (ImGui::Button("Back", ImVec2(-1.0f, 44.0f * scale))) is_closing = true;
+	ImGui::PushTextWrapPos(0.0f);
+	ImGui::TextDisabled("Drag to turn the model, scroll to come closer. Left and right change the model, up and down what it does.");
+	if (!error.empty()) ImGui::TextUnformatted(error.c_str());
+	ImGui::PopTextWrapPos();
+	ImGui::SetNextItemWidth(-1.0f);
+	ImGui::InputTextWithHint("##filter", "Search", filter.data(), filter.size());
+
+	const float animation_height = 230.0f * scale;
+	ImGui::BeginChild("names", ImVec2(0.0f, -animation_height - ImGui::GetStyle().ItemSpacing.y), ImGuiChildFlags_Borders);
+	const ImGuiTextFilter text_filter(filter.data());
+	std::optional<std::size_t> chosen;
+	for (std::size_t i = 0; i < source->get_names().size(); i++)
+	{
+		const std::string& name = source->get_names()[i];
+		if (!text_filter.PassFilter(name.c_str())) continue;
+		if (ImGui::Selectable(name.c_str(), i == index)) chosen = i;
+		if (i == index && scrolls_to_model) ImGui::SetScrollHereY();
+	}
+	scrolls_to_model = false;
+	ImGui::EndChild();
+	ImGui::BeginChild("animations", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+	for (std::size_t i = 0; i < animations.size(); i++)
+	{
+		ImGui::PushID(int(i));
+		if (ImGui::Selectable(animations[i].name.c_str(), i == animation_index))
+		{
+			animation_index = i;
+			animation_position = 0.0f;
+		}
+		ImGui::PopID();
+	}
+	ImGui::EndChild();
+	ImGui::PopFont();
+	ImGui::End();
+	if (!chosen) return;
+	show(*chosen);
+	// it can already be seen
+	scrolls_to_model = false;
+}
+
 void ModelViewer::show(std::size_t new_index)
 {
+	scrolls_to_model = true;
 	index = new_index;
 	animation_position = 0.0f;
 	instance = {};

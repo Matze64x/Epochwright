@@ -66,9 +66,11 @@ public:
 	void join();
 	// something that went wrong
 	void show_message(std::string new_message) { message = std::move(new_message); }
-	bool is_done() const override { return is_quitting || is_changing_game; }
+	bool is_done() const override { return is_quitting || is_changing_game || is_choosing_game; }
 	// done because the player wants to choose another installation of the game
 	bool wants_other_game() const { return is_changing_game; }
+	// done because the player wants to play another part of the series
+	bool wants_game_choice() const { return is_choosing_game; }
 
 private:
 	enum class Screen
@@ -99,6 +101,7 @@ private:
 	bool is_quitting = false;
 	bool asks_to_quit = false;
 	bool is_changing_game = false;
+	bool is_choosing_game = false;
 	SavedGames saved_games;
 	std::optional<std::filesystem::path> chosen_game;
 	SoundPlayer& sound_player;

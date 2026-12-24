@@ -10,6 +10,7 @@ const char* const usage =
 	"Without options, the program shows the main menu. Options:\n"
 	"  --game <directory>   where the game is installed, instead of the one that the program found or was told\n"
 	"  --model <name>       browse the game's models instead, starting with this one\n"
+	"  --choose-game        ask which game to play, even if there is only one\n"
 	"  --second-game <directory>  where Empire Earth II is installed, to browse its models instead; needs --model\n"
 	"  --map <name>         start on the map of the scenario whose name contains <name>, or a skirmish as it is called in replays:\n"
 	"                       skirmish:<number>,<kind>,<size>,<players>,<resources>,<epoch>,<difficulty>,<1 for a demo>\n"
@@ -58,6 +59,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else if (name == "--validation") options.validation = true;
 		else if (name == "--reveal-map") options.reveals_map = true;
 		else if (name == "--mute") options.is_muted = true;
+		else if (name == "--choose-game") options.chooses_game = true;
 		else if (name == "--host") options.hosts = true;
 		else if (name == "--local") options.is_local = true;
 		else if (name == "--game" || name == "--second-game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--join" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")

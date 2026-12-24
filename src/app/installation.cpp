@@ -17,8 +17,10 @@ namespace app
 {
 namespace
 {
-// on drive C
-constexpr std::array<const char*, 4> usual_places{"GOG Games/Empire Earth Gold", "Program Files (x86)/GOG Galaxy/Games/Empire Earth Gold", "Sierra/Empire Earth", "Program Files (x86)/Sierra/Empire Earth"};
+// on drive C, of any of the games
+constexpr std::array usual_places{
+	"GOG Games/Empire Earth Gold", "Program Files (x86)/GOG Galaxy/Games/Empire Earth Gold", "Sierra/Empire Earth", "Program Files (x86)/Sierra/Empire Earth",
+	"GOG Games/Empire Earth 2 Gold", "Program Files (x86)/GOG Galaxy/Games/Empire Earth 2 Gold", "GOG Games/Empire Earth II Gold", "Program Files (x86)/GOG Galaxy/Games/Empire Earth II Gold", "Sierra/Empire Earth II", "Program Files (x86)/Sierra/Empire Earth II"};
 
 bool is_there(const std::filesystem::path& path)
 {
@@ -95,11 +97,24 @@ void add_wine_places(std::vector<std::filesystem::path>& places)
 	}
 }
 #endif
+
+std::expected<std::filesystem::path, std::string> find_second_game_in(const std::filesystem::path& chosen)
+{
+	const std::filesystem::path directory = chosen.has_filename() ? chosen : chosen.parent_path();
+	for (const std::filesystem::path& candidate : {directory, directory / "Empire Earth II Gold", directory.parent_path()})
+	{
+		const std::filesystem::path archives = candidate / "zips";
+		// the third game has the same archives
+		if (!candidate.empty() && is_there(candidate / "EE2.exe") && is_there(archives / "db.zip") && is_there(archives / "graphics.zip") && is_there(archives / "textures.zip")) return candidate;
+	}
+	return std::unexpected("Empire Earth II isn't in this folder. It is the one that contains \"EE2.exe\" and \"zips\".");
+}
 } // namespace
 
-std::expected<std::filesystem::path, std::string> find_game_in(const std::filesystem::path& chosen)
+std::expected<std::filesystem::path, std::string> find_game_in(const std::filesystem::path& chosen, Game game)
 {
 	if (chosen.empty() || !is_there(chosen)) return std::unexpected("This folder doesn't exist.");
+	if (game == Game::Second) return find_second_game_in(chosen);
 	bool has_expansion = false;
 	bool has_unpacked_game = false;
 	// a trailing separator would hide the parent
@@ -131,9 +146,9 @@ std::optional<std::filesystem::path> find_expansion(const std::filesystem::path&
 	return std::nullopt;
 }
 
-std::vector<std::filesystem::path> find_installations()
+std::vector<std::filesystem::path> find_installations(Game game)
 {
-	std::vector<std::filesystem::path> places{".", "gamedata/Empire Earth"};
+	std::vector<std::filesystem::path> places{".", "gamedata/Empire Earth", "gamedata/Empire Earth 2"};
 #ifdef _WIN32
 	add_registered_places(places);
 	for (const char* const place : usual_places) places.push_back(std::filesystem::path("C:/") / place);
@@ -143,10 +158,10 @@ std::vector<std::filesystem::path> find_installations()
 	std::vector<std::filesystem::path> installations;
 	for (const std::filesystem::path& place : places)
 	{
-		const std::expected<std::filesystem::path, std::string> game = find_game_in(place);
-		if (!game) continue;
+		const std::expected<std::filesystem::path, std::string> found = find_game_in(place, game);
+		if (!found) continue;
 		std::error_code error;
-		const std::filesystem::path path = std::filesystem::canonical(*game, error);
+		const std::filesystem::path path = std::filesystem::canonical(*found, error);
 		if (!error && std::ranges::find(installations, path) == installations.end()) installations.push_back(path);
 	}
 	return installations;

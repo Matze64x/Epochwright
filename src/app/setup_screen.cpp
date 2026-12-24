@@ -10,7 +10,7 @@
 
 namespace app
 {
-SetupScreen::SetupScreen(const UiFonts& fonts, std::optional<std::filesystem::path> current, std::string message) : fonts(fonts), current(std::move(current)), installations(find_installations()), message(std::move(message))
+SetupScreen::SetupScreen(const UiFonts& fonts, Game game, std::optional<std::filesystem::path> current, std::string message) : fonts(fonts), game(game), current(std::move(current)), installations(find_installations(game)), message(std::move(message))
 {
 	if (this->current) set_directory(this->current->string());
 	else if (!installations.empty()) set_directory(installations[0].string());
@@ -51,15 +51,15 @@ void SetupScreen::take_answer()
 	}
 	if (!new_directory) return;
 	set_directory(*new_directory);
-	const std::expected<std::filesystem::path, std::string> game = find_game_in(*new_directory);
-	message = game ? "" : game.error();
+	const std::expected<std::filesystem::path, std::string> found = find_game_in(*new_directory, game);
+	message = found ? "" : found.error();
 }
 
 void SetupScreen::accept()
 {
-	const std::expected<std::filesystem::path, std::string> game = find_game_in(directory.data());
-	if (game) result = *game;
-	else message = game.error();
+	const std::expected<std::filesystem::path, std::string> found = find_game_in(directory.data(), game);
+	if (found) result = *found;
+	else message = found.error();
 }
 
 void SetupScreen::draw_overlay()
@@ -84,7 +84,7 @@ void SetupScreen::draw_overlay()
 	ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(90, 65, 32, 255));
 	ImGui::Begin("setup", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::PushFont(fonts.get_title());
-	ImGui::TextUnformatted("Where is Empire Earth?");
+	ImGui::TextUnformatted(game == Game::First ? "Where is Empire Earth?" : "Where is Empire Earth II?");
 	ImGui::PopFont();
 	ImGui::PushFont(fonts.get_text());
 	ImGui::PushTextWrapPos(0.0f);
@@ -116,7 +116,7 @@ void SetupScreen::draw_overlay()
 
 	const ImVec2 button(250.0f * scale, 60.0f * scale);
 	ImGui::SetCursorPos(ImVec2(40.0f * scale, size.y - button.y - 34.0f * scale));
-	if (ImGui::Button(current ? "Back" : "Quit", button)) is_closing = true;
+	if (ImGui::Button(current || game == Game::Second ? "Back" : "Quit", button)) is_closing = true;
 	ImGui::SameLine(size.x - button.x - 40.0f * scale);
 	ImGui::BeginDisabled(directory[0] == '\0');
 	if (ImGui::Button("Continue", button) || (is_entered && directory[0] != '\0')) accept();

@@ -592,17 +592,21 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 	for (uint32_t type = 0; type < types.size(); type++)
 	{
 		if (overview.building_counts[type] == 0) continue;
-		if (trains_soldiers(world, type, player)) military_count += overview.building_counts[type];
+		// centers only train heroes
+		if (trains_soldiers(world, type, player) && !std::ranges::all_of(types[type].accepts, std::identity())) military_count += overview.building_counts[type];
 		if (types[type].resource || types[type].ticks_per_food > 0) farm_count += overview.building_counts[type];
 		if (roles[type] == Role::AntiAir) anti_air_count += overview.building_counts[type];
 		else if (types[type].damage > 0 || types[type].converts) tower_count += overview.building_counts[type];
 		if (types[type].hangar_capacity > 0) hangar_count += overview.building_counts[type];
 	}
-	const uint32_t military_goal = std::min(1 + uint32_t(world.get_tick_count() / (4 * ticks_per_minute)), difficulty == Difficulty::Easy ? 3u : difficulty == Difficulty::Normal ? 6u : 9u);
+	const bool has_plenty = world.get_players()[player].resources[std::size_t(Resource::Food)] > 2 * plentiful_amount;
+	const uint32_t military_goal = std::min((has_plenty ? 3 : 1) + uint32_t(world.get_tick_count() / (4 * ticks_per_minute)), difficulty == Difficulty::Easy ? 3u : difficulty == Difficulty::Normal ? 6u : 9u);
 	std::optional<uint32_t> best;
 	std::optional<Vec2> dock_place;
 	// such as on planets
 	const bool needs_farms = farm_count < 2 && std::ranges::none_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == 0 && types[entity.type].resource == sim::Resource::Food; });
+	// with plenty of food, soldiers come first
+	const uint32_t farm_goal = has_plenty ? 2 : std::min(4 + epoch * 3, max_farm_count);
 	const bool looks_for_dock = get_random(turns_between_sailing) == 0;
 	uint32_t best_priority = 0;
 	for (uint32_t i = 0; i < techs.size(); i++)
@@ -626,7 +630,7 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 			// one of each kind first
 			if (military_count < military_goal) priority = count == 0 ? 60 : 30;
 		}
-		else if ((type.resource || type.ticks_per_food > 0) && farm_count < (type.ticks_per_food > 0 ? max_robotic_farm_count : std::min(4 + epoch * 3, max_farm_count))) priority = needs_farms ? 70 : 50;
+		else if ((type.resource || type.ticks_per_food > 0) && farm_count < (type.ticks_per_food > 0 ? max_robotic_farm_count : farm_goal)) priority = needs_farms ? 70 : 50;
 		else if (type.is_market && count == 0 && military_count > 0) priority = 35;
 		else if (type.is_house && count < max_house_count && military_count > 0) priority = 25;
 		else if ((type.damage > 0 || type.converts) && tower_count < epoch) priority = 20;

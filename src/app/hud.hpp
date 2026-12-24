@@ -167,6 +167,8 @@ private:
 	UiImage get_stat_picture(std::size_t stat, const sim::EntityType& type);
 	void draw_stat_icon(ImDrawList* list, std::size_t stat, const sim::EntityType& type, ImVec2 position, float size);
 	// costs, time and what it is good for
+	// whether something that can only be done once is in the queue of one of the player's buildings
+	bool is_in_progress(const State& state, uint32_t tech_index) const;
 	void draw_tech_tooltip(const State& state, uint32_t tech) const;
 	std::string describe_tech(const State& state, uint32_t tech) const;
 	bool draw_icon_button(const char* id, const std::optional<UiImage>& image, const std::string& name, float size, bool is_enabled);

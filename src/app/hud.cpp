@@ -1110,6 +1110,12 @@ void Hud::draw_costs(const State& state, const sim::Resources& costs) const
 	}
 }
 
+bool Hud::is_in_progress(const State& state, uint32_t tech_index) const
+{
+	if (rules.rules.techs[tech_index].type) return false;
+	return std::ranges::any_of(state.world.get_entities(), [&](const sim::Entity& entity) { return entity.is_alive && entity.player == state.player && std::ranges::contains(entity.queue, tech_index); });
+}
+
 void Hud::draw_tech_tooltip(const State& state, uint32_t tech_index) const
 {
 	const sim::Tech& tech = rules.rules.techs[tech_index];
@@ -1135,6 +1141,7 @@ void Hud::draw_tech_tooltip(const State& state, uint32_t tech_index) const
 		ImGui::PopStyleColor();
 	}
 	if (const std::string text = describe_tech(state, tech_index); !text.empty()) ImGui::TextUnformatted(text.c_str());
+	if (is_in_progress(state, tech_index)) ImGui::TextUnformatted("Already in progress");
 	ImGui::EndTooltip();
 }
 
@@ -1151,7 +1158,9 @@ void Hud::draw_tech_button(const State& state, uint32_t tech_index, ImVec2 corne
 	const bool is_hovered = ImGui::IsItemHovered();
 	bool is_clicked = ImGui::IsItemClicked();
 	if (is_upgrade(tech_index)) draw_upgrade_arrow(corner, size);
-	if (is_dimmed) ImGui::GetWindowDrawList()->AddRectFilled(corner, ImVec2(corner.x + size, corner.y + size), IM_COL32(20, 15, 10, 170), 4.0f);
+	// what can only be done once can't be ordered again
+	const bool is_ordered = is_in_progress(state, tech_index);
+	if (is_dimmed || is_ordered) ImGui::GetWindowDrawList()->AddRectFilled(corner, ImVec2(corner.x + size, corner.y + size), IM_COL32(20, 15, 10, 170), 4.0f);
 	if (key) draw_key(*key, corner, size);
 	if (key && !state.ignores_keys && ui.get_keys().was_pressed(*key))
 	{
@@ -1159,6 +1168,11 @@ void Hud::draw_tech_button(const State& state, uint32_t tech_index, ImVec2 corne
 		is_pressed = is_affordable;
 	}
 	if (is_hovered) draw_tech_tooltip(state, tech_index);
+	if (is_clicked && is_ordered)
+	{
+		actions.message = "It is already in progress";
+		return;
+	}
 	if (is_clicked && !is_affordable) actions.message = describe_missing(state.world.get_players()[state.player].resources, costs);
 	if (!is_pressed) return;
 	if (tech.type && rules.rules.types[*tech.type].is_building)
@@ -1167,11 +1181,7 @@ void Hud::draw_tech_button(const State& state, uint32_t tech_index, ImVec2 corne
 		return;
 	}
 	const std::span<const sim::Entity> entities = state.world.get_entities();
-	if (!tech.type && std::ranges::any_of(entities, [&](const sim::Entity& entity) { return entity.is_alive && entity.player == state.player && std::ranges::contains(entity.queue, tech_index); }))
-	{
-		actions.message = "Another building is already working on it";
-		return;
-	}
+	if (is_ordered) return;
 	// shared among the selected buildings of this kind, the shortest queue first
 	std::map<sim::EntityId, std::size_t> queue_lengths;
 	for (const sim::EntityId id : state.selection)

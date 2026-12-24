@@ -749,8 +749,9 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 	for (uint32_t i = 1; i <= max_player_count; i++) fit(2, std::format("Team {}", i));
 	const float fields_width = size.x - first_field - margin - float(column_widths.size() - 1) * column_gap;
 	fit(3, "Random civilization");
-	// if there isn't enough space, long names of colors are cut off
-	column_widths[1] = std::min(column_widths[1], std::max(fields_width - column_widths[0] - column_widths[2] - column_widths[3], 0.15f * fields_width));
+	// if there isn't enough space, the colors have no names, as they can be seen next to it
+	const bool has_color_names = column_widths[0] + column_widths[1] + column_widths[2] + column_widths[3] <= fields_width;
+	if (!has_color_names) column_widths[1] = ImGui::GetFrameHeight();
 	column_widths[3] = fields_width - column_widths[0] - column_widths[1] - column_widths[2];
 	const uint32_t own_index = net_game ? net_game->get_player() - 1u : 0;
 	const bool is_host = !net_game || net_game->is_host();
@@ -802,7 +803,7 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 		}
 		ImGui::EndDisabled();
 		start_field(1);
-		if (ImGui::BeginCombo("##color", get_color_name(data, player.color).c_str(), ImGuiComboFlags_HeightLargest))
+		if (ImGui::BeginCombo("##color", get_color_name(data, player.color).c_str(), ImGuiComboFlags_HeightLargest | (has_color_names ? ImGuiComboFlags_None : ImGuiComboFlags_NoPreview)))
 		{
 			for (uint32_t j = 0; j < player_color_count; j++)
 			{

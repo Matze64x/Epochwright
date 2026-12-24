@@ -163,12 +163,14 @@ std::optional<SecondGameModels::Look> SecondGameModels::load_look(std::string_vi
 	return load_look(type, first_state);
 }
 
-std::optional<SecondGameModels::Look> SecondGameModels::load_look(std::string_view type, std::span<const std::string_view> states) const
+std::optional<SecondGameModels::Look> SecondGameModels::load_look(std::string_view type, std::span<const std::string_view> states, uint32_t region) const
 {
 	const std::optional<FoundLook> found = find_look(type);
 	if (!found) return std::nullopt;
 	if (formats::is_same_name(found->look->type, farm_plot_type)) return Look{.model = load_farm(*found->look), .scale = found->scale, .is_wall = false};
-	return Look{.model = load(*found->look, find_model_files(*found->look)[0], states), .scale = found->scale, .is_wall = found->is_wall};
+	const std::vector<std::string> files = find_model_files(*found->look);
+	const auto file = std::ranges::find_if(files, [&](const std::string& name) { return remove_extension(name).ends_with(region_suffixes.at(region)); });
+	return Look{.model = load(*found->look, file == files.end() ? files[0] : *file, states), .scale = found->scale, .is_wall = found->is_wall};
 }
 
 // four plots next to each other
@@ -370,13 +372,15 @@ void SecondGameModels::read_sprites()
 	}
 }
 
-std::optional<formats::PixelImage> SecondGameModels::load_sprite(std::string_view name) const
+std::optional<formats::PixelImage> SecondGameModels::load_sprite(std::string_view name, uint32_t region) const
 {
-	// each part of the world has its own of some; one of them is enough until there are civilizations
-	constexpr std::string_view region = "_we";
+	// each part of the world has its own of some
 	const std::string key = formats::normalize_entry_name(name);
 	auto sprite = sprites.find(key);
-	if (sprite == sprites.end()) sprite = sprites.find(key + std::string(region));
+	for (const std::string_view suffix : {region_suffixes.at(region), region_suffixes[0]})
+	{
+		if (sprite == sprites.end()) sprite = sprites.find(key + std::string(suffix));
+	}
 	if (sprite == sprites.end()) return std::nullopt;
 	const std::optional<formats::PixelImage> image = load_texture(sprite->second.file_name);
 	const auto& [file_name, x, y, width, height] = sprite->second;

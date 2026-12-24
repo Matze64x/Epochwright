@@ -129,6 +129,7 @@ uint64_t hash_setup(const Setup& setup)
 	{
 		if (tech.research) hash.add(*tech.research);
 		if (tech.is_automatic) hash.add(true);
+		if (tech.group) hash.add(uint64_t(*tech.group) + 1);
 	}
 	for (const Research& research : setup.rules.research)
 	{
@@ -189,6 +190,7 @@ uint64_t hash_setup(const Setup& setup)
 		add_work(hash, setup.rules, civilization.gathering);
 		for (const uint32_t value : {civilization.population, civilization.conversion_resistance, civilization.high_ground}) hash.add(value);
 		if (civilization.power) hash.add(uint64_t(*civilization.power) + 1);
+		for (const uint32_t group : civilization.groups) hash.add(group);
 		if (civilization.enslaves_workers || civilization.refund > 0 || civilization.swaps_gold_and_iron) hash.add(uint64_t(civilization.refund) << 2 | uint64_t(civilization.enslaves_workers) << 1 | uint64_t(civilization.swaps_gold_and_iron));
 	}
 	return hash.get();
@@ -673,6 +675,7 @@ bool World::can_afford(PlayerId player, const Resources& costs) const
 bool World::is_for(PlayerId player, const Tech& tech) const
 {
 	const std::optional<uint32_t>& power = civilizations[player].power;
+	if (tech.group && !std::ranges::contains(civilizations[player].groups, *tech.group)) return false;
 	return (!tech.power || tech.power == power) && (!tech.replacing_power || tech.replacing_power != power);
 }
 

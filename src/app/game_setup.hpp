@@ -20,7 +20,7 @@ struct GameRules
 	// Missions have some things that other games don't have.
 	explicit GameRules(const GameData& data, bool is_for_missions = false);
 	// made somewhere else, for each tech its entry; see load_second_game()
-	GameRules(sim::Rules rules, std::vector<const formats::TechEntry*> techs, std::map<uint32_t, uint32_t> predecessors);
+	GameRules(sim::Rules rules, std::vector<const formats::TechEntry*> techs, std::map<uint32_t, uint32_t> predecessors, std::vector<GameCivilization> civilizations);
 
 	sim::Rules rules;
 	// for each tech of the rules, its entry in the game's tech tree, which belongs to the data

@@ -271,7 +271,7 @@ const std::array<StartingResources, 3> second_starting_resources{{
 	{"Deathmatch", {15000, 15000, 10000, 10000, 7500, 7500, 7500, 7500, 7500}}
 }};
 
-GameRules::GameRules(sim::Rules rules, std::vector<const formats::TechEntry*> techs, std::map<uint32_t, uint32_t> predecessors) : rules(std::move(rules)), techs(std::move(techs)), predecessors(std::move(predecessors))
+GameRules::GameRules(sim::Rules rules, std::vector<const formats::TechEntry*> techs, std::map<uint32_t, uint32_t> predecessors, std::vector<GameCivilization> civilizations) : rules(std::move(rules)), techs(std::move(techs)), predecessors(std::move(predecessors)), civilizations(std::move(civilizations))
 {
 	// their objects are numbered in order
 	for (uint32_t i = 0; i < this->rules.types.size(); i++) types_by_object_id.emplace(i, i);

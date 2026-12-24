@@ -176,7 +176,8 @@ float Ui::get_scale()
 
 std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index)
 {
-	const std::pair<std::string, std::size_t> key(path, index);
+	// each region of the second game has its own pictures
+	const std::pair<std::string, std::size_t> key(path, data.second_game ? region : index);
 	const auto found = images.find(key);
 	if (found != images.end()) return found->second;
 	std::optional<UiImage> image;
@@ -185,7 +186,7 @@ std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index
 	{
 		if (data.second_game)
 		{
-			if (std::optional<formats::PixelImage> sprite = data.second_game->load_sprite(find_second_picture(path))) texture = formats::SstTexture{.levels = {{std::move(*sprite)}}};
+			if (std::optional<formats::PixelImage> sprite = data.second_game->load_sprite(find_second_picture(path), region)) texture = formats::SstTexture{.levels = {{std::move(*sprite)}}};
 		}
 		if (!texture) texture = formats::find_texture(data.archive, path);
 		if (!texture && more_images) texture = formats::find_texture(*more_images, path);

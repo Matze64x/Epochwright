@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -29,6 +30,8 @@ public:
 	const std::vector<std::string>& get_names() const override { return names; }
 	std::size_t find(std::string_view name) const override;
 	Model load(std::size_t index) const override;
+	// the parts of the world, which build and dress differently
+	static constexpr std::array<std::string_view, 4> region_names{"Western", "MiddleEast", "FarEast", "MesoAmer"};
 	struct Look
 	{
 		Model model;
@@ -40,8 +43,8 @@ public:
 	// How something of this type looks where nobody has a civilization or epoch yet, in its first state: in the first epoch that has
 	// it. None if it has no model.
 	std::optional<Look> load_look(std::string_view type) const;
-	// the same with what it does in some of its states; those that it doesn't have are left out
-	std::optional<Look> load_look(std::string_view type, std::span<const std::string_view> states) const;
+	// The same with what it does in some of its states; those that it doesn't have are left out. The region is one of region_names.
+	std::optional<Look> load_look(std::string_view type, std::span<const std::string_view> states, uint32_t region = 0) const;
 	// a model that no table mentions, by the name of its file
 	Model load_file(std::string_view file_name) const;
 	// The scale of that look, without loading it. None if it has no model.
@@ -61,7 +64,7 @@ public:
 	// what the player reads, by the names that the tables have for it
 	std::map<std::string, std::string> read_texts() const;
 	// a part of a texture, which the tables have a name for; none if it doesn't exist
-	std::optional<formats::PixelImage> load_sprite(std::string_view name) const;
+	std::optional<formats::PixelImage> load_sprite(std::string_view name, uint32_t region = 0) const;
 	struct Sound
 	{
 		std::string name;

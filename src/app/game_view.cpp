@@ -256,6 +256,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 {
 	if (const std::optional<render::ModelAsset> crops = make_crops(ui.get_data())) crops_model_index = renderer.add_model(*crops);
 	is_space = is_in_space(terrain);
+	ui.set_region(get_region(get_player()));
 	find_borders();
 	if (match.script)
 	{
@@ -1431,7 +1432,7 @@ void GameView::update_instances(float seconds)
 		// those of the scenarios have a look and a transform already
 		const bool is_new_wall = i >= match.scenario.objects.size() && entity.type < ui.get_data().objects.size() && (type.is_gate || ui.get_data().objects[entity.type].name.contains("Wall"));
 		const Activity activity = get_activity(entity, i);
-		uint32_t look = activity.look;
+		uint32_t look = ui.get_data().second_game ? get_region(entity.player) : activity.look;
 		float wall_angle = 0.0f;
 		if (is_new_wall)
 		{
@@ -1528,6 +1529,12 @@ void GameView::update_instances(float seconds)
 	add_target_rings();
 	add_ghost();
 	add_borders();
+}
+
+uint32_t GameView::get_region(sim::PlayerId player) const
+{
+	const std::optional<uint32_t> civilization = player < match.civilizations.size() ? match.civilizations[player] : std::nullopt;
+	return civilization ? rules.civilizations[*civilization].region : 0;
 }
 
 void GameView::find_borders()
@@ -1900,7 +1907,7 @@ void GameView::add_ghost_at(uint32_t type, sim::Vec2 place, bool fits, uint32_t 
 	const glm::vec3 tint = fits ? glm::vec3(1.0f) : glm::vec3(1.6f, 0.3f, 0.25f);
 	const glm::vec3 player_color = get_player_color(ui.get_data(), match.colors, get_player());
 	const glm::vec3 color = fits ? player_color : glm::vec3(1.0f, 0.15f, 0.1f);
-	if (const std::optional<uint32_t> model = models.find(type, look, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(glm::rotate(transform, glm::radians(angle), glm::vec3(0.0f, 0.0f, 1.0f)), glm::vec3(ui.get_data().objects[type].scale)), .player_color = player_color, .tint = tint});
+	if (const std::optional<uint32_t> model = models.find(type, ui.get_data().second_game ? get_region(get_player()) : look, get_epoch(get_player()))) instances.push_back({.model_index = *model, .transform = glm::scale(glm::rotate(transform, glm::radians(angle), glm::vec3(0.0f, 0.0f, 1.0f)), glm::vec3(ui.get_data().objects[type].scale)), .player_color = player_color, .tint = tint});
 	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(get_world().get_rules().types[type].size > 0 ? float(get_world().get_rules().types[type].size) * building_ring_size : 0.5f)), .player_color = color});
 }
 

@@ -266,6 +266,8 @@ private:
 	void draw_destruction();
 	// where the selected ones go and what they work on
 	void add_target_rings();
+	// see GameCivilization::region
+	uint32_t get_region(sim::PlayerId player) const;
 	void find_borders();
 	void add_borders();
 	// and the lines along which they get there

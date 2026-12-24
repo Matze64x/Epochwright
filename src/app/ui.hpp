@@ -61,6 +61,8 @@ public:
 	static float get_scale();
 
 	// loads it when it is first used; none if the game doesn't have it
+	// that of the player, whose pictures are shown; only in the second game
+	void set_region(uint32_t new_region) { region = new_region; }
 	// and one of its images, as animations have several
 	std::optional<UiImage> find_image(const std::string& path, std::size_t index = 0);
 	// the same for one from elsewhere, which is only made if it isn't known yet
@@ -84,6 +86,7 @@ public:
 	std::optional<UiImage> find_resource_icon(std::size_t index);
 
 private:
+	uint32_t region = 0;
 	const KeyBindings& keys;
 	sim::Formation formation;
 	std::optional<formats::SsaArchive> more_images;

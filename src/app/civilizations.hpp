@@ -22,6 +22,8 @@ struct GameCivilization
 	sim::Civilization bonuses;
 	// for the player, a line for each group of units
 	std::vector<std::string> descriptions;
+	// only in the second game: the part of the world whose buildings and people it has, see SecondGameModels
+	uint32_t region = 0;
 };
 
 // the positions of the objects in a set of units and in those that continue it

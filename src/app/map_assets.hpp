@@ -33,6 +33,7 @@ public:
 
 	// By the position in the object table and what MapObject::look_index means. Some look differently in an epoch, if one is
 	// given. None for what can't be seen.
+	// in the second game, the look is the region of its player
 	std::optional<uint32_t> find(uint32_t object, uint32_t look_index, std::optional<uint32_t> epoch = std::nullopt);
 	// one that no object of the game refers to; loaded each time
 	std::optional<uint32_t> load(const formats::GraphicsEntry::Look& look);
@@ -50,6 +51,6 @@ private:
 
 	std::optional<uint32_t> get_entry(uint32_t object, std::optional<uint32_t> epoch) const;
 	std::optional<uint32_t> load(uint32_t entry, uint32_t look_index);
-	std::optional<uint32_t> load_second(uint32_t entry);
+	std::optional<uint32_t> load_second(uint32_t entry, uint32_t region);
 };
 } // namespace app

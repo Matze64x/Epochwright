@@ -254,7 +254,12 @@ Match make_skirmish(const SkirmishSettings& settings, const GameData& data, cons
 		if (!is_person) match.computers.push_back(make_computer(settings.map.seed, sim::PlayerId(i), player.difficulty));
 	}
 	match.civilizations.resize(match.players.size());
-	if (!settings.has_civilizations || rules.civilizations.empty()) return match;
+	if (!settings.has_civilizations || rules.civilizations.empty())
+	{
+		// so that everybody has the same wonders
+		for (std::size_t i = 1; is_second && i < match.players.size(); i++) match.players[i].civilization.groups = {0};
+		return match;
+	}
 	std::vector<std::optional<uint32_t>> wishes;
 	for (const PlayerSettings& player : players) wishes.push_back(player.civilization < first_civilization ? std::nullopt : std::optional(player.civilization - first_civilization));
 	const std::vector<uint32_t> civilizations = choose_civilizations(rules.civilizations, wishes, settings.epoch, settings.map.seed);

@@ -172,6 +172,8 @@ struct Civilization
 	uint32_t conversion_resistance = 0;
 	// more damage for units on land that stand higher than their target
 	uint32_t high_ground = 0;
+	// what it belongs to, such as a part of the world; see Tech::group
+	std::vector<uint32_t> groups{};
 	// what it can do that others can't, see Tech::power
 	std::optional<uint32_t> power{};
 	// gets a worker for each one of the enemies on land that it kills
@@ -436,6 +438,8 @@ struct Tech
 	// only for civilizations with this power, or only for those without the other one, which have something better
 	std::optional<uint32_t> power{};
 	std::optional<uint32_t> replacing_power{};
+	// only for civilizations of this group
+	std::optional<uint32_t> group{};
 
 	bool advances_epoch() const { return !type && upgrades.empty() && !research; }
 };

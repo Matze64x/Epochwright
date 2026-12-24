@@ -97,7 +97,6 @@ void MainMenu::use_second_map()
 	if (map == second_maps.end()) map = second_maps.begin();
 	settings.second_map = map->name;
 	settings.map.player_count = std::min(settings.map.player_count, map->max_players);
-	settings.has_civilizations = false;
 }
 
 std::optional<SkirmishSettings> MainMenu::get_settings_for_other_version() const
@@ -1051,7 +1050,7 @@ void MainMenu::draw_skirmish()
 	draw_choice("Other players", opponents, max_players - 1, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;
 	uint32_t has_civilizations = settings.has_civilizations ? 1 : 0;
-	if (!is_second) draw_choice("Civilizations", has_civilizations, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
+	draw_choice("Civilizations", has_civilizations, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
 	settings.has_civilizations = has_civilizations == 1;
 	draw_choice(data.get_text(resources_text, "Resources"), settings.resources, uint32_t(starting_resources.size()), [&](uint32_t i) { return data.get_text(starting_resources_texts[i], starting_resources[i].name); });
 	if (settings.map.kind == MapKind::Space)

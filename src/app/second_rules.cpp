@@ -209,6 +209,7 @@ public:
 		add_epochs();
 		add_types();
 		add_production();
+		add_civilizations();
 		add_research();
 		add_rest();
 		return finish();
@@ -231,6 +232,7 @@ private:
 	// what the techs of the rules refer to, as the epoch and the position in it; the epoch itself without a position
 	std::vector<std::pair<uint32_t, std::optional<std::size_t>>> entries;
 	std::map<uint32_t, uint32_t> predecessors;
+	std::vector<GameCivilization> civilizations;
 	// by their lower case names
 	std::map<std::string, uint32_t> sound_numbers;
 
@@ -322,7 +324,7 @@ private:
 	std::optional<uint32_t> find_sound(std::string_view name) const
 	{
 		const std::string key = formats::normalize_entry_name(name);
-		for (const std::string& variant : {key, key + "_01", key + "1"})
+		for (const std::string& variant : {key, key + "_01", key + "1", key + "_we"})
 		{
 			if (const auto sound = sound_numbers.find(variant); sound != sound_numbers.end()) return sound->second;
 		}
@@ -340,7 +342,7 @@ private:
 				if (const std::optional<uint32_t> sound = find_sound(name)) found.push_back(*sound);
 			};
 			if (version.row && column) std::ranges::for_each(split_list(version.get(*column)), add);
-			const formats::DdfValue* const names = found.empty() ? tables.find_sound_list(version.type, property) : nullptr;
+			const formats::DdfValue* const names = found.empty() ? tables.find_sound_list(formats::is_same_name(version.type, citizen) ? "CitizenM" : version.type, property) : nullptr;
 			if (names)
 			{
 				for (const formats::DdfValue& name : names->items) add(name.text);
@@ -673,6 +675,107 @@ private:
 		return found == versions.end() ? std::vector<uint32_t>() : found->second;
 	}
 
+	struct CivilizationInfo
+	{
+		std::string_view name;
+		// in SecondGameModels::region_names
+		uint32_t region;
+	};
+	static constexpr std::array<CivilizationInfo, 14> civilization_infos{{
+		{"American", 0}, {"English", 0}, {"German", 0}, {"Greek", 0}, {"Roman", 0}, {"Babylonian", 1}, {"Egyptian", 1},
+		{"Turkish", 1}, {"Chinese", 2}, {"Japanese", 2}, {"Korean", 2}, {"Aztec", 3}, {"Inca", 3}, {"Mayan", 3}
+	}};
+
+	// The groups of the simulation: regions first, then the civilizations. None if it is neither.
+	static std::optional<uint32_t> find_group(std::string_view name)
+	{
+		constexpr auto& regions = SecondGameModels::region_names;
+		if (const auto region = std::ranges::find(regions, name); region != regions.end()) return uint32_t(region - regions.begin());
+		const auto info = std::ranges::find(civilization_infos, name, &CivilizationInfo::name);
+		return info == civilization_infos.end() ? std::nullopt : std::optional(uint32_t(regions.size() + std::size_t(info - civilization_infos.begin())));
+	}
+
+	void add_civilizations()
+	{
+		constexpr std::array<std::string_view, 4> region_traits{"Traits_Regional_WE", "Traits_Regional_ME", "Traits_Regional_FE", "Traits_Regional_AM"};
+		constexpr std::array<std::string_view, 4> region_titles{"Western", "Middle Eastern", "Far Eastern", "Mesoamerican"};
+		for (const CivilizationInfo& info : civilization_infos)
+		{
+			GameCivilization& civilization = civilizations.emplace_back();
+			civilization.name = info.name;
+			civilization.period = region_titles[info.region];
+			civilization.first_epoch = 0;
+			civilization.last_epoch = last_epoch;
+			civilization.region = info.region;
+			const uint32_t group = *find_group(info.name);
+			civilization.bonuses.groups = {info.region, group};
+			for (const std::string& traits : {std::format("Traits_Civ_{}", info.name), std::string(region_traits[info.region])})
+			{
+				const formats::DdfObject* const set = tables.find_object("UpgradeRefSet", traits);
+				const formats::DdfValue* const effects = set ? set->value.find("upgrades") : nullptr;
+				for (std::size_t i = 0; effects && i < effects->items.size(); i++)
+				{
+					const auto row = std::ranges::find_if(effect_rows, [&](const Row& other) { return other.size() >= 8 && formats::is_same_name(other[0], effects->items[i].text); });
+					if (row != effect_rows.end()) add_bonus(*row, civilization);
+				}
+			}
+			std::string units;
+			for (std::size_t i = 0; i < rules.techs.size(); i++)
+			{
+				const sim::Tech& tech = rules.techs[i];
+				if (tech.group == group && tech.type) units += (units.empty() ? "Own units: " : ", ") + data.get_text(data.objects[*tech.type].name_string_id, "");
+			}
+			if (!units.empty()) civilization.descriptions.push_back(std::move(units));
+		}
+	}
+
+	// leaves out what makes no difference in our game
+	void add_bonus(const Row& row, GameCivilization& civilization) const
+	{
+		const std::string& factor = row[5];
+		const float value = parse_number(row[7]);
+		const uint32_t amount = uint32_t(std::lround(std::abs(value)));
+		if (factor == "GatherGold")
+		{
+			civilization.bonuses.gathering[std::size_t(sim::Work::GoldMining)] += amount;
+			civilization.descriptions.push_back(std::format("Citizens mine gold {}% faster", amount));
+			return;
+		}
+		if (factor == "ConversionResistance")
+		{
+			civilization.bonuses.conversion_resistance += amount;
+			civilization.descriptions.push_back(std::format("Converting its units takes {}% longer", amount));
+			return;
+		}
+		if (factor == "PopCap")
+		{
+			// that of a city center, which is a fifth of the usual limit
+			civilization.bonuses.population += amount / 5;
+			civilization.descriptions.push_back(std::format("+{}% population", amount / 5));
+			return;
+		}
+		const bool is_cheaper = factor == "Cost" && value < 0.0f;
+		if (!is_cheaper && factor != "HitPoints" && factor != "Damage") return;
+		std::set<std::string> names;
+		for (const uint32_t index : find_affected(row[2]))
+		{
+			const sim::EntityType& type = rules.types[index];
+			// others can't have the units of a single civilization
+			const auto is_available = [&](const sim::Tech& tech) { return tech.type == index && (!tech.group || std::ranges::contains(civilization.bonuses.groups, *tech.group)); };
+			if (std::ranges::none_of(rules.techs, is_available) || (factor == "Damage" && type.damage == 0)) continue;
+			sim::Bonus& bonus = civilization.bonuses.types[index];
+			if (is_cheaper) bonus.cost_reduction += amount;
+			else bonus.gains[std::size_t(factor == "Damage" ? sim::Stat::Damage : sim::Stat::HitPoints)] += amount;
+			// wonders all have names of their own
+			names.insert(type.is_wonder ? "wonders" : describe_type(objects[index].type));
+		}
+		if (names.empty()) return;
+		std::string list;
+		for (const std::string& name : names) list += (list.empty() ? "" : ", ") + name;
+		list[0] = char(std::toupper(list[0]));
+		civilization.descriptions.push_back(is_cheaper ? std::format("{}: {}% cheaper", list, amount) : std::format("{}: +{}% {}", list, amount, factor == "Damage" ? "damage" : "hit points"));
+	}
+
 	void add_production()
 	{
 		std::set<std::string> done;
@@ -682,12 +785,15 @@ private:
 			const auto found = versions.find(produced);
 			const std::vector<uint32_t> producers = find_producers(row[std::size_t(TechColumn::Host)]);
 			if (found == versions.end() || producers.empty() || !is_wanted(found->second[0]) || !done.insert(produced).second) continue;
-			// the wonders of one part of the world, until there are civilizations; what only one of them has is left out
+			// wonders belong to a part of the world, others to a single civilization
 			const std::string& civilization = row[std::size_t(TechColumn::Civilization)];
-			if (!civilization.empty() && civilization != "Western") continue;
+			const std::optional<uint32_t> group = civilization.empty() ? std::nullopt : find_group(civilization);
+			if (!civilization.empty() && !group) continue;
+			const std::size_t first_tech = rules.techs.size();
 			const uint32_t first_epoch = std::clamp(parse_count(row[std::size_t(TechColumn::Epoch)]), 1u, epoch_count) - 1;
 			const std::vector<uint32_t>& all = found->second;
 			for (std::size_t i = 0; i < all.size(); i++) add_version(row, all, i, first_epoch, producers);
+			for (std::size_t i = first_tech; i < rules.techs.size(); i++) rules.techs[i].group = group;
 		}
 	}
 
@@ -726,12 +832,18 @@ private:
 	std::vector<uint32_t> find_affected(const std::string& name) const
 	{
 		std::vector<std::string> families{name};
+		// some name classes of combat instead
+		std::vector<std::string> classes;
 		if (const formats::DdfObject* const attribute = tables.find_object("UnitTypeAttribute", name))
 		{
 			families.clear();
 			if (const formats::DdfValue* const members = attribute->value.find("UnitTypeFamilies"))
 			{
 				for (const formats::DdfValue& member : members->items) families.push_back(member.text);
+			}
+			if (const formats::DdfValue* const mask = attribute->value.find("RPSMask"))
+			{
+				for (const formats::DdfValue& member : mask->items) classes.push_back(simplify(member.text));
 			}
 			if (const formats::DdfValue* const mask = attribute->value.find("MovementMask"); mask && families.empty())
 			{
@@ -741,7 +853,7 @@ private:
 		std::vector<uint32_t> affected;
 		for (const auto& [key, all] : versions)
 		{
-			const bool is_affected = std::ranges::any_of(families, [&](const std::string& family) { return tables.is_a(objects[all[0]].type, family); });
+			const bool is_affected = std::ranges::contains(classes, combat_classes[rules.types[all[0]].family]) || std::ranges::any_of(families, [&](const std::string& family) { return tables.is_a(objects[all[0]].type, family); });
 			if (is_affected) affected.insert(affected.end(), all.begin(), all.end());
 		}
 		return affected;
@@ -811,11 +923,7 @@ private:
 		std::string list;
 		for (const std::string& name : names)
 		{
-			const uint32_t first = versions.at(formats::normalize_entry_name(name))[0];
-			// soldiers have a new name in every epoch, but their class stays
-			const sim::EntityType& type = rules.types[first];
-			const bool is_soldier = !type.is_building && !type.is_worker && versions.at(formats::normalize_entry_name(name)).size() > 1;
-			list += (list.empty() ? "" : ", ") + (is_soldier ? describe_class(name) : data.get_text(data.objects[first].name_string_id, name));
+			list += (list.empty() ? "" : ", ") + describe_type(name);
 		}
 		const std::array<std::pair<std::string_view, std::string>, 8> effects{{
 			{"HitPoints", std::format("+{}% hit points", amount)}, {"Damage", std::format("+{}% damage", amount)}, {"Speed", std::format("+{}% speed", amount)}, {"Range", std::format("+{} range", amount)},
@@ -824,6 +932,15 @@ private:
 		const auto effect = std::ranges::find(effects, factor, &std::pair<std::string_view, std::string>::first);
 		descriptions.push_back(std::format("{}: {}", list, effect->second));
 		return true;
+	}
+
+	std::string describe_type(const std::string& name) const
+	{
+		const std::vector<uint32_t>& all = versions.at(formats::normalize_entry_name(name));
+		// soldiers have a new name in every epoch, but their class stays
+		const sim::EntityType& type = rules.types[all[0]];
+		const bool is_soldier = !type.is_building && !type.is_worker && all.size() > 1;
+		return is_soldier ? describe_class(name) : data.get_text(data.objects[all[0]].name_string_id, name);
 	}
 
 	// "HeavyInfantry1" is "heavy infantry"
@@ -929,7 +1046,7 @@ private:
 		std::vector<const formats::TechEntry*> techs;
 		for (const auto& [epoch, index] : entries) techs.push_back(index ? &data.epochs[epoch].techs[*index] : &data.epochs[epoch].advance);
 		// their addresses stay the same
-		return std::make_unique<const SecondGame>(std::move(data), GameRules(std::move(rules), std::move(techs), std::move(predecessors)));
+		return std::make_unique<const SecondGame>(std::move(data), GameRules(std::move(rules), std::move(techs), std::move(predecessors), std::move(civilizations)));
 	}
 };
 } // namespace

@@ -164,7 +164,8 @@ std::optional<uint32_t> ModelLibrary::find(uint32_t object, uint32_t look_index,
 	if (!entry) return std::nullopt;
 	// most have only the usual one
 	const auto& other_looks = data.graphics[*entry].alternative_looks;
-	if (look_index >= other_looks.size() || other_looks[look_index].model_path.empty()) look_index = UINT32_MAX;
+	if (data.second_game) look_index = look_index < SecondGameModels::region_names.size() ? look_index : 0;
+	else if (look_index >= other_looks.size() || other_looks[look_index].model_path.empty()) look_index = UINT32_MAX;
 	const std::pair<uint32_t, uint32_t> key(*entry, look_index);
 	const auto model = models.find(key);
 	return model != models.end() ? model->second : models.emplace(key, load(*entry, look_index)).first->second;
@@ -189,7 +190,7 @@ std::optional<uint32_t> ModelLibrary::get_entry(uint32_t object, std::optional<u
 
 std::optional<uint32_t> ModelLibrary::load(uint32_t entry, uint32_t look_index)
 {
-	if (data.second_game) return load_second(entry);
+	if (data.second_game) return load_second(entry, look_index);
 	const formats::GraphicsEntry& graphics = data.graphics[entry];
 	formats::GraphicsEntry::Look look = graphics.look;
 	if (look_index < graphics.alternative_looks.size() && !graphics.alternative_looks[look_index].model_path.empty())
@@ -219,7 +220,7 @@ std::optional<uint32_t> ModelLibrary::load(const formats::GraphicsEntry::Look& l
 	}
 }
 
-std::optional<uint32_t> ModelLibrary::load_second(uint32_t entry)
+std::optional<uint32_t> ModelLibrary::load_second(uint32_t entry, uint32_t region)
 {
 	using Action = formats::GraphicsEntry::Action;
 	struct State
@@ -234,7 +235,7 @@ std::optional<uint32_t> ModelLibrary::load_second(uint32_t entry)
 	formats::GraphicsEntry graphics = data.graphics[entry];
 	try
 	{
-		std::optional<SecondGameModels::Look> look = data.second_game->load_look(graphics.look.model_path, names);
+		std::optional<SecondGameModels::Look> look = data.second_game->load_look(graphics.look.model_path, names, region);
 		if (!look) return std::nullopt;
 		for (formats::CemFrame& frame : look->model.asset.model.frames)
 		{

@@ -108,6 +108,7 @@ void World::execute(const BuildCommand& command)
 	const EntityType& type = rules.types[type_index];
 	const Vec2 position = align_building(type, clamp_to_map(grid, command.position));
 	if (!grid.find_cell(position) || !(type.is_gate ? can_build_gate(command.player, type, position, command.direction) : can_build_at(type, position, command.direction))) return;
+	if (check_territory(command.player, type, position) != TerritoryCheck::Allowed) return;
 	std::vector<EntityId> workers = select_entities(command.player, command.entities);
 	std::erase_if(workers, [&](EntityId id) { return !get_type(entities[id]).is_worker || !is_available(command.player, command.tech, entities[id].type) || !can_reach(entities[id], position, rules.types[type_index].size); });
 	if (workers.empty()) return;

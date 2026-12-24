@@ -802,7 +802,7 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 	const float swatch = 36.0f * scale;
 	const float column_gap = 12.0f * scale;
 	const float first_field = margin + swatch + (net_game ? 200.0f : 130.0f) * scale;
-	const auto get_difficulty = [&](uint32_t difficulty) { return data.get_text(difficulty_texts[difficulty], "?"); };
+	const auto get_difficulty = [&](uint32_t difficulty) { return data.get_text(difficulty_texts[difficulty], std::array{"Easy", "Normal", "Hard"}[difficulty]); };
 	// Difficulty, color and team are as wide as their longest text, as fonts differ a lot between systems. The civilization gets the rest.
 	std::array<float, 4> column_widths{};
 	const auto fit = [&](std::size_t column, const std::string& text)
@@ -1026,6 +1026,9 @@ void MainMenu::draw_skirmish()
 			max_players = second_maps[map].max_players;
 			settings.map.player_count = std::min(settings.map.player_count, max_players);
 		}
+		uint32_t has_territories = settings.has_territories ? 1 : 0;
+		draw_choice("Territories", has_territories, 2, [](uint32_t i) { return std::string(i == 0 ? "No, build everywhere" : "Yes, claim them with city centers"); });
+		settings.has_territories = has_territories == 1;
 	}
 	else
 	{

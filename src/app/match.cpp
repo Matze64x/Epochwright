@@ -17,6 +17,9 @@ namespace app
 {
 namespace
 {
+// where the names of skirmishes on random maps have the kind of the map
+constexpr uint32_t second_kind_with_territories = 1;
+
 constexpr std::string_view scenario_extension = ".scn";
 
 // without the directory, the language and the extension
@@ -119,11 +122,13 @@ SkirmishSettings read_unfinished_skirmish(std::string_view name)
 	}
 	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams, has_fog, civilization, version] = std::to_array({values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11]});
 	const uint32_t last_known_epoch = version == uint32_t(formats::GameVersion::Original) ? space_epoch - 1 : space_epoch;
-	check(is_second == (version == uint32_t(formats::GameVersion::Second)) && kind < map_kind_names.size() && side_length >= 30 && side_length <= 200 && player_count >= 2 && player_count <= max_player_count && resources < starting_resources.size() && epoch <= last_known_epoch && version <= uint32_t(formats::GameVersion::Second) && difficulty <= 2 && teams < teams_names.size() && (MapKind(kind) != MapKind::Space || epoch == space_epoch));
+	check(is_second == (version == uint32_t(formats::GameVersion::Second)) && kind < map_kind_names.size() && side_length >= 30 && side_length <= 200 && player_count >= 2 && player_count <= max_player_count && resources < starting_resources.size() && epoch <= last_known_epoch && version <= uint32_t(formats::GameVersion::Second) && difficulty <= 2 && teams < teams_names.size() && (is_second ? kind <= second_kind_with_territories : MapKind(kind) != MapKind::Space || epoch == space_epoch));
 	SkirmishSettings settings{
 		.version = formats::GameVersion(version),
-		.map = {.seed = seed, .kind = MapKind(kind), .side_length = side_length, .player_count = player_count},
+		.map = {.seed = seed, .kind = is_second ? MapKind::Continental : MapKind(kind), .side_length = side_length, .player_count = player_count},
 		.second_map = std::move(second_map),
+		// these maps have no kind
+		.has_territories = kind == second_kind_with_territories,
 		.resources = resources,
 		.epoch = epoch,
 		.last_epoch = last_known_epoch,
@@ -178,7 +183,8 @@ std::string write_skirmish(const SkirmishSettings& settings)
 {
 	// what follows the epoch and whether it is a demo was once the same for everyone
 	const std::string prefix = settings.version == formats::GameVersion::Second ? std::format("{}{}:", second_skirmish_prefix, settings.second_map) : std::string(skirmish_prefix);
-	std::string name = std::format("{}{},{},{},{},{},{},0,{},0,{},{},{},{}", prefix, settings.map.seed, uint32_t(settings.map.kind), settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.is_demo), uint32_t(settings.has_fog), uint32_t(settings.has_civilizations), uint32_t(settings.version), std::clamp(settings.last_epoch, settings.epoch, settings.version == formats::GameVersion::Original ? space_epoch - 1 : space_epoch));
+	const uint32_t kind = settings.version != formats::GameVersion::Second ? uint32_t(settings.map.kind) : settings.has_territories ? second_kind_with_territories : 0;
+	std::string name = std::format("{}{},{},{},{},{},{},0,{},0,{},{},{},{}", prefix, settings.map.seed, kind, settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.is_demo), uint32_t(settings.has_fog), uint32_t(settings.has_civilizations), uint32_t(settings.version), std::clamp(settings.last_epoch, settings.epoch, settings.version == formats::GameVersion::Original ? space_epoch - 1 : space_epoch));
 	for (const PlayerSettings& player : settings.get_active()) name += std::format(",{},{},{},{},{}", uint32_t(player.difficulty), player.color, player.team, uint32_t(player.kind), player.civilization);
 	return name;
 }
@@ -225,7 +231,7 @@ Match make_skirmish(const SkirmishSettings& settings, const GameData& data, cons
 	if (is_second)
 	{
 		match.second_map = std::make_shared<const formats::SecondMap>(load_second_map(data.game_directory, settings.second_map));
-		match.scenario = make_second_scenario(data, rules, *match.second_map, uint32_t(players.size()), settings.epoch, settings.map.seed);
+		match.scenario = make_second_scenario(data, rules, *match.second_map, uint32_t(players.size()), settings.epoch, settings.map.seed, settings.has_territories);
 	}
 	else
 	{

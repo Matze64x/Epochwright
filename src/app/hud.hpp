@@ -134,6 +134,7 @@ private:
 	static bool has_stance(const State& state, sim::EntityId id);
 	bool draw_text_button(const char* label, ImVec2 position, const char* description);
 	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
+	void draw_territories(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	// behavior and orders in the first row, and improvements in the last one

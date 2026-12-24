@@ -158,10 +158,23 @@ formats::SecondMap load_second_map(const std::filesystem::path& game_directory, 
 	throw std::runtime_error(std::format("There is no map named \"{}\"", name));
 }
 
-formats::Scenario make_second_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, uint32_t player_count, uint32_t epoch, uint32_t seed)
+formats::Scenario make_second_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, uint32_t player_count, uint32_t epoch, uint32_t seed, bool has_territories)
 {
 	if (map.start_positions.size() < player_count) throw std::runtime_error(std::format("The map only has room for {} players", map.start_positions.size()));
 	formats::Scenario scenario{.terrain = make_terrain(data, map), .objects = {}, .players = {}, .script = std::nullopt};
+	if (has_territories)
+	{
+		const uint32_t size = scenario.terrain.size;
+		scenario.terrain.territories.assign(std::size_t(size) * size, sim::no_territory);
+		for (uint32_t y = 0; y < map.height; y++)
+		{
+			for (uint32_t x = 0; x < map.width; x++)
+			{
+				const int32_t territory = map.territories[std::size_t(y) * map.width + x];
+				if (territory >= 0 && territory < int32_t(sim::no_territory)) scenario.terrain.territories[std::size_t(y) * size + x] = uint16_t(territory);
+			}
+		}
+	}
 	// the first one is how it starts
 	std::map<std::string, uint32_t> types;
 	for (const formats::ObjectEntry& object : data.objects) types.emplace(formats::normalize_entry_name(object.name), object.id);

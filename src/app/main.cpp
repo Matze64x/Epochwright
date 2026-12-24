@@ -807,6 +807,7 @@ void print_players(const sim::World& world)
 			else if (type.damage > 0) soldiers++;
 		}
 		std::printf("  player %zu: epoch %u, %d workers, %d soldiers, %d ships, %d aircraft, %d buildings, food %u, wood %u, stone %u, gold %u, iron %u, tin %u, saltpeter %u, oil %u, uranium %u%s\n", i, player.epoch + 1, workers, soldiers, ships, aircraft, buildings, player.resources[0], player.resources[1], player.resources[2], player.resources[3], player.resources[4], player.resources[5], player.resources[6], player.resources[7], player.resources[8], player.is_defeated ? ", defeated" : "");
+		if (world.has_territories()) std::printf("    %zu territories\n", std::size_t(std::ranges::count(world.get_territory_owners(), sim::PlayerId(i))));
 	}
 }
 

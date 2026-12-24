@@ -131,6 +131,25 @@ render::ModelAsset make_ring()
 	return ring;
 }
 
+// a flat strip of the length 1 along the first axis, which takes on the player's color
+render::ModelAsset make_border()
+{
+	constexpr float half_width = 0.5f;
+	formats::CemFrame frame{};
+	for (const float x : {0.0f, 1.0f})
+	{
+		for (const float y : {-half_width, half_width}) frame.vertices.push_back({.position = {x, y, 0.0f}, .normal = {0.0f, 0.0f, 0.0f}, .texture_coordinates = {}});
+	}
+	render::ModelAsset border;
+	border.casts_shadow = false;
+	border.model.materials.push_back({.name = "player color", .texture_index = 0, .ranges = {{.first = 0, .count = 2}}, .first_vertex = 0, .vertex_count = 4, .texture_name = {}});
+	border.model.levels.push_back({0, 2, 3, 0, 3, 1});
+	border.model.frames.push_back(std::move(frame));
+	border.texture = formats::SstTexture{};
+	border.texture->levels.push_back({formats::PixelImage{.width = 1, .height = 1, .has_alpha = false, .pixels = std::vector<std::byte>(4, std::byte(255))}});
+	return border;
+}
+
 // The mouse uses window coordinates, whose unit is not always a pixel.
 glm::vec2 get_window_size()
 {
@@ -237,6 +256,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 {
 	if (const std::optional<render::ModelAsset> crops = make_crops(ui.get_data())) crops_model_index = renderer.add_model(*crops);
 	is_space = is_in_space(terrain);
+	find_borders();
 	if (match.script)
 	{
 		for (const formats::ScenarioPlayer& player : match.scenario.players) player_names.push_back(player.name);
@@ -827,6 +847,15 @@ std::optional<std::string> GameView::find_obstacle(sim::Vec2 place, uint32_t ear
 		return "There is no room for it" + (key.empty() ? "" : ". " + key + " turns it.");
 	}
 	if (!type.is_gate && !world.can_build_at(type, place, building_direction)) return type.medium == sim::Medium::Water ? is_space ? "It has to be in space, next to a planet" : "It has to be in the water, next to the coast" : "There is no room for it";
+	switch (world.check_territory(get_player(), type, place))
+	{
+	using enum sim::World::TerritoryCheck;
+	case Allowed: break;
+	case Foreign: return "This territory belongs to " + player_names[world.get_territory_owners()[*world.get_territory(place)]];
+	case Unclaimed: return "Nobody owns this territory yet. A city center claims it.";
+	case Claimed: return "There can only be one city center in a territory";
+	case Unclaimable: return "Nobody can build here";
+	}
 	if (std::ranges::none_of(selection, [&](sim::EntityId id) { return world.can_reach(world.get_entities()[id], place, type.size); })) return "Nobody can get there";
 	return std::nullopt;
 }
@@ -1498,7 +1527,53 @@ void GameView::update_instances(float seconds)
 	for (const sim::EntityId id : selection) add_ring(id, glm::vec3(1.0f));
 	add_target_rings();
 	add_ghost();
+	add_borders();
+}
 
+void GameView::find_borders()
+{
+	const sim::World& world = get_world();
+	if (!world.has_territories()) return;
+	border_model_index = renderer.add_model(make_border());
+	const auto get_territory = [&](int x, int y) { return x < 0 || y < 0 || x >= int(terrain.size) || y >= int(terrain.size) ? std::nullopt : world.get_territory(to_sim(glm::vec2(x, y) + 0.5f)); };
+	for (int y = 0; y < int(terrain.size); y++)
+	{
+		for (int x = 0; x < int(terrain.size); x++)
+		{
+			const std::optional<uint32_t> territory = get_territory(x, y);
+			if (!territory) continue;
+			// cliffs and the sea are borders that can be seen
+			const auto is_other = [&](int other_x, int other_y) { const std::optional<uint32_t> other = get_territory(other_x, other_y); return other && other != territory; };
+			// each side has its own line, with the start and the end so that the territory is at its left
+			if (is_other(x, y - 1)) borders.push_back({.start = {x, y}, .end = {x + 1, y}, .territory = *territory});
+			if (is_other(x + 1, y)) borders.push_back({.start = {x + 1, y}, .end = {x + 1, y + 1}, .territory = *territory});
+			if (is_other(x, y + 1)) borders.push_back({.start = {x + 1, y + 1}, .end = {x, y + 1}, .territory = *territory});
+			if (is_other(x - 1, y)) borders.push_back({.start = {x, y + 1}, .end = {x, y}, .territory = *territory});
+		}
+	}
+}
+
+// inside of the territories, so that those of neighbors are next to each other
+void GameView::add_borders()
+{
+	constexpr float width = 0.09f;
+	constexpr float height = 0.06f;
+	const std::span<const sim::PlayerId> owners = get_world().get_territory_owners();
+	for (const Border& border : borders)
+	{
+		const glm::vec2 direction = border.end - border.start;
+		const glm::vec2 inward(-direction.y, direction.x);
+		const glm::ivec2 cell(border.start + direction * 0.5f + inward * 0.5f);
+		if (!fog.is_explored(uint32_t(cell.x), uint32_t(cell.y))) continue;
+		const glm::vec2 from = border.start + inward * width;
+		const glm::vec2 to = border.end + inward * width;
+		const glm::vec3 lower(from, std::max(get_height(from), 0.0f) + height);
+		const glm::vec3 upper(to, std::max(get_height(to), 0.0f) + height);
+		const glm::mat4 transform(glm::vec4(upper - lower, 0.0f), glm::vec4(inward * width, 0.0f, 0.0f), glm::vec4(0.0f, 0.0f, 1.0f, 0.0f), glm::vec4(lower, 1.0f));
+		const sim::PlayerId owner = owners[border.territory];
+		const glm::vec3 color = owner == 0 ? glm::vec3(0.55f, 0.52f, 0.45f) : get_player_color(ui.get_data(), match.colors, owner);
+		instances.push_back({.model_index = border_model_index, .transform = transform, .player_color = color});
+	}
 }
 
 void GameView::add_ring(glm::vec3 position, float radius, glm::vec3 color)

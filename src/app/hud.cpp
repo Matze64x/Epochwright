@@ -364,6 +364,7 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	};
 	list->AddRectFilled(ImVec2(position.x - 3.0f, position.y - 3.0f), ImVec2(end.x + 3.0f, end.y + 3.0f), IM_COL32(20, 14, 8, 255));
 	list->AddImageQuad(map_image.texture, ImVec2(position.x, end.y), end, ImVec2(end.x, position.y), position, to_uv({0.0f, 0.0f}), to_uv({1.0f, 0.0f}), to_uv({1.0f, 1.0f}), to_uv({0.0f, 1.0f}));
+	if (state.world.has_territories()) draw_territories(list, state, position, size);
 	if (state.fog.is_enabled()) draw_fog(list, state, position, size);
 	const float dot = std::max(size.y / map_extent.y * 0.8f, 1.5f);
 	for (sim::EntityId id = 0; id < state.world.get_entities().size(); id++)
@@ -391,6 +392,46 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	const glm::vec2 cell = from_map(glm::clamp(glm::vec2((mouse.x - position.x) / size.x, (end.y - mouse.y) / size.y), 0.0f, 1.0f));
 	if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) actions.camera_target = cell;
 	if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) actions.order_target = cell;
+}
+
+// In the color of their owners, whom everybody knows.
+void Hud::draw_territories(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const
+{
+	const auto to_screen = [&](float x, float y)
+	{
+		const glm::vec2 part = to_map({x, y});
+		return ImVec2(position.x + part.x * size.x, position.y + (1.0f - part.y) * size.y);
+	};
+	constexpr uint32_t none = UINT32_MAX;
+	const auto get_territory = [&](uint32_t x, uint32_t y)
+	{
+		return x < map_size && y < map_size ? state.world.get_territory({sim::Fixed::from_int(x) + sim::Fixed::from_ratio(1, 2), sim::Fixed::from_int(y) + sim::Fixed::from_ratio(1, 2)}).value_or(none) : none;
+	};
+	list->PushClipRect(position, ImVec2(position.x + size.x, position.y + size.y), true);
+	const ImDrawListFlags flags = list->Flags;
+	list->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+	for (uint32_t y = 0; y < map_size; y++)
+	{
+		uint32_t start = 0;
+		uint32_t territory = get_territory(0, y);
+		for (uint32_t x = 0; x < map_size; x++)
+		{
+			const uint32_t next = get_territory(x + 1, y);
+			// also those of nobody
+			if (territory != none && next != none && next != territory) list->AddLine(to_screen(float(x + 1), float(y)), to_screen(float(x + 1), float(y + 1)), IM_COL32(255, 255, 255, 110));
+			if (const uint32_t above = get_territory(x, y + 1); territory != none && above != none && above != territory) list->AddLine(to_screen(float(x), float(y + 1)), to_screen(float(x + 1), float(y + 1)), IM_COL32(255, 255, 255, 110));
+			if (next == territory && x + 1 < map_size) continue;
+			if (const sim::PlayerId owner = territory == none ? sim::PlayerId(0) : state.world.get_territory_owners()[territory]; owner != 0)
+			{
+				const glm::vec3 color = get_player_color(ui.get_data(), state.colors, owner);
+				list->AddQuadFilled(to_screen(float(start), float(y)), to_screen(float(x + 1), float(y)), to_screen(float(x + 1), float(y + 1)), to_screen(float(start), float(y + 1)), ImGui::ColorConvertFloat4ToU32(ImVec4(color.r, color.g, color.b, 0.3f)));
+			}
+			start = x + 1;
+			territory = next;
+		}
+	}
+	list->Flags = flags;
+	list->PopClipRect();
 }
 
 // Each row of cells as a few strips of the same darkness.

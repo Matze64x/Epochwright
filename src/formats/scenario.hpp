@@ -34,6 +34,8 @@ struct TerrainMap
 	bool is_upright = false;
 	// per cell, where nobody can go; empty if there are none
 	std::vector<bool> blocked_cells{};
+	// per cell, whose territory it is; empty if they don't matter, and the highest number for those without one
+	std::vector<uint16_t> territories{};
 
 	uint8_t get_terrain_index(uint32_t x, uint32_t y) const { return terrain_indices[std::size_t(y) * size + x]; }
 	float get_corner_height(uint32_t x, uint32_t y) const { return corner_heights[std::size_t(y) * (size + 1) + x]; }

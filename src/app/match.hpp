@@ -80,6 +80,8 @@ struct SkirmishSettings
 	RandomMapSettings map;
 	// instead of a random one, only for Empire Earth II
 	std::string second_map;
+	// on those maps: players only build in the territories that they claim with a city center
+	bool has_territories = true;
 	// in starting_resources
 	uint32_t resources = 0;
 	uint32_t epoch = 0;

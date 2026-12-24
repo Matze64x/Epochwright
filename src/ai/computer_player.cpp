@@ -617,6 +617,9 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 	// with plenty of food, soldiers come first
 	const uint32_t farm_goal = has_plenty ? 2 : std::min(4 + epoch * 3, max_farm_count);
 	const bool looks_for_dock = get_random(turns_between_sailing) == 0;
+	constexpr uint32_t turns_between_claims = 12;
+	const bool looks_for_territory = world.has_territories() && get_random(turns_between_claims) == 0;
+	std::optional<Vec2> territory_place;
 	uint32_t best_priority = 0;
 	for (uint32_t i = 0; i < techs.size(); i++)
 	{
@@ -633,6 +636,13 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		}
 		else if (roles[*techs[i].type] == Role::AntiAir) priority = anti_air_count < get_anti_air_goal(overview) ? 45 : 0;
 		else if (type.hangar_capacity > 0) priority = hangar_count >= get_hangar_goal() || military_count < 3 ? 0 : hangar_count == 0 ? 40 : 22;
+		else if (type.claims_territory && overview.center && world.has_territories())
+		{
+			// not before there is somebody to defend them, and one after the other
+			const bool is_time = military_count > 0 && count < 2 + epoch / 2 && overview.unfinished_buildings.empty();
+			if (is_time && !territory_place && looks_for_territory && can_pay(world, techs[i])) territory_place = find_territory_place(world, type, town, overview.home_area);
+			if (territory_place) priority = 55;
+		}
 		else if (!overview.center && std::ranges::all_of(type.accepts, std::identity()) && trains_workers(world, *techs[i].type, player)) priority = 100;
 		else if (trains_soldiers(world, *techs[i].type, player) && !std::ranges::all_of(type.accepts, std::identity()))
 		{
@@ -652,7 +662,8 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 	}
 	if (!best || !can_pay(world, techs[*best])) return;
 	const bool is_dock = types[*techs[*best].type].medium != sim::Medium::Land;
-	const std::optional<Vec2> place = is_dock ? dock_place : find_place(world, types[*techs[*best].type], town, min_town_radius, overview.home_area);
+	const bool claims = types[*techs[*best].type].claims_territory && territory_place;
+	const std::optional<Vec2> place = is_dock ? dock_place : claims ? territory_place : find_place(world, types[*techs[*best].type], town, min_town_radius, overview.home_area);
 	if (!place) return;
 	const std::optional<EntityId> worker = take_worker(*place, [&](EntityId id) { return get_land_area(world, entities[id].position) == overview.home_area; });
 	if (!worker) return;
@@ -686,7 +697,8 @@ bool ComputerPlayer::build_storage(const World& world, Overview& overview, std::
 			}
 			if (!cheapest || !can_pay(world, techs[*cheapest])) return false;
 			const std::optional<Vec2> place = find_place(world, types[*techs[*cheapest].type], resource.position, 2, get_land_area(world, entities[worker].position));
-			if (!place) continue;
+			// in the territory of somebody else, it can only be too far away
+			if (!place || (world.has_territories() && sim::get_length(*place - resource.position) >= max_storage_distance)) continue;
 			commands.push_back(sim::BuildCommand{.player = player, .entities = {worker}, .tech = *cheapest, .position = *place});
 			pay(world, techs[*cheapest]);
 			std::erase(overview.workers, worker);
@@ -695,6 +707,25 @@ bool ComputerPlayer::build_storage(const World& world, Overview& overview, std::
 		}
 	}
 	return false;
+}
+
+std::optional<Vec2> ComputerPlayer::find_territory_place(const World& world, const EntityType& type, Vec2 town, uint32_t area)
+{
+	constexpr Fixed max_distance = Fixed::from_int(80);
+	const std::vector<EntityType>& types = world.get_rules().types;
+	std::optional<Vec2> closest;
+	Fixed closest_distance = max_distance;
+	for (const Entity& entity : world.get_entities())
+	{
+		const std::optional<Resource> resource = types[entity.type].resource;
+		if (!entity.is_alive || entity.player != 0 || !resource || *resource == Resource::Wood || *resource == Resource::Food) continue;
+		const Fixed distance = sim::get_length(entity.position - town);
+		if (distance >= closest_distance || world.check_territory(player, type, entity.position) != World::TerritoryCheck::Allowed) continue;
+		closest = entity.position;
+		closest_distance = distance;
+	}
+	constexpr int64_t min_radius = 4;
+	return closest ? find_place(world, type, *closest, min_radius, area) : std::nullopt;
 }
 
 std::optional<Vec2> ComputerPlayer::find_place(const World& world, const EntityType& type, Vec2 around, int64_t min_radius, uint32_t area)
@@ -710,7 +741,7 @@ std::optional<Vec2> ComputerPlayer::find_place(const World& world, const EntityT
 			const int64_t y = int64_t(get_random(uint32_t(2 * radius + 1))) - radius;
 			const Vec2 position = World::align_building(type, around + Vec2{Fixed::from_int(x), Fixed::from_int(y)});
 			const std::optional<sim::CellIndex> cell = world.get_grid().find_cell(position);
-			if (cell && world.get_grid().get_area(*cell) == area && world.can_build_at(wide_type, position)) return position;
+			if (cell && world.get_grid().get_area(*cell) == area && world.can_build_at(wide_type, position) && world.check_territory(player, type, position) == World::TerritoryCheck::Allowed) return position;
 		}
 	}
 	return std::nullopt;
@@ -778,7 +809,11 @@ void ComputerPlayer::assign_workers(const World& world, Overview& overview, std:
 		if (distance >= max_resource_distance || std::ranges::any_of(others, [&](const Source& other) { return other.room == UINT32_MAX && other.distance <= distance; })) continue;
 		const uint32_t worker_count = type.max_workers > 0 ? world.count_workers(id) : 0;
 		if ((type.max_workers > 0 && worker_count >= type.max_workers) || !world.can_reach(entities[overview.idle_workers[0]], entity)) continue;
-		others.push_back({.distance = distance, .id = id, .room = type.max_workers > 0 ? type.max_workers - worker_count : UINT32_MAX});
+		// others may defend theirs, and there is no storage
+		constexpr Fixed foreign_distance = Fixed::from_int(12);
+		const std::optional<uint32_t> territory = world.get_territory(entity.position);
+		const bool is_foreign = territory && world.get_territory_owners()[*territory] != player;
+		others.push_back({.distance = is_foreign ? distance + foreign_distance : distance, .id = id, .room = type.max_workers > 0 ? type.max_workers - worker_count : UINT32_MAX});
 	}
 	for (std::vector<Source>& others : sources) std::ranges::stable_sort(others, {}, &Source::distance);
 	for (const EntityId worker : overview.idle_workers)

@@ -167,6 +167,13 @@ uint64_t hash_setup(const Setup& setup)
 	}
 	for (const uint32_t value : {setup.rules.max_population, setup.rules.carried_amount, setup.rules.ticks_per_resource, setup.rules.ticks_to_wonder_victory, setup.rules.last_epoch}) hash.add(value);
 	for (const Fixed height : setup.heights) hash.add(height);
+	// only if there are any, so that games without them stay the same
+	for (const uint16_t territory : setup.territories) hash.add(territory);
+	if (!setup.territories.empty())
+	{
+		for (const EntityType& type : setup.rules.types) hash.add(type.claims_territory);
+		hash.add(setup.rules.population_per_territory);
+	}
 	for (const Setup::Player& player : setup.players)
 	{
 		const Civilization& civilization = player.civilization;
@@ -283,6 +290,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 	}
 	remove_dead();
 	sort_into_cells();
+	start_territories(setup);
 	if (setup.script) start_script();
 }
 
@@ -324,6 +332,7 @@ void World::tick(std::span<const Command> commands)
 	}
 	remove_dead();
 	add_defectors();
+	if (has_territories()) update_territories();
 	if (script) update_script();
 	if (has_hiding) update_hiding();
 	separate_entities();
@@ -585,6 +594,8 @@ uint32_t World::get_max_population(PlayerId player) const
 {
 	uint32_t population = rules.max_population * (100 + civilizations[player].population) / 100;
 	for (const uint32_t research : players[player].research) population += rules.research[research].population;
+	const uint32_t territory_count = uint32_t(std::ranges::count(territory_owners, player));
+	if (territory_count > 1) population += (territory_count - 1) * rules.population_per_territory;
 	return population;
 }
 
@@ -813,6 +824,7 @@ uint64_t World::get_hash() const
 	Hash hash;
 	hash.add(setup_hash);
 	hash.add(tick_count);
+	for (const PlayerId owner : territory_owners) hash.add(owner);
 	for (const Player& player : players)
 	{
 		for (const uint32_t value : {player.team, player.epoch, player.population, uint32_t(player.is_defeated), player.wonder_ticks}) hash.add(value);

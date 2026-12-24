@@ -204,6 +204,15 @@ private:
 	// that of the cliffs, which is always drawn
 	std::optional<uint32_t> rock_model_index;
 	std::vector<render::ModelInstance> instances;
+	// a side of a cell where its territory ends
+	struct Border
+	{
+		glm::vec2 start;
+		glm::vec2 end;
+		uint32_t territory;
+	};
+	std::vector<Border> borders;
+	uint32_t border_model_index = 0;
 	// how far each plane leans forwards and sideways, which changes slowly
 	std::map<std::size_t, glm::vec2> plane_angles;
 	// and how far turrets are turned
@@ -257,6 +266,8 @@ private:
 	void draw_destruction();
 	// where the selected ones go and what they work on
 	void add_target_rings();
+	void find_borders();
+	void add_borders();
 	// and the lines along which they get there
 	std::vector<sim::Vec2> find_shown_flight(sim::EntityId plane);
 	void draw_ways();

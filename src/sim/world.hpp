@@ -310,6 +310,9 @@ struct Player
 	Statistics statistics;
 };
 
+// for cells that belong to none
+constexpr uint16_t no_territory = UINT16_MAX;
+
 struct Setup
 {
 	struct Entity
@@ -340,6 +343,8 @@ struct Setup
 	std::vector<Terrain> terrain;
 	// of the ground in each cell, in cells; none if all of it is flat
 	std::vector<Fixed> heights;
+	// The number of the territory that each cell belongs to. If there are any, players can only build in those that their team owns.
+	std::vector<uint16_t> territories{};
 	Rules rules;
 	// Starts with nature. There can be entities of players that are not in it, who are all in the team 0.
 	std::vector<Player> players;
@@ -396,6 +401,24 @@ public:
 	uint32_t get_current_type(PlayerId player, uint32_t type) const;
 	// whether a building fits there; the position has to be from align_building()
 	bool can_build_at(const EntityType& type, Vec2 position, uint32_t direction = 0) const;
+	bool has_territories() const { return !territories.empty(); }
+	std::optional<uint32_t> get_territory(Vec2 position) const;
+	// by territory, or 0 for those that nobody has claimed
+	std::span<const PlayerId> get_territory_owners() const { return territory_owners; }
+	enum class TerritoryCheck : uint8_t
+	{
+		Allowed,
+		// belongs to somebody else
+		Foreign,
+		// needs a building that claims it first
+		Unclaimed,
+		// for a building that would claim it: somebody has it, or is about to
+		Claimed,
+		// can never be claimed
+		Unclaimable
+	};
+	// whether the player can build there as far as territories are concerned
+	TerritoryCheck check_territory(PlayerId player, const EntityType& type, Vec2 position) const;
 	static constexpr uint32_t building_direction_count = 4;
 	// that of a building, in quarter turns; a runway lies ahead of it
 	static Vec2 get_building_facing(uint32_t direction);
@@ -478,6 +501,9 @@ private:
 	// those that can move and the buildings, as long as they live
 	std::vector<EntityId> movable_entities;
 	std::vector<EntityId> buildings;
+	// both empty without territories
+	std::vector<uint16_t> territories;
+	std::vector<PlayerId> territory_owners;
 	std::vector<Disaster> disasters;
 	uint64_t disaster_count = 0;
 	std::vector<Shot> shots;
@@ -682,6 +708,8 @@ private:
 	bool approach_work(Entity& entity, const Entity& target);
 	// of what takes up that many cells in both directions
 	static Vec2 get_first_cell(Vec2 position, uint32_t size);
+	void start_territories(const Setup& setup);
+	void update_territories();
 	Vec2 find_place_next_to(const Entity& entity, const Entity& target) const;
 
 	// flight.cpp

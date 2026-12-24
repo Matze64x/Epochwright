@@ -350,6 +350,8 @@ struct EntityType
 	uint32_t recharge_rate = 0;
 	// raises the morale around town centers
 	bool is_house = false;
+	// owns the territory that it is in, if the map has any
+	bool claims_territory = false;
 	// A gate takes up four of its cells: a tower at each end and a passage between them for friends, unless it is locked.
 	bool is_gate = false;
 	// can become a part of a gate
@@ -453,6 +455,8 @@ struct Rules
 	std::vector<Improvement> improvements;
 	std::vector<Research> research;
 	uint32_t max_population = 200;
+	// how many more there can be for each territory after the first one
+	uint32_t population_per_territory = 0;
 	// nobody gets further
 	uint32_t last_epoch = UINT32_MAX;
 	// how much a worker carries at once, and how long it takes to get one of it

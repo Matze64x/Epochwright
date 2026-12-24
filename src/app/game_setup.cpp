@@ -906,6 +906,7 @@ sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_r
 		}
 		setup.entities.push_back(entity);
 	}
+	setup.territories = scenario.terrain.territories;
 	return setup;
 }
 } // namespace app

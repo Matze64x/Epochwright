@@ -511,6 +511,7 @@ private:
 		type.is_worker = formats::is_same_name(name, citizen) || is_a("FullCitizen") || is_a("FishingShip");
 		type.converts = is_a("Priest");
 		type.is_house = is_a("House");
+		type.claims_territory = is_a(city_center);
 		type.is_market = is_a("Market");
 		type.is_wonder = is_a("Wonder");
 		type.improvement = (type.damage > 0 && is_mobile) || type.is_worker ? std::optional(0u) : std::nullopt;
@@ -917,6 +918,7 @@ private:
 		rules.improvements.push_back(improvement);
 		rules.resource_count = sim::resource_count;
 		rules.has_research_of_first_epoch = true;
+		rules.population_per_territory = 25;
 		rules.carried_amount = 12;
 		rules.ticks_per_resource = 20;
 		rules.ticks_to_wonder_victory = to_ticks(wonder_victory_seconds);

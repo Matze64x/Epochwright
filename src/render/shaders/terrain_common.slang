@@ -5,6 +5,9 @@ import vkte;
 namespace terrain
 {
 	public static const uint no_terrain = 0xff;
+	// PushConstants::flags
+	public static const uint has_brightness = 1;
+	public static const uint has_corner_terrain = 2;
 
 	public struct Vertex
 	{
@@ -22,7 +25,7 @@ namespace terrain
 	{
 		public float4x4 view_projection;
 		public vkte.BufferHandle vertices;
-		// per cell of the map's square, its terrain index
+		// per cell of the map's square, its terrain index, or per corner with has_corner_terrain
 		public vkte.BufferHandle cells;
 		// by terrain index, then the frames of the water
 		public vkte.BufferHandle textures;
@@ -33,7 +36,7 @@ namespace terrain
 		public float seconds;
 		// per cell, only if there is one
 		public vkte.BufferHandle brightness;
-		public uint has_brightness;
+		public uint flags;
 		// light.ShadowMap
 		public vkte.BufferHandle shadow_map;
 	};
@@ -41,7 +44,7 @@ namespace terrain
 	// between the middles of the cells around the position
 	public float get_brightness(PushConstants constants, float2 map_position)
 	{
-		if (constants.has_brightness == 0) return 1.0;
+		if ((constants.flags & has_brightness) == 0) return 1.0;
 		const vkte.ROBuffer<float> cells = vkte.get_ro_buffer<float>(constants.brightness);
 		const float2 position = map_position - 0.5;
 		const int2 first_cell = int2(floor(position));

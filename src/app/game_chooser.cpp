@@ -57,7 +57,7 @@ void GameChooser::draw_overlay()
 	const float width = size.x - 2.0f * padding.x;
 	const char* const not_found = "Not found on this computer. Click here to choose its folder.";
 	if (draw_game("Empire Earth", !has_first ? not_found : has_expansion ? "With The Art of Conquest" : "The original game, as The Art of Conquest isn't installed next to it", true, width)) result = Game::First;
-	if (draw_game("Empire Earth II", has_second ? "In development: you can look at its units and buildings, but not play yet" : not_found, true, width)) result = Game::Second;
+	if (draw_game("Empire Earth II", has_second ? "In development: you can look at its maps, units and buildings, but not play yet" : not_found, true, width)) result = Game::Second;
 	draw_game("Empire Earth III", "Not supported yet", false, width);
 	if (!message.empty())
 	{

@@ -16,7 +16,7 @@ struct Options
 	std::string gpu_name;
 	// where the game is installed
 	std::optional<std::string> game_directory;
-	// where Empire Earth II is installed, whose models are shown then
+	// where Empire Earth II is installed, whose models or maps are shown then
 	std::optional<std::string> second_game_directory;
 	// starts with the choice between the games, which automated input doesn't get otherwise
 	bool chooses_game = false;

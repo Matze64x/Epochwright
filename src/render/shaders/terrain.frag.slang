@@ -16,8 +16,10 @@ float4 main(terrain.GroundVaryings input) : SV_Target0
 	const float2 map_position_dx = ddx(input.map_position);
 	const float2 map_position_dy = ddy(input.map_position);
 
-	// between the middles of the four nearest cells
-	const float2 position = input.map_position - 0.5;
+	// between the middles of the four nearest cells, or between the corners of one
+	const bool is_at_corners = (pc.flags & terrain.has_corner_terrain) != 0;
+	const uint row_length = is_at_corners ? pc.map_size + 1 : pc.map_size;
+	const float2 position = input.map_position - (is_at_corners ? 0.0 : 0.5);
 	const int2 first_cell = int2(floor(position));
 	const float2 blend = smoothstep(0.5 - blend_width / 2.0, 0.5 + blend_width / 2.0, position - floor(position));
 	float3 color = float3(0.0);
@@ -26,8 +28,8 @@ float4 main(terrain.GroundVaryings input) : SV_Target0
 	{
 		const int2 offset = int2(i & 1, i >> 1);
 		const int2 cell = first_cell + offset;
-		if (any(cell < 0) || any(cell >= int(pc.map_size))) continue;
-		const uint terrain_index = cells[uint(cell.y) * pc.map_size + uint(cell.x)];
+		if (any(cell < 0) || any(cell >= int(row_length))) continue;
+		const uint terrain_index = cells[uint(cell.y) * row_length + uint(cell.x)];
 		const float2 weights = lerp(1.0 - blend, blend, float2(offset));
 		const float weight = weights.x * weights.y;
 		if (terrain_index == terrain.no_terrain || weight == 0.0) continue;

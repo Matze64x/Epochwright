@@ -179,7 +179,7 @@ void MissionView::move_camera(const ScriptEffect& effect, const sim::World& worl
 		if (!found.empty())
 		{
 			const glm::vec2 facing = to_vec2(world.get_entities()[found[0]].facing);
-			last_shot.angle = RtsCamera::get_angle(facing);
+			last_shot.angle = camera.get_angle(facing);
 		}
 	}
 	shot_age = 0.0f;

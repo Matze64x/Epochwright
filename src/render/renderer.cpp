@@ -112,6 +112,11 @@ void Renderer::set_terrain(const TerrainAsset& asset)
 	terrain_renderer.set_terrain(engine.get_memory_manager(), asset);
 }
 
+void Renderer::remove_terrain()
+{
+	terrain_renderer.remove_terrain(engine.get_memory_manager());
+}
+
 void Renderer::update_terrain(const formats::TerrainMap& map)
 {
 	terrain_renderer.update_heights(engine.get_memory_manager(), map);

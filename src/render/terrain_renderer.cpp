@@ -45,7 +45,8 @@ struct PushConstants
 	float seconds;
 	uint32_t brightness_id;
 	uint32_t brightness_generation;
-	uint32_t has_brightness;
+	// 1 for a brightness per cell, 2 for kinds of terrain that belong to corners
+	uint32_t flags;
 	uint32_t shadow_map_id;
 	uint32_t shadow_map_generation;
 };
@@ -53,13 +54,13 @@ static_assert(sizeof(PushConstants) == 124);
 
 struct Mesh
 {
-	// one per corner of the map's square
+	// one per corner of the map's square, then those of the replaced cells
 	std::vector<Vertex> vertices;
 	std::vector<uint32_t> ground_indices;
 	std::vector<uint32_t> water_indices;
 };
 
-Mesh build_mesh(const formats::TerrainMap& map)
+Mesh build_mesh(const formats::TerrainMap& map, const std::vector<bool>& replaced_cells, const std::vector<glm::vec3>& replacing_triangles)
 {
 	Mesh mesh;
 	const uint32_t corners_per_side = map.size + 1;
@@ -79,12 +80,20 @@ Mesh build_mesh(const formats::TerrainMap& map)
 			const auto get_height = [&](std::size_t corner) { return mesh.vertices[corners[corner % 4]].position.z; };
 			// split where the ground is flatter, which follows ridges and valleys
 			const std::size_t start = std::abs(get_height(0) - get_height(2)) <= std::abs(get_height(1) - get_height(3)) ? 0 : 1;
-			for (const std::size_t corner : {start, start + 1, start + 2, start, start + 2, start + 3}) mesh.ground_indices.push_back(corners[corner % 4]);
+			for (const std::size_t corner : {start, start + 1, start + 2, start, start + 2, start + 3})
+			{
+				if (replaced_cells.empty() || !replaced_cells[std::size_t(y) * map.size + x]) mesh.ground_indices.push_back(corners[corner % 4]);
+			}
 			if (std::ranges::any_of(corners, [&](uint32_t corner) { return mesh.vertices[corner].position.z < 0.0f; }))
 			{
 				for (const std::size_t corner : {0, 1, 2, 0, 2, 3}) mesh.water_indices.push_back(corners[corner]);
 			}
 		}
+	}
+	for (const glm::vec3& position : replacing_triangles)
+	{
+		mesh.ground_indices.push_back(uint32_t(mesh.vertices.size()));
+		mesh.vertices.push_back({.position = position, .normal = glm::vec3(0.0f)});
 	}
 	for (std::size_t i = 0; i < mesh.ground_indices.size(); i += 3)
 	{
@@ -159,24 +168,31 @@ void TerrainRenderer::set_terrain(vkte::MemoryManager& memory_manager, const Ter
 	for (const formats::PixelImage& frame : asset.water_frames)
 	{
 		const vkte::ImageHandle texture = textures.emplace_back(add_texture(memory_manager, "water texture", frame));
-		references.push_back(TextureReference{.id = texture.id, .generation = texture.generation, .cell_counts = glm::vec2(1.0f)});
+		references.push_back(TextureReference{.id = texture.id, .generation = texture.generation, .cell_counts = glm::vec2(asset.water_cell_count)});
 	}
 
 	map_size = asset.map.size;
 	constexpr vk::BufferUsageFlags storage_usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
 	texture_buffer = add_buffer(memory_manager, "terrain texture references", references, storage_usage);
-	cell_buffer = add_buffer(memory_manager, "terrain cells", std::vector<uint32_t>(asset.map.terrain_indices.begin(), asset.map.terrain_indices.end()), storage_usage);
-	update_heights(memory_manager, asset.map);
+	has_corner_terrain = !asset.corner_terrain_indices.empty();
+	const std::vector<uint8_t>& terrain_indices = has_corner_terrain ? asset.corner_terrain_indices : asset.map.terrain_indices;
+	cell_buffer = add_buffer(memory_manager, "terrain cells", std::vector<uint32_t>(terrain_indices.begin(), terrain_indices.end()), storage_usage);
+	set_heights(memory_manager, asset.map, asset.replaced_cells, asset.replacing_triangles);
 }
 
 void TerrainRenderer::update_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map)
+{
+	set_heights(memory_manager, map, {}, {});
+}
+
+void TerrainRenderer::set_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map, const std::vector<bool>& replaced_cells, const std::vector<glm::vec3>& replacing_triangles)
 {
 	for (vkte::BufferHandle* const buffer : {&vertex_buffer, &index_buffer})
 	{
 		if (buffer->valid()) memory_manager.destroy(*buffer);
 		*buffer = vkte::BufferHandle();
 	}
-	Mesh mesh = build_mesh(map);
+	Mesh mesh = build_mesh(map, replaced_cells, replacing_triangles);
 	ground_index_count = uint32_t(mesh.ground_indices.size());
 	water_index_count = water_frame_count == 0 && !is_space ? 0 : uint32_t(mesh.water_indices.size());
 	if (mesh.ground_indices.empty()) return;
@@ -206,7 +222,7 @@ void TerrainRenderer::draw(const vkte::Engine& engine, vkte::MemoryManager& memo
 		.seconds = view.seconds,
 		.brightness_id = has_brightness ? brightness_buffer.id : cell_buffer.id,
 		.brightness_generation = has_brightness ? brightness_buffer.generation : cell_buffer.generation,
-		.has_brightness = has_brightness ? 1u : 0u,
+		.flags = (has_brightness ? 1u : 0u) | (has_corner_terrain ? 2u : 0u),
 		.shadow_map_id = shadow_map.id,
 		.shadow_map_generation = shadow_map.generation
 	};

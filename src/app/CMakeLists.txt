@@ -51,6 +51,8 @@ add_executable(engine
 	nif_converter.hpp
 	second_game.cpp
 	second_game.hpp
+	second_map_viewer.cpp
+	second_map_viewer.hpp
 	campaigns.cpp
 	campaigns.hpp
 	mission.cpp

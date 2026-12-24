@@ -37,6 +37,7 @@
 #include "app/model_browser.hpp"
 #include "app/model_viewer.hpp"
 #include "app/second_game.hpp"
+#include "app/second_map_viewer.hpp"
 #include "app/music_box.hpp"
 #include "app/net_game.hpp"
 #include "app/options.hpp"
@@ -399,10 +400,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	}
 	else if (!options.model_name.empty())
 	{
-		std::unique_ptr<const app::ModelSource> source;
-		if (options.second_game_directory) source = std::make_unique<app::SecondGameModels>(*options.second_game_directory);
-		else source = std::make_unique<app::ModelBrowser>(data.game_directory);
-		viewer = std::make_unique<app::ModelViewer>(renderer, fonts, std::move(source), options.model_name);
+		viewer = std::make_unique<app::ModelViewer>(renderer, fonts, std::make_shared<app::ModelBrowser>(data.game_directory), options.model_name, false);
 	}
 	else
 	{
@@ -543,19 +541,37 @@ enum class ShowResult
 };
 
 constexpr const char* first_shown_model = "CitizenM";
+constexpr const char* first_shown_map = "Three Crowns";
 
-// Empire Earth II, of which only the models can be seen yet; throws if it can't be read
-ShowResult show_second_game(const std::filesystem::path& directory, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
+// Empire Earth II, of which only the maps and models can be seen yet, starting with one of them; throws if it can't be read
+ShowResult show_second_game(const std::filesystem::path& directory, const app::Options& options, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
 {
-	app::ModelViewer viewer(renderer, fonts, std::make_unique<app::SecondGameModels>(directory), first_shown_model);
+	const auto game = std::make_shared<app::SecondGameModels>(directory);
 	spdlog::info("Empire Earth II is in {}", directory.string());
-	shell.restart_time();
-	while (!viewer.is_done())
+	const std::string& model_name = options.model_name;
+	const std::string map_name = options.map_name.empty() ? first_shown_map : options.map_name;
+	bool shows_maps = model_name.empty();
+	while (true)
 	{
-		if (!shell.show(viewer)) return ShowResult::Quit;
+		std::unique_ptr<app::SecondMapViewer> map_viewer;
+		std::unique_ptr<app::ModelViewer> model_viewer;
+		if (shows_maps)
+		{
+			map_viewer = std::make_unique<app::SecondMapViewer>(renderer, fonts, *game, directory, map_name);
+			if (options.map_target) map_viewer->look_at(glm::vec2((*options.map_target)[0], (*options.map_target)[1]), *options.map_distance);
+		}
+		else model_viewer = std::make_unique<app::ModelViewer>(renderer, fonts, game, model_name.empty() ? first_shown_model : model_name, true);
+		app::Viewer& viewer = shows_maps ? static_cast<app::Viewer&>(*map_viewer) : *model_viewer;
+		shell.restart_time();
+		while (!viewer.is_done())
+		{
+			if (!shell.show(viewer)) return ShowResult::Quit;
+		}
+		renderer.clear_models();
+		renderer.remove_terrain();
+		if (shows_maps ? !map_viewer->wants_models() : !model_viewer->wants_maps()) return ShowResult::Back;
+		shows_maps = !shows_maps;
 	}
-	renderer.clear_models();
-	return ShowResult::Back;
 }
 
 // Lets the player choose between the games until it is the first one, which is told by returning true. Returns false to quit.
@@ -586,7 +602,7 @@ bool choose_game(const app::Options& options, const std::optional<std::filesyste
 		}
 		try
 		{
-			if (show_second_game(*second_directory, renderer, fonts, shell) == ShowResult::Quit) return false;
+			if (show_second_game(*second_directory, options, renderer, fonts, shell) == ShowResult::Quit) return false;
 		}
 		catch (const std::exception& e)
 		{
@@ -606,6 +622,13 @@ void run(const app::Options& options, app::Updates* updates)
 	app::KeyBindings keys(uses_own_keys(options) ? app::load_settings(get_settings_path(options)).keys : app::get_usual_keys());
 	Shell shell(options, *renderer, display, keys);
 	const app::UiFonts fonts = app::UiFonts::load();
+
+	// it doesn't need the first game
+	if (options.second_game_directory)
+	{
+		show_second_game(*options.second_game_directory, options, *renderer, fonts, shell);
+		return;
+	}
 
 	// whoever gives these wants no questions
 	const bool can_ask = !options.game_directory && options.map_name.empty() && options.model_name.empty();

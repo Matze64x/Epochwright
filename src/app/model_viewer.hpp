@@ -18,18 +18,23 @@ class ModelViewer : public Viewer
 {
 public:
 	// starts with the first model if the name is empty
-	ModelViewer(render::Renderer& renderer, const UiFonts& fonts, std::unique_ptr<const ModelSource> source, const std::string& model_name);
+	// offers to look at maps instead if there are any to show
+	ModelViewer(render::Renderer& renderer, const UiFonts& fonts, std::shared_ptr<const ModelSource> source, const std::string& model_name, bool has_maps);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
 	void draw_debug_ui() override;
 	void draw_overlay() override;
-	bool is_done() const override { return is_closing; }
+	bool is_done() const override { return is_closing || is_changing_to_maps; }
+	// done because the player wants to see those
+	bool wants_maps() const { return is_changing_to_maps; }
 
 private:
 	render::Renderer& renderer;
 	UiFonts fonts;
-	std::unique_ptr<const ModelSource> source;
+	std::shared_ptr<const ModelSource> source;
+	bool has_maps;
+	bool is_changing_to_maps = false;
 	OrbitCamera camera;
 	render::ModelInstance instance;
 	render::ModelView view{.player_color = glm::vec3(0.15f, 0.35f, 1.0f)};

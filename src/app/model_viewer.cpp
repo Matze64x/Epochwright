@@ -19,7 +19,7 @@ constexpr float animation_frames_per_second = 15.0f;
 constexpr float rotation_per_pixel = 0.008f;
 } // namespace
 
-ModelViewer::ModelViewer(render::Renderer& renderer, const UiFonts& fonts, std::unique_ptr<const ModelSource> source, const std::string& model_name) : renderer(renderer), fonts(fonts), source(std::move(source))
+ModelViewer::ModelViewer(render::Renderer& renderer, const UiFonts& fonts, std::shared_ptr<const ModelSource> source, const std::string& model_name, bool has_maps) : renderer(renderer), fonts(fonts), source(std::move(source)), has_maps(has_maps)
 {
 	show(model_name.empty() ? 0 : this->source->find(model_name));
 }
@@ -81,7 +81,12 @@ void ModelViewer::draw_overlay()
 	ImGui::SetNextWindowSize(size);
 	ImGui::Begin("models", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::PushFont(fonts.get_text());
-	if (ImGui::Button("Back", ImVec2(-1.0f, 44.0f * scale))) is_closing = true;
+	if (ImGui::Button("Back", ImVec2(has_maps ? 200.0f * scale : -1.0f, 44.0f * scale))) is_closing = true;
+	if (has_maps)
+	{
+		ImGui::SameLine();
+		if (ImGui::Button("Maps", ImVec2(-1.0f, 44.0f * scale))) is_changing_to_maps = true;
+	}
 	ImGui::PushTextWrapPos(0.0f);
 	ImGui::TextDisabled("Drag to turn the model, scroll to come closer. Left and right change the model, up and down what it does.");
 	if (!error.empty()) ImGui::TextUnformatted(error.c_str());

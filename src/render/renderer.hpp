@@ -64,6 +64,7 @@ public:
 	// the textures from add_ui_texture()
 	void clear_ui_textures();
 	void set_terrain(const TerrainAsset& asset);
+	void remove_terrain();
 	// the heights of the map from set_terrain() have changed
 	void update_terrain(const formats::TerrainMap& map);
 	// the next frame first adapts to the window's new size

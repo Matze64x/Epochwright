@@ -42,6 +42,14 @@ void DiplomacyWindow::draw(const State& state, std::vector<sim::Command>& comman
 				ImGui::AlignTextToFramePadding();
 				const std::string civilization = i < state.civilizations.size() && state.civilizations[i] ? "  (" + state.rules.civilizations[*state.civilizations[i]].name + ")" : "";
 				ImGui::TextUnformatted((state.names[i] + civilization + "   ").c_str());
+				for (std::size_t crown = 0; crown < state.rules.crowns.size() && crown < world.get_crowns().size(); crown++)
+				{
+					const std::optional<UiImage> icon = world.get_crowns()[crown].holder == other ? ui.find_image(state.rules.crowns[crown].icon) : std::nullopt;
+					if (!icon) continue;
+					ImGui::SameLine();
+					ImGui::Image(icon->texture, ImVec2(icon_size, icon_size), icon->first, icon->second);
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("The %s\n%s", state.rules.crowns[crown].name.c_str(), state.rules.crowns[crown].description.c_str());
+				}
 				ImGui::TableNextColumn();
 				ImGui::AlignTextToFramePadding();
 				const bool attacks = world.are_enemies(other, state.player);

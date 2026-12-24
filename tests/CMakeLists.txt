@@ -53,6 +53,7 @@ catch_discover_tests(formats_tests)
 add_executable(sim_tests
 	sim/civilization_tests.cpp
 	sim/combat_tests.cpp
+	sim/crown_tests.cpp
 	sim/economy_tests.cpp
 	sim/effect_tests.cpp
 	sim/fixed_tests.cpp

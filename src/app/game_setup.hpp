@@ -32,6 +32,14 @@ struct GameRules
 	// These fly, but on a map in space they are its ships and docks.
 	std::vector<uint32_t> spaceships;
 	std::vector<GameCivilization> civilizations;
+	// by sim::Rules::crowns
+	struct Crown
+	{
+		std::string name;
+		std::string description;
+		std::string icon;
+	};
+	std::vector<Crown> crowns;
 
 	// For sorting techs in Rules::techs. What takes the place of another unit or building, by an upgrade or in a later epoch, has the same one.
 	std::size_t get_place(uint32_t tech) const;

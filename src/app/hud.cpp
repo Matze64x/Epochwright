@@ -247,6 +247,19 @@ void Hud::draw_resources(const State& state, Actions& actions)
 		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Who plays, and giving resources to allies%s", describe_key(KeyAction::Diplomacy).c_str());
 		list->AddRectFilled(ImVec2(x, 8.0f * scale), ImVec2(x + size.x, 8.0f * scale + size.y), ImGui::IsItemHovered() ? IM_COL32(140, 88, 22, 255) : IM_COL32(70, 48, 22, 245), 4.0f);
 		list->AddText(ImVec2(x + 12.0f * scale, text_y), text_color, label);
+		x += size.x + 8.0f * scale;
+	}
+	// the own ones
+	for (std::size_t i = 0; i < rules.crowns.size() && i < state.world.get_crowns().size(); i++)
+	{
+		const GameRules::Crown& crown = rules.crowns[i];
+		const float crown_size = height - 8.0f * scale;
+		if (state.world.get_crowns()[i].holder != state.player || x + crown_size > width - game_text_width - 40.0f * scale) continue;
+		const std::optional<UiImage> icon = ui.find_image(crown.icon);
+		if (!icon) continue;
+		list->AddImage(icon->texture, ImVec2(x, 4.0f * scale), ImVec2(x + crown_size, 4.0f * scale + crown_size), icon->first, icon->second);
+		if (ImGui::IsMouseHoveringRect(ImVec2(x, 0.0f), ImVec2(x + crown_size, height))) ImGui::SetTooltip("You have the %s\n%s\nSomebody else gets it by doing all research of its kind in a newer epoch first", crown.name.c_str(), crown.description.c_str());
+		x += crown_size + 4.0f * scale;
 	}
 	list->AddRectFilled(ImVec2(width - game_text_width - 36.0f * scale, 8.0f * scale), ImVec2(width - 12.0f * scale, height - 6.0f * scale), IM_COL32(18, 14, 10, 225), 4.0f);
 	list->AddText(ImVec2(width - game_text_width - 24.0f * scale, text_y), text_color, game_text.c_str());

@@ -452,6 +452,15 @@ struct Research
 	std::optional<uint32_t> requirement;
 };
 
+// belongs to the player who was the first to do all research for it in the newest epoch so far
+struct Crown
+{
+	// in Rules::research, by epoch
+	std::vector<std::pair<uint32_t, std::vector<uint32_t>>> research_by_epoch;
+	// what the player has as long as the crown is theirs, in Rules::research as well
+	uint32_t gift = 0;
+};
+
 // how much a building can have in its queue
 constexpr std::size_t max_queue_length = 10;
 // at markets
@@ -505,6 +514,7 @@ struct Rules
 	std::array<std::array<uint32_t, weapon_count>, weapon_count> weapon_percentages{};
 	std::vector<Improvement> improvements;
 	std::vector<Research> research;
+	std::vector<Crown> crowns;
 	uint32_t max_population = 200;
 	// how many more there can be for each territory after the first one
 	uint32_t population_per_territory = 0;

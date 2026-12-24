@@ -1057,7 +1057,11 @@ void World::work_on_conversion(Entity& entity)
 	if (is_center)
 	{
 		const std::set<uint32_t> known = players[target.player].research;
-		for (const uint32_t research : known) finish_research(entity.player, research);
+		for (const uint32_t research : known)
+		{
+			// the crowns stay where they are
+			if (!std::ranges::contains(rules.crowns, research, &Crown::gift)) finish_research(entity.player, research);
+		}
 	}
 	if (mission) mission->count_conversion(entity.player, target);
 	for (std::size_t i = 0; i < resource_count; i++) players[entity.player].resources[i] += civilizations[entity.player].conversion_reward[i];

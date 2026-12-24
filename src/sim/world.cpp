@@ -142,6 +142,15 @@ uint64_t hash_setup(const Setup& setup)
 		if (tech.is_automatic) hash.add(true);
 		if (tech.group) hash.add(uint64_t(*tech.group) + 1);
 	}
+	for (const Crown& crown : setup.rules.crowns)
+	{
+		hash.add(crown.gift);
+		for (const auto& [epoch, needed] : crown.research_by_epoch)
+		{
+			hash.add(epoch);
+			for (const uint32_t research : needed) hash.add(research);
+		}
+	}
 	for (const Research& research : setup.rules.research)
 	{
 		for (const auto& [type, change] : research.types)
@@ -280,6 +289,12 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 			if (tech.research) finish_research(id, *tech.research);
 		}
 	}
+	for (const Crown& crown : rules.crowns)
+	{
+		const auto is_unknown = [&](uint32_t research) { return research >= rules.research.size(); };
+		if (is_unknown(crown.gift) || std::ranges::any_of(crown.research_by_epoch, [&](const auto& needed) { return needed.second.empty() || std::ranges::any_of(needed.second, is_unknown); })) throw std::invalid_argument("A crown needs unknown research");
+	}
+	set_up_crowns();
 	const auto has_skill = [&](const auto& condition)
 	{
 		if (std::ranges::any_of(rules.types, [&](const EntityType& type) { return condition(type.skills); })) return true;
@@ -379,6 +394,7 @@ void World::tick(std::span<const Command> commands)
 	remove_dead();
 	add_defectors();
 	if (has_territories()) update_territories();
+	if (tick_count % ticks_per_second == 0) update_crowns();
 	if (script) update_script();
 	if (mission)
 	{
@@ -950,6 +966,7 @@ uint64_t World::get_hash() const
 	hash.add(setup_hash);
 	hash.add(tick_count);
 	for (const PlayerId owner : territory_owners) hash.add(owner);
+	for (const CrownState& crown : crown_states) hash.add(uint64_t(crown.level) << 8 | crown.holder);
 	for (const CellIndex cell : roads) hash.add(cell);
 	for (const Player& player : players)
 	{

@@ -436,6 +436,14 @@ public:
 	bool has_territories() const { return !territories.empty(); }
 	std::optional<uint32_t> get_territory(Vec2 position) const;
 	// by territory, or 0 for those that nobody has claimed
+	// by Rules::crowns; nobody has one at first
+	struct CrownState
+	{
+		PlayerId holder = 0;
+		// the epoch that it was won in, plus one
+		uint32_t level = 0;
+	};
+	std::span<const CrownState> get_crowns() const { return crown_states; }
 	std::span<const PlayerId> get_territory_owners() const { return territory_owners; }
 	enum class TerritoryCheck : uint8_t
 	{
@@ -569,6 +577,7 @@ private:
 	// both empty without territories
 	std::vector<uint16_t> territories;
 	std::vector<PlayerId> territory_owners;
+	std::vector<CrownState> crown_states;
 	std::vector<Disaster> disasters;
 	uint64_t disaster_count = 0;
 	std::vector<Shot> shots;
@@ -732,6 +741,9 @@ private:
 	uint32_t get_reduction(PlayerId player, const Tech& tech, uint32_t Research::Change::* reduction) const;
 	void advance_epoch(PlayerId player);
 	void do_free_research(PlayerId player);
+	uint32_t get_crown_level(PlayerId player, const Crown& crown) const;
+	void set_up_crowns();
+	void update_crowns();
 	void reward_wonder(PlayerId player);
 
 	// behavior.cpp

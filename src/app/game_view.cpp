@@ -1337,6 +1337,21 @@ void GameView::send_citizens(sim::Resource resource, uint32_t count)
 	pending_commands.insert(pending_commands.end(), sent.begin(), sent.end());
 }
 
+void GameView::watch_crowns()
+{
+	const std::span<const sim::World::CrownState> crowns = get_world().get_crowns();
+	const bool is_first_look = crown_holders.empty();
+	crown_holders.resize(crowns.size());
+	for (std::size_t i = 0; i < crowns.size() && i < rules.crowns.size(); i++)
+	{
+		const sim::PlayerId holder = crowns[i].holder;
+		const sim::PlayerId previous = std::exchange(crown_holders[i], holder);
+		if (previous == holder || holder == 0 || is_first_look) continue;
+		if (holder == get_player()) show_message(std::format("You have won the {}: {}", rules.crowns[i].name, rules.crowns[i].description));
+		else show_message(std::format("{} has {} the {}", player_names[holder], previous == get_player() ? "taken" : "won", rules.crowns[i].name) + (previous == get_player() ? " from you" : ""));
+	}
+}
+
 void GameView::select_idle_worker()
 {
 	const std::span<const sim::Entity> entities = get_world().get_entities();
@@ -2589,6 +2604,7 @@ void GameView::draw_overlay()
 	if (actions.message) show_message(*actions.message);
 	if (actions.wants_idle_worker) select_idle_worker();
 	if (actions.wanted_resource && !start.replay && match.human) send_citizens(actions.wanted_resource->first, actions.wanted_resource->second);
+	watch_crowns();
 	if (mission)
 	{
 		mission->draw_scene(get_world(), hud_top);

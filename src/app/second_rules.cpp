@@ -252,6 +252,7 @@ private:
 	// what the techs of the rules refer to, as the epoch and the position in it; the epoch itself without a position
 	std::vector<std::pair<uint32_t, std::optional<std::size_t>>> entries;
 	std::map<uint32_t, uint32_t> predecessors;
+	std::vector<GameRules::Crown> crowns;
 	std::vector<GameCivilization> civilizations;
 	// by their lower case names
 	std::map<std::string, uint32_t> sound_numbers;
@@ -1236,9 +1237,10 @@ private:
 			// the name up to the colon, then what it does
 			std::string text = get_text(row[std::size_t(TechColumn::DisplayName)]) + ":";
 			for (const std::string& description : descriptions) text += (text.ends_with(':') ? " " : "\n") + description;
-			text += std::format("\nAll {} research of an epoch brings a leader", simplify(branch));
+			text += std::format("\nAll {} research of an epoch brings a leader,\nand the crown to whoever is the first to do it", simplify(branch));
 			add_tech(std::move(tech), {.name = row[0], .description_string_id = add_string(std::move(text)), .button_id = add_button(row[std::size_t(TechColumn::Icon)])}, epoch);
 		}
+		add_crowns(branch_research);
 		for (const auto& [key, research] : branch_research)
 		{
 			const auto leader = leader_techs.find(key.first);
@@ -1248,6 +1250,39 @@ private:
 				if (rules.techs[tech].type) rules.techs[tech].required_research.push_back(research);
 			}
 		}
+	}
+
+	// The game gives them for points at the end of some epochs, for a while and with one of many effects.
+	void add_crowns(const std::map<std::pair<std::string, uint32_t>, std::vector<uint32_t>>& branch_research)
+	{
+		const auto add = [&](const std::string& branch, std::string description, const std::string& icon, sim::Research research)
+		{
+			sim::Crown crown{.gift = uint32_t(rules.research.size())};
+			for (const auto& [key, needed] : branch_research)
+			{
+				if (key.first == branch) crown.research_by_epoch.emplace_back(key.second, needed);
+			}
+			if (crown.research_by_epoch.empty()) return;
+			rules.research.push_back(std::move(research));
+			rules.crowns.push_back(std::move(crown));
+			crowns.push_back({.name = simplify(branch) + " crown", .description = std::move(description), .icon = icon});
+		};
+		constexpr uint32_t gain = 10;
+		constexpr uint32_t building_gain = 20;
+		constexpr uint32_t population_gain = 15;
+		sim::Research military;
+		sim::Research imperial{.population = population_gain};
+		for (uint32_t i = 0; i < rules.types.size(); i++)
+		{
+			const sim::EntityType& type = rules.types[i];
+			if (type.is_building && type.hit_points > 0) imperial.types[i].hit_points = building_gain;
+			else if (type.damage > 0 && type.speed > sim::Fixed()) military.types[i].damage = std::max((type.damage * gain + 50) / 100, 1u);
+		}
+		sim::Research economic;
+		economic.gathering_time_reduction.fill(gain);
+		add("Military", std::format("+{}% damage for all units", gain), "icon_crown_military", std::move(military));
+		add("Economic", std::format("Citizens need {}% less time to get resources", gain), "icon_crown_economic", std::move(economic));
+		add("Imperial", std::format("+{}% hit points for buildings, +{} population", building_gain, population_gain), "icon_crown_imperial", std::move(imperial));
 	}
 
 	void add_advance(uint32_t epoch, uint32_t points)
@@ -1311,6 +1346,7 @@ private:
 		// their addresses stay the same
 		GameRules game_rules(std::move(rules), std::move(techs), std::move(predecessors), std::move(civilizations));
 		for (const formats::TechEntry& power : data.unit_powers) game_rules.powers.push_back(&power);
+		game_rules.crowns = std::move(crowns);
 		return std::make_unique<const SecondGame>(std::move(data), std::move(game_rules));
 	}
 };

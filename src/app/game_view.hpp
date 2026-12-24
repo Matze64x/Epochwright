@@ -123,6 +123,8 @@ private:
 	DiplomacyWindow diplomacy;
 	StatisticsWindow statistics;
 	std::vector<std::string> player_names;
+	// who had the crowns when we last looked
+	std::vector<sim::PlayerId> crown_holders;
 	FogOfWar fog;
 	SoundPlayer& sound_player;
 	MusicBox& music_box;
@@ -364,6 +366,8 @@ private:
 	void resume(const sim::Replay& saved_game);
 	void select_idle_worker();
 	void send_citizens(sim::Resource resource, uint32_t count);
+	// tells who has won or lost one
+	void watch_crowns();
 	void draw_saved_games();
 	void update_instances(float seconds);
 	std::optional<uint32_t> find_foundation(const sim::EntityType& type);

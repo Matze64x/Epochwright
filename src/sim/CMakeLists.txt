@@ -3,6 +3,7 @@ add_library(sim STATIC
 	bridges.cpp
 	command.hpp
 	commands.cpp
+	crowns.cpp
 	fixed.hpp
 	flight.cpp
 	formation.cpp

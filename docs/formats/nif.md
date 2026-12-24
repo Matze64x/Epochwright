@@ -1,4 +1,4 @@
-# NIF files of the second game
+# NIF files of the second and third game
 
 Its engine is Gamebryo, whose own file format it uses for models (`.nifcache`), animations (`.kf`), textures (`.texcache`) and the player
 colors of textures (`.pcpatch`). All numbers are little-endian; a text is its length as 32 bits, then its characters. Links to other
@@ -49,3 +49,22 @@ blue, red, green, orange, magenta, cyan, yellow, lavender, purple, gold and gray
 
 - the count of runs, then per run the first block of the texture that is replaced and the count of blocks; `0xffffffff` and 0 ends a mip level
 - the blocks of all runs, in the compression of the texture
+
+## The third game
+
+Its files have version 20.2.0.8, some animations 20.2.0.7 or 20.0.0.4. What differs:
+
+- After the version comes a byte that is 1 for little-endian numbers. Blocks have no group in front of them.
+- From 20.2.0.7 on, the size of every block follows the types, then a table of all texts (count, longest length, texts). Blocks have the index of
+  a text there instead of the text. As sizes are known, blocks that only matter for its own way of drawing, such as those of PhysX, can be skipped.
+- Shapes have a list of shaders instead of a single one, their data starts with a group and ends with a link, and a skin also links to its partition.
+- In `NiTexturingProperty` and its textures, two bytes of flags replace the numbers for filtering. The eighth slot has another number.
+- `NiPixelData` describes each channel (what it is, how it is stored, its bits), as pixels can be stored as blue, green, red. Format 6 is DXT5.
+- A model for the distance is a file of its own, ending with `_LOD_LOW`.
+- Animations have interpolators instead of controllers. `NiTransformInterpolator` has a fixed place and may link to keys.
+  `NiBSplineCompTransformInterpolator` has curves of the third degree whose points are 16 bit numbers in a `NiBSplineData`: a value is
+  `middle + half range * number / 32767`. The curve goes through its first and last point, and the knots between are evenly spread. A value of
+  -3.4e38 isn't set, and 65535 as the first point means that there is no curve.
+- In 20.0.0.4, the names of nodes are places in a long text, a `NiStringPalette`.
+
+Three animations have undefined numbers and can't be read, and two models have undefined places of a node.

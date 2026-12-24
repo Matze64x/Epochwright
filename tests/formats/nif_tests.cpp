@@ -19,6 +19,7 @@ namespace
 constexpr std::size_t none = 0xffffffff;
 constexpr std::size_t version_10_1 = 0x0a010000;
 constexpr std::size_t version_10_2 = 0x0a020000;
+constexpr std::size_t version_20_2_8 = 0x14020008;
 
 struct TestBlock
 {
@@ -238,7 +239,108 @@ std::vector<std::byte> make_texture()
 	append_u32(pixels, 0b1110);
 	return make_file({{"NiPixelData", pixels}});
 }
+// the third game's way: texts are in a table, and every block has its size
+std::vector<std::byte> make_sized_file(const std::vector<TestBlock>& blocks, const std::vector<std::string_view>& texts)
+{
+	std::vector<std::byte> data = to_bytes("Gamebryo File Format, Version 20\n");
+	append_u32(data, version_20_2_8);
+	append_u8(data, 1);
+	append_u32(data, 0);
+	append_u32(data, blocks.size());
+	append_u16(data, blocks.size());
+	for (const TestBlock& block : blocks) append_text(data, block.type);
+	for (std::size_t i = 0; i < blocks.size(); i++) append_u16(data, i);
+	for (const TestBlock& block : blocks) append_u32(data, block.data.size());
+	append_u32(data, texts.size());
+	append_u32(data, 100);
+	for (const std::string_view text : texts) append_text(data, text);
+	append_u32(data, 0);
+	for (const TestBlock& block : blocks) append(data, block.data);
+	append_links(data, {0});
+	return data;
+}
+
+// a node with a block that isn't known
+std::vector<std::byte> make_sized_model()
+{
+	std::vector<std::byte> node;
+	append_u32(node, 1);
+	append_links(node, {1});
+	append_u32(node, none);
+	append_u16(node, 0);
+	append_f32(node, {NAN, 7.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f});
+	append_links(node, {});
+	append_u32(node, none);
+	append_links(node, {});
+	append_links(node, {});
+	return make_sized_file({{"NiNode", node}, {"NiSomething", {std::byte(1), std::byte(2)}}}, {"other", "root"});
+}
+
+// a curve through four points, from 0 to 8
+std::vector<std::byte> make_spline_animation(std::size_t point_count = 4)
+{
+	std::vector<std::byte> sequence;
+	append_u32(sequence, 0);
+	append_u32(sequence, 1);
+	append_u32(sequence, 1);
+	for (const std::size_t value : {std::size_t(1), none, std::size_t(1), none, std::size_t(0), none, none}) append_u32(sequence, value);
+	append_f32(sequence, {1.0f});
+	append_u32(sequence, none);
+	append_u32(sequence, 0);
+	append_f32(sequence, {1.0f, 0.0f, 1.0f});
+	append_u32(sequence, none);
+	append_u32(sequence, 1);
+
+	std::vector<std::byte> interpolator;
+	append_f32(interpolator, {0.0f, 1.0f});
+	append_u32(interpolator, 2);
+	append_u32(interpolator, 3);
+	append_f32(interpolator, {-3.4e38f, -3.4e38f, -3.4e38f, 1.0f, 0.0f, 0.0f, 0.0f, -3.4e38f});
+	for (const std::size_t first : {0, 0xffff, 0xffff}) append_u32(interpolator, first);
+	append_f32(interpolator, {4.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f});
+
+	std::vector<std::byte> points;
+	append_u32(points, 0);
+	append_u32(points, 12);
+	for (const int point : {-32767, -32767, 32767, 32767})
+	{
+		for (int i = 0; i < 3; i++) append_u16(points, std::size_t(uint16_t(point)));
+	}
+	std::vector<std::byte> basis;
+	append_u32(basis, point_count);
+	return make_sized_file({{"NiControllerSequence", sequence}, {"NiBSplineCompTransformInterpolator", interpolator}, {"NiBSplineData", points}, {"NiBSplineBasisData", basis}}, {"walk", "leg"});
+}
 } // namespace
+
+TEST_CASE("a NIF model of the third game skips what isn't known")
+{
+	const formats::NifModel model = formats::read_nif_model(make_sized_model());
+	REQUIRE(model.nodes.size() == 1);
+	CHECK(model.nodes[0].name == "root");
+	CHECK(model.nodes[0].transform.translation == formats::NifVector{0.0f, 7.0f, 0.0f});
+}
+
+TEST_CASE("a NIF animation of the third game follows curves through stored points")
+{
+	const std::vector<formats::NifAnimation> animations = formats::read_nif_animations(make_spline_animation());
+	REQUIRE(animations.size() == 1);
+	CHECK(animations[0].name == "walk");
+	CHECK(animations[0].end == 1.0f);
+	REQUIRE(animations[0].tracks.size() == 1);
+	const formats::NifTrack& track = animations[0].tracks[0];
+	CHECK(track.node_name == "leg");
+	REQUIRE(track.translations.size() == 31);
+	CHECK(track.translations.front().value[1] == Catch::Approx(0.0f).margin(1e-5f));
+	CHECK(track.translations[15].value[1] == Catch::Approx(4.0f));
+	// 8 * (3 * t^2 - 2 * t^3)
+	CHECK(track.translations[10].value[1] == Catch::Approx(8.0f * 7.0f / 27.0f));
+	CHECK(track.translations.back().value[1] == Catch::Approx(8.0f));
+	// it doesn't turn, but its rotation is known
+	CHECK(track.rotations.size() == 1);
+	CHECK(track.scales.empty());
+	CHECK_THROWS_AS(formats::read_nif_animations(make_spline_animation(5)), formats::FormatError);
+	CHECK_THROWS_AS(formats::read_nif_animations(make_spline_animation(3)), formats::FormatError);
+}
 
 TEST_CASE("a NIF model has nodes, meshes, textures and bones")
 {
@@ -283,7 +385,7 @@ TEST_CASE("a NIF model rejects links to what doesn't exist")
 	CHECK_THROWS_AS(formats::read_nif_model(make_model({.child = 100})), formats::FormatError);
 	// a node below itself
 	CHECK_THROWS_AS(formats::read_nif_model(make_model({.child = 0})), formats::FormatError);
-	CHECK_THROWS_AS(formats::read_nif_model(make_model({.version = 0x14000004})), formats::FormatError);
+	CHECK_THROWS_AS(formats::read_nif_model(make_model({.version = 0x14010003})), formats::FormatError);
 	CHECK_THROWS_AS(formats::read_nif_model(make_file({{"NiSomething", {}}})), formats::FormatError);
 	CHECK_THROWS_AS(formats::read_nif_model(to_bytes("something else")), formats::FormatError);
 }
@@ -366,7 +468,7 @@ TEST_CASE("damaged NIF files are read or rejected, but nothing else happens")
 		attempt([](std::span<const std::byte> patch) { formats::read_patched_nif_texture(make_texture(), patch); });
 	};
 	std::mt19937 random(1);
-	for (const std::vector<std::byte>& valid : {make_model(), make_animation(), make_texture(), make_patch()})
+	for (const std::vector<std::byte>& valid : {make_model(), make_animation(), make_texture(), make_patch(), make_sized_model(), make_spline_animation()})
 	{
 		for (std::size_t size = 0; size < valid.size(); size++) CHECK_NOTHROW(check(std::span(valid).first(size)));
 		for (int i = 0; i < 10000; i++)

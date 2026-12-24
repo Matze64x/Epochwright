@@ -18,6 +18,10 @@ namespace
 constexpr uint32_t version_10_0_1 = 0x0a000100;
 constexpr uint32_t version_10_1 = 0x0a010000;
 constexpr uint32_t version_10_2 = 0x0a020000;
+// of the third game: texts are in a table, and blocks tell their size, except in the oldest of them
+constexpr uint32_t version_20_0_4 = 0x14000004;
+constexpr uint32_t version_20_2_7 = 0x14020007;
+constexpr uint32_t version_20_2_8 = 0x14020008;
 constexpr std::size_t max_version_text_byte_size = 64;
 constexpr uint32_t max_texture_size = 4096;
 // of a texture's patch, and what ends a mip level there
@@ -29,9 +33,15 @@ constexpr uint16_t tested_flag = 1 << 9;
 // which of a node's textures is which
 constexpr uint32_t base_texture_slot = 0;
 constexpr uint32_t bump_texture_slot = 5;
+// only in the third game
+constexpr uint32_t parallax_texture_slot = 7;
 // curves become straight lines between points that are this far apart
 constexpr float curve_step = 1.0f / 30.0f;
 constexpr uint32_t max_steps_per_key = 60;
+constexpr float max_spline_seconds = 600.0f;
+// a value that isn't set, and the place of points that don't exist
+constexpr float unset_value = -3.0e38f;
+constexpr uint32_t no_points = 0xffff;
 
 // of values that change over time
 enum class Interpolation : uint32_t
@@ -57,6 +67,8 @@ struct StoredImage
 	uint32_t format = 0;
 	uint32_t bit_count = 0;
 	uint32_t pixel_byte_size = 0;
+	// which byte of a pixel has which color
+	std::array<std::size_t, 4> channels{0, 1, 2, 3};
 	std::vector<Level> levels;
 	std::vector<std::byte> bytes;
 };
@@ -82,16 +94,35 @@ struct Block
 	{
 		std::string name;
 		int32_t controller;
+		// the block with all names in one text, and where it starts there
+		int32_t palette = -1;
+		uint32_t place = 0;
 	};
 	std::vector<ControlledNode> controlled_nodes;
 	std::vector<NifAnimation::Event> events;
 	StoredImage image;
+	// from when to when it goes
+	float start = 0.0f;
+	float end = 0.0f;
+	// a curve through points that another block has, which are stored as numbers around the middle of a range
+	struct Curve
+	{
+		uint32_t first = no_points;
+		float middle = 0.0f;
+		float half_range = 0.0f;
+	};
+	Curve translations;
+	Curve rotations;
+	Curve scales;
+	int32_t point_count = -1;
+	std::vector<int16_t> points;
+	uint32_t count = 0;
 };
 
 class BlockReader
 {
 public:
-	BlockReader(std::span<const std::byte> data, uint32_t version) : reader(data), version(version) {}
+	BlockReader(std::span<const std::byte> data, uint32_t version, std::span<const std::string> texts = {}) : reader(data), version(version), texts(texts) {}
 
 	uint8_t read_u8() { return reader.read_u8(); }
 	uint16_t read_u16() { return reader.read_u16(); }
@@ -100,7 +131,15 @@ public:
 	float read_f32() { return reader.read_f32(); }
 	float read_unchecked_f32() { return reader.read_unchecked_f32(); }
 	bool read_bool() { return reader.read_u8() != 0; }
-	std::string read_text() { return reader.read_unterminated_string(); }
+	std::string read_text()
+	{
+		if (version < version_20_2_7) return reader.read_unterminated_string();
+		const int32_t index = read_link();
+		if (index < 0) return {};
+		if (std::size_t(index) >= texts.size()) throw FormatError(std::format("The model refers to text {} of {}", index, texts.size()));
+		return texts[std::size_t(index)];
+	}
+	bool is_third_game() const { return version >= version_20_0_4; }
 	std::span<const std::byte> read_bytes(std::size_t count) { return reader.read_bytes(count); }
 	void skip(std::size_t count) { reader.read_bytes(count); }
 	std::size_t get_remaining() const { return reader.get_remaining(); }
@@ -132,6 +171,7 @@ public:
 private:
 	ByteReader reader;
 	uint32_t version;
+	std::span<const std::string> texts;
 };
 
 float evaluate_curve(float start, float start_tangent, float end, float end_tangent, float position)
@@ -216,7 +256,7 @@ std::vector<NifTrack::Key<NifQuaternion>> read_rotations(BlockReader& reader)
 	const Interpolation interpolation = Interpolation(reader.read_u32());
 	if (interpolation == Interpolation::Axes)
 	{
-		reader.skip(sizeof(float));
+		if (!reader.is_third_game()) reader.skip(sizeof(float));
 		std::array<std::vector<NifTrack::Key<std::array<float, 1>>>, 3> axes;
 		std::vector<float> times;
 		for (auto& axis : axes)
@@ -245,7 +285,12 @@ NifTransform read_transform(BlockReader& reader, bool starts_with_rotation)
 {
 	NifTransform transform;
 	if (starts_with_rotation) transform.rotation = reader.read_floats<9>();
-	transform.translation = reader.read_floats<3>();
+	// two of the third game's models have undefined ones
+	for (float& value : transform.translation)
+	{
+		value = reader.read_unchecked_f32();
+		if (!std::isfinite(value)) value = 0.0f;
+	}
 	if (!starts_with_rotation) transform.rotation = reader.read_floats<9>();
 	transform.scale = reader.read_f32();
 	return transform;
@@ -282,6 +327,13 @@ void read_geometry(BlockReader& reader, Block& block)
 	read_placed(reader, block);
 	block.data = reader.read_link();
 	block.skin = reader.read_link();
+	if (reader.is_third_game())
+	{
+		// its shaders, which one is used, and whether that has changed
+		reader.skip(std::size_t(reader.read_count(2 * sizeof(uint32_t))) * 2 * sizeof(uint32_t));
+		reader.skip(5);
+		return;
+	}
 	if (reader.read_bool())
 	{
 		// a shader
@@ -294,6 +346,8 @@ void read_geometry(BlockReader& reader, Block& block)
 // returns the number of vertices
 uint32_t read_vertices(BlockReader& reader, NifMesh& mesh)
 {
+	// its group
+	if (reader.is_third_game()) reader.read_u32();
 	const uint32_t count = reader.read_u16();
 	// what of it is kept in memory
 	reader.skip(2);
@@ -332,6 +386,8 @@ uint32_t read_vertices(BlockReader& reader, NifMesh& mesh)
 	}
 	// whether it may change
 	reader.skip(2);
+	// more data for shaders
+	if (reader.is_third_game()) reader.read_link();
 	mesh.normals.resize(mesh.positions.size());
 	mesh.texture_coordinates.resize(mesh.positions.size());
 	return count;
@@ -385,7 +441,7 @@ void read_skin_data(BlockReader& reader, Block& block)
 	// of the whole skin, which the transforms of the bones already contain
 	read_transform(reader, true);
 	const uint32_t bone_count = reader.read_count(13 * sizeof(float));
-	reader.read_link();
+	if (!reader.is_third_game()) reader.read_link();
 	const bool has_weights = reader.read_bool();
 	for (uint32_t i = 0; i < bone_count; i++)
 	{
@@ -429,7 +485,7 @@ int32_t read_texture_use(BlockReader& reader)
 {
 	const int32_t source = reader.read_link();
 	// how it is repeated and filtered, and which coordinates it uses
-	reader.skip(16);
+	reader.skip(reader.is_third_game() ? 2 : 16);
 	// how it moves
 	if (reader.read_bool()) reader.skip(32);
 	return source;
@@ -439,7 +495,7 @@ void read_texturing(BlockReader& reader, Block& block)
 {
 	read_named(reader, block);
 	// how it is mixed with the colors
-	reader.read_u32();
+	reader.skip(reader.is_third_game() ? 2 : 4);
 	const uint32_t slot_count = reader.read_count(1);
 	for (uint32_t slot = 0; slot < slot_count; slot++)
 	{
@@ -447,6 +503,7 @@ void read_texturing(BlockReader& reader, Block& block)
 		const int32_t source = read_texture_use(reader);
 		if (slot == base_texture_slot) block.data = source;
 		if (slot == bump_texture_slot) reader.skip(6 * sizeof(float));
+		if (slot == parallax_texture_slot && reader.is_third_game()) reader.skip(sizeof(float));
 	}
 	const uint32_t shader_texture_count = reader.read_count(1);
 	for (uint32_t i = 0; i < shader_texture_count; i++)
@@ -465,17 +522,35 @@ void read_texture_source(BlockReader& reader, Block& block)
 	block.text = reader.read_text();
 	block.data = reader.read_link();
 	// what it should become in memory
-	reader.skip(13);
+	reader.skip(reader.is_third_game() ? 15 : 13);
 }
 
 void read_pixels(BlockReader& reader, Block& block)
 {
 	StoredImage& image = block.image;
 	image.format = reader.read_u32();
-	// which bits are which color
-	reader.skip(16);
-	image.bit_count = reader.read_u32();
-	reader.skip(16);
+	if (reader.is_third_game())
+	{
+		image.bit_count = reader.read_u8();
+		// for the graphics card
+		reader.skip(13);
+		for (std::size_t i = 0; i < image.channels.size(); i++)
+		{
+			// what is in it and how, then how many bits it has
+			const uint32_t channel = reader.read_u32();
+			reader.skip(6);
+			if (image.format <= 1 && channel < image.channels.size()) image.channels[channel] = i;
+		}
+		// the colors of a palette
+		reader.read_link();
+	}
+	else
+	{
+		// which bits are which color
+		reader.skip(16);
+		image.bit_count = reader.read_u32();
+		reader.skip(16);
+	}
 	const uint32_t level_count = reader.read_count(3 * sizeof(uint32_t));
 	image.pixel_byte_size = reader.read_u32();
 	for (uint32_t i = 0; i < level_count; i++)
@@ -486,7 +561,10 @@ void read_pixels(BlockReader& reader, Block& block)
 		level.offset = reader.read_u32();
 		image.levels.push_back(level);
 	}
-	const std::span<const std::byte> bytes = reader.read_bytes(reader.read_u32());
+	const uint32_t byte_size = reader.read_u32();
+	const uint32_t face_count = reader.is_third_game() ? reader.read_u32() : 1;
+	if (face_count == 0 || face_count > 6) throw FormatError(std::format("The texture has {} faces", face_count));
+	const std::span<const std::byte> bytes = reader.read_bytes(std::size_t(byte_size) * face_count);
 	image.bytes.assign(bytes.begin(), bytes.end());
 }
 
@@ -494,6 +572,7 @@ std::optional<BlockCompression> get_compression(const StoredImage& image)
 {
 	if (image.format == 4) return BlockCompression::Dxt1;
 	if (image.format == 5) return BlockCompression::Dxt3;
+	if (image.format == 6) return BlockCompression::Dxt5;
 	return std::nullopt;
 }
 
@@ -503,11 +582,17 @@ PixelImage unpack_level(const StoredImage& image, const StoredImage::Level& leve
 	if (level.offset > image.bytes.size()) throw FormatError("The texture has an image that starts after its end");
 	const std::span<const std::byte> stored = std::span(image.bytes).subspan(level.offset);
 	if (const std::optional<BlockCompression> compression = get_compression(image)) return unpack_blocks(stored, level.width, level.height, *compression);
-	if (image.format > 1 || image.pixel_byte_size != image.format + 3 || image.bit_count != image.pixel_byte_size * 8) throw FormatError(std::format("The texture has the unknown pixel format {}", image.format));
+	const bool has_unused_byte = image.format == 0 && image.pixel_byte_size == 4;
+	if (image.format > 1 || (image.pixel_byte_size != image.format + 3 && !has_unused_byte) || image.bit_count != image.pixel_byte_size * 8) throw FormatError(std::format("The texture has the unknown pixel format {}", image.format));
 	const std::size_t pixel_count = std::size_t(level.width) * level.height;
 	if (stored.size() / image.pixel_byte_size < pixel_count) throw FormatError("The texture has too few pixels");
 	PixelImage pixels{.width = level.width, .height = level.height, .has_alpha = image.format == 1, .pixels = std::vector<std::byte>(pixel_count * 4, std::byte(0xff))};
-	for (std::size_t i = 0; i < pixel_count; i++) std::ranges::copy(stored.subspan(i * image.pixel_byte_size, image.pixel_byte_size), pixels.pixels.begin() + std::ptrdiff_t(i * 4));
+	const std::size_t channel_count = image.format + 3;
+	if (std::ranges::any_of(std::span(image.channels).first(channel_count), [&](std::size_t channel) { return channel >= image.pixel_byte_size; })) throw FormatError("The texture has channels that its pixels don't have");
+	for (std::size_t i = 0; i < pixel_count; i++)
+	{
+		for (std::size_t channel = 0; channel < channel_count; channel++) pixels.pixels[i * 4 + channel] = stored[i * image.pixel_byte_size + image.channels[channel]];
+	}
 	return pixels;
 }
 
@@ -533,6 +618,35 @@ void read_keyframes(BlockReader& reader, Block& block)
 void read_sequence(BlockReader& reader, Block& block)
 {
 	block.name = reader.read_text();
+	if (reader.is_third_game())
+	{
+		const bool has_palette = reader.get_version() < version_20_2_7;
+		const uint32_t node_count = reader.read_count(7 * sizeof(uint32_t));
+		reader.read_u32();
+		for (uint32_t i = 0; i < node_count; i++)
+		{
+			const int32_t interpolator = reader.read_link();
+			reader.read_link();
+			if (has_palette)
+			{
+				const int32_t palette = reader.read_link();
+				block.controlled_nodes.push_back({.name = {}, .controller = interpolator, .palette = palette, .place = reader.read_u32()});
+			}
+			else block.controlled_nodes.push_back({.name = reader.read_text(), .controller = interpolator});
+			// what of the node it changes
+			reader.skip(4 * sizeof(uint32_t));
+		}
+		reader.read_f32();
+		block.data = reader.read_link();
+		// whether it repeats, and how fast it is
+		reader.skip(8);
+		block.start = reader.read_f32();
+		block.end = reader.read_f32();
+		reader.read_link();
+		reader.read_text();
+		if (has_palette) reader.read_link();
+		return;
+	}
 	// the node that the others are below
 	reader.read_text();
 	block.data = reader.read_link();
@@ -540,7 +654,7 @@ void read_sequence(BlockReader& reader, Block& block)
 	for (uint32_t i = 0; i < count; i++)
 	{
 		std::string name = reader.read_text();
-		block.controlled_nodes.push_back({std::move(name), reader.read_link()});
+		block.controlled_nodes.push_back({.name = std::move(name), .controller = reader.read_link()});
 	}
 }
 
@@ -553,6 +667,48 @@ void read_events(BlockReader& reader, Block& block)
 		const float time = reader.read_f32();
 		block.events.push_back({time, reader.read_text()});
 	}
+}
+
+// where a node is as long as nothing else is known
+void read_place(BlockReader& reader, Block& block)
+{
+	const NifVector translation = reader.read_floats<3>();
+	const NifQuaternion rotation = reader.read_floats<4>();
+	// not a number in a few files
+	const float scale = reader.read_unchecked_f32();
+	if (translation[0] > unset_value) block.track.translations.push_back({0.0f, translation});
+	if (rotation[0] > unset_value) block.track.rotations.push_back({0.0f, rotation});
+	if (scale > unset_value) block.track.scales.push_back({0.0f, scale});
+}
+
+void read_interpolator(BlockReader& reader, Block& block)
+{
+	read_place(reader, block);
+	block.data = reader.read_link();
+}
+
+void read_spline_interpolator(BlockReader& reader, Block& block)
+{
+	block.start = reader.read_f32();
+	block.end = reader.read_f32();
+	block.data = reader.read_link();
+	block.point_count = reader.read_link();
+	read_place(reader, block);
+	const std::array<Block::Curve*, 3> curves{&block.translations, &block.rotations, &block.scales};
+	for (Block::Curve* const curve : curves) curve->first = reader.read_u32();
+	for (Block::Curve* const curve : curves)
+	{
+		curve->middle = reader.read_f32();
+		curve->half_range = reader.read_f32();
+	}
+}
+
+void read_spline_points(BlockReader& reader, Block& block)
+{
+	// some aren't compressed, which no animation of the game uses
+	reader.skip(std::size_t(reader.read_u32()) * sizeof(float));
+	block.points.resize(reader.read_count(sizeof(int16_t)));
+	for (int16_t& point : block.points) point = int16_t(reader.read_u16());
 }
 
 void skip_particle_system(BlockReader& reader, Block&)
@@ -627,7 +783,7 @@ ReadBlock skip_extra_data(std::size_t byte_size)
 	};
 }
 
-// Blocks don't tell how large they are, so nothing can be left out.
+// Blocks of the second game don't tell how large they are, so nothing of it can be left out.
 const std::map<std::string_view, ReadBlock>& get_block_readers()
 {
 	static const std::map<std::string_view, ReadBlock> readers{
@@ -656,6 +812,7 @@ const std::map<std::string_view, ReadBlock>& get_block_readers()
 		{"NiSkinInstance", [](BlockReader& reader, Block& block)
 			{
 				block.data = reader.read_link();
+				if (reader.is_third_game()) reader.read_link();
 				reader.read_link();
 				block.bones = reader.read_links();
 			}},
@@ -687,6 +844,16 @@ const std::map<std::string_view, ReadBlock>& get_block_readers()
 		{"NiControllerSequence", read_sequence},
 		{"NiKeyframeController", read_keyframe_controller},
 		{"NiKeyframeData", read_keyframes},
+		{"NiTransformData", read_keyframes},
+		{"NiStringPalette", [](BlockReader& reader, Block& block)
+			{
+				block.text = reader.read_text();
+				reader.read_u32();
+			}},
+		{"NiTransformInterpolator", read_interpolator},
+		{"NiBSplineCompTransformInterpolator", read_spline_interpolator},
+		{"NiBSplineData", read_spline_points},
+		{"NiBSplineBasisData", [](BlockReader& reader, Block& block) { block.count = reader.read_u32(); }},
 		{"NiAlphaController", skip_controller(4)},
 		{"NiVisController", skip_controller(4)},
 		{"NiMaterialColorController", [](BlockReader& reader, Block&) { reader.skip(reader.get_version() >= version_10_1 ? 32 : 30); }},
@@ -739,6 +906,69 @@ struct File
 	}
 };
 
+// What the third game adds to the drawing isn't read.
+bool is_needed(std::string_view type)
+{
+	static constexpr std::array<std::string_view, 22> types{"NiNode", "NiBillboardNode", "NiTriShape", "NiTriStrips", "NiTriShapeData", "NiTriStripsData", "NiSkinInstance", "NiSkinData", "NiTexturingProperty", "NiSourceTexture", "NiPixelData", "NiAlphaProperty", "NiStringExtraData",
+		"NiTextKeyExtraData", "NiControllerSequence", "NiKeyframeData", "NiTransformData", "NiTransformInterpolator", "NiBSplineCompTransformInterpolator", "NiBSplineData", "NiBSplineBasisData", "NiStringPalette"};
+	return std::ranges::contains(types, type);
+}
+
+// from the version on
+File read_sized_blocks(std::span<const std::byte> data, uint32_t version)
+{
+	BlockReader reader(data, version_10_1);
+	reader.read_u32();
+	if (reader.read_u8() != 1) throw FormatError("The NIF file has its bytes in the other order");
+	// of the studio's own format
+	reader.read_u32();
+	File file;
+	file.blocks.resize(reader.read_count(sizeof(uint16_t) + sizeof(uint32_t)));
+	std::vector<std::string_view> types;
+	const uint32_t type_count = reader.read_u16();
+	for (uint32_t i = 0; i < type_count; i++)
+	{
+		const std::string name = reader.read_text();
+		const auto it = get_block_readers().find(name);
+		types.push_back(it == get_block_readers().end() ? "" : it->first);
+		if (version < version_20_2_7 && !is_needed(types.back())) throw FormatError(std::format("The NIF file has the unknown kind of block \"{}\"", name));
+	}
+	for (Block& block : file.blocks)
+	{
+		const uint32_t type = reader.read_u16() & 0x7fff;
+		if (type >= types.size()) throw FormatError("The NIF file has a block of a kind that isn't listed");
+		block.type = types[type];
+	}
+	if (version < version_20_2_7)
+	{
+		reader.skip(std::size_t(reader.read_u32()) * sizeof(uint32_t));
+		BlockReader block_reader(reader.read_bytes(reader.get_remaining()), version);
+		for (Block& block : file.blocks) get_block_readers().at(block.type)(block_reader, block);
+		file.roots = block_reader.read_links();
+		if (block_reader.get_remaining() != 0) throw FormatError(std::format("The NIF file is followed by {} unknown bytes", block_reader.get_remaining()));
+		return file;
+	}
+	std::vector<uint32_t> byte_sizes(file.blocks.size());
+	for (uint32_t& byte_size : byte_sizes) byte_size = reader.read_u32();
+	std::vector<std::string> texts(reader.read_count(sizeof(uint32_t)));
+	// the longest one
+	reader.read_u32();
+	for (std::string& text : texts) text = reader.read_text();
+	reader.skip(std::size_t(reader.read_u32()) * sizeof(uint32_t));
+	for (std::size_t i = 0; i < file.blocks.size(); i++)
+	{
+		const std::span<const std::byte> bytes = reader.read_bytes(byte_sizes[i]);
+		Block& block = file.blocks[i];
+		if (!is_needed(block.type)) continue;
+		BlockReader block_reader(bytes, version, texts);
+		get_block_readers().at(block.type)(block_reader, block);
+		if (block_reader.get_remaining() != 0) throw FormatError(std::format("The NIF file has a {} that ends with {} unknown bytes", block.type, block_reader.get_remaining()));
+	}
+	file.roots = reader.read_links();
+	if (reader.get_remaining() != 0) throw FormatError(std::format("The NIF file is followed by {} unknown bytes", reader.get_remaining()));
+	return file;
+}
+
 File read_file(std::span<const std::byte> data)
 {
 	const std::span<const std::byte> start = data.first(std::min(data.size(), max_version_text_byte_size));
@@ -747,6 +977,7 @@ File read_file(std::span<const std::byte> data)
 	if (line_end == start.end() || !version_text.contains("File Format, Version ")) throw FormatError("The data is not a NIF file");
 	data = data.subspan(version_text.size() + 1);
 	const uint32_t version = ByteReader(data).read_u32();
+	if (version == version_20_0_4 || version == version_20_2_7 || version == version_20_2_8) return read_sized_blocks(data, version);
 	if (version != version_10_0_1 && version != version_10_1 && version != version_10_2) throw FormatError(std::format("The NIF file has the unknown version {:#x}", version));
 
 	BlockReader reader(data, version);
@@ -891,6 +1122,87 @@ private:
 	}
 };
 
+// A curve of the third degree through its first and last point, whose others are evenly spread.
+template<std::size_t count>
+std::array<float, count> evaluate_spline(std::span<const int16_t> points, const Block::Curve& curve, uint32_t point_count, float position)
+{
+	constexpr int degree = 3;
+	const int last_span = int(point_count) - degree - 1;
+	const float place = std::clamp(position, 0.0f, 1.0f) * float(last_span + 1);
+	const int span = std::min(int(place), last_span);
+	const auto get_knot = [&](int i) { return float(std::clamp(i - degree, 0, last_span + 1)); };
+	std::array<std::array<float, count>, degree + 1> values;
+	for (int i = 0; i <= degree; i++)
+	{
+		for (std::size_t j = 0; j < count; j++) values[std::size_t(i)][j] = curve.middle + curve.half_range * float(points[std::size_t(span + i) * count + j]) / 32767.0f;
+	}
+	for (int step = 1; step <= degree; step++)
+	{
+		for (int i = degree; i >= step; i--)
+		{
+			const float start = get_knot(span + i);
+			const float end = get_knot(span + i + degree + 1 - step);
+			const float part = end > start ? (place - start) / (end - start) : 0.0f;
+			for (std::size_t j = 0; j < count; j++) values[std::size_t(i)][j] = std::lerp(values[std::size_t(i) - 1][j], values[std::size_t(i)][j], part);
+		}
+	}
+	return values[degree];
+}
+
+// becomes many straight lines
+template<std::size_t count>
+std::vector<NifTrack::Key<std::array<float, count>>> read_spline(const File& file, const Block& interpolator, const Block::Curve& curve)
+{
+	std::vector<NifTrack::Key<std::array<float, count>>> keys;
+	const Block* const data = file.find(interpolator.data, "NiBSplineData");
+	const Block* const basis = file.find(interpolator.point_count, "NiBSplineBasisData");
+	if (curve.first == no_points || !data || !basis) return keys;
+	if (basis->count < 4 || curve.first > data->points.size() || (data->points.size() - curve.first) / count < basis->count) throw FormatError("The animation has a curve with too few points");
+	const float length = interpolator.end - interpolator.start;
+	if (!(length >= 0.0f && length <= max_spline_seconds)) throw FormatError(std::format("The animation has a curve that takes {} seconds", length));
+	const uint32_t step_count = std::max(uint32_t(std::lround(length / curve_step)), 1u);
+	for (uint32_t step = 0; step <= step_count; step++)
+	{
+		const float position = float(step) / float(step_count);
+		keys.push_back({interpolator.start + position * length, evaluate_spline<count>(std::span(data->points).subspan(curve.first), curve, basis->count, position)});
+	}
+	return keys;
+}
+
+// how a sequence of the third game moves a node; none if it changes something else
+std::optional<NifTrack> make_track(const File& file, const Block* interpolator)
+{
+	if (!interpolator) return std::nullopt;
+	NifTrack track = interpolator->track;
+	if (interpolator->type == "NiTransformInterpolator")
+	{
+		const Block* const keyframes = file.find(interpolator->data);
+		if (!keyframes) return track;
+		if (!keyframes->track.rotations.empty()) track.rotations = keyframes->track.rotations;
+		if (!keyframes->track.translations.empty()) track.translations = keyframes->track.translations;
+		if (!keyframes->track.scales.empty()) track.scales = keyframes->track.scales;
+		return track;
+	}
+	if (interpolator->type != "NiBSplineCompTransformInterpolator") return std::nullopt;
+	if (auto keys = read_spline<3>(file, *interpolator, interpolator->translations); !keys.empty()) track.translations = std::move(keys);
+	if (auto keys = read_spline<4>(file, *interpolator, interpolator->rotations); !keys.empty())
+	{
+		for (auto& [time, rotation] : keys)
+		{
+			const float length = std::sqrt(rotation[0] * rotation[0] + rotation[1] * rotation[1] + rotation[2] * rotation[2] + rotation[3] * rotation[3]);
+			if (length < 1e-6f) rotation = {1.0f, 0.0f, 0.0f, 0.0f};
+			else for (float& value : rotation) value /= length;
+		}
+		track.rotations = std::move(keys);
+	}
+	if (const auto keys = read_spline<1>(file, *interpolator, interpolator->scales); !keys.empty())
+	{
+		track.scales.clear();
+		for (const auto& key : keys) track.scales.push_back({key.time, key.value[0]});
+	}
+	return track;
+}
+
 StoredImage read_image(std::span<const std::byte> data)
 {
 	File file = read_file(data);
@@ -920,6 +1232,18 @@ std::vector<NifAnimation> read_nif_animations(std::span<const std::byte> data)
 		for (const Block::ControlledNode& node : sequence->controlled_nodes)
 		{
 			const Block* const controller = file.find(node.controller);
+			if (std::optional<NifTrack> moved = make_track(file, controller))
+			{
+				moved->node_name = node.name;
+				if (const Block* const palette = file.find(node.palette, "NiStringPalette"))
+				{
+					if (node.place >= palette->text.size()) throw FormatError("The animation has a name that starts after the end of all names");
+					// each ends with a zero
+					moved->node_name = palette->text.substr(node.place, palette->text.find('\0', node.place) - node.place);
+				}
+				animation.tracks.push_back(std::move(*moved));
+				continue;
+			}
 			// others change colors or hide something
 			if (!controller || controller->type != "NiKeyframeController") continue;
 			const Block* const keyframes = file.find(controller->data, "NiKeyframeData");
@@ -929,6 +1253,11 @@ std::vector<NifAnimation> read_nif_animations(std::span<const std::byte> data)
 			for (const auto& key : track.rotations) animation.end = std::max(animation.end, key.time);
 			for (const auto& key : track.translations) animation.end = std::max(animation.end, key.time);
 			for (const auto& key : track.scales) animation.end = std::max(animation.end, key.time);
+		}
+		if (sequence->end > sequence->start)
+		{
+			animation.start = sequence->start;
+			animation.end = sequence->end;
 		}
 		for (const NifAnimation::Event& event : animation.events)
 		{

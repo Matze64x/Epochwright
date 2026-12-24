@@ -34,6 +34,8 @@ add_library(formats STATIC
 	dcl.hpp
 	ddf.cpp
 	ddf.hpp
+	xml.cpp
+	xml.hpp
 	effect_tables.cpp
 	effect_tables.hpp
 	error.hpp

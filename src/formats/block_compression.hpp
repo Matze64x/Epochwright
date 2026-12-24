@@ -8,13 +8,15 @@
 
 namespace formats
 {
-// both store four by four pixels in a block
+// all store four by four pixels in a block
 enum class BlockCompression : uint8_t
 {
 	// eight bytes, of which some may be transparent
 	Dxt1,
 	// sixteen bytes, with four bits of alpha per pixel
-	Dxt3
+	Dxt3,
+	// sixteen bytes, with alphas between two values
+	Dxt5
 };
 
 std::size_t get_block_byte_size(BlockCompression compression);

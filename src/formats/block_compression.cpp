@@ -22,6 +22,15 @@ Color unpack_color(uint32_t color)
 	return {red << 3 | red >> 2, green << 2 | green >> 4, blue << 3 | blue >> 2, 255};
 }
 
+// between the first two; or only up to the sixth, with nothing and all as the others
+std::array<uint32_t, 8> make_alphas(uint32_t first, uint32_t second)
+{
+	std::array<uint32_t, 8> alphas{first, second, 0, 0, 0, 0, 0, 255};
+	const uint32_t step_count = first > second ? 7 : 5;
+	for (uint32_t i = 1; i < step_count; i++) alphas[i + 1] = (first * (step_count - i) + second * i) / step_count;
+	return alphas;
+}
+
 Color mix(const Color& a, uint32_t weight_a, const Color& b, uint32_t weight_b)
 {
 	Color mixed;
@@ -50,15 +59,16 @@ PixelImage unpack_blocks(std::span<const std::byte> blocks, uint32_t width, uint
 		for (uint32_t left = 0; left < width; left += block_size)
 		{
 			uint64_t alphas = 0;
-			if (compression == BlockCompression::Dxt3)
+			if (compression != BlockCompression::Dxt1)
 			{
 				alphas = reader.read_u32();
 				alphas |= uint64_t(reader.read_u32()) << 32;
 			}
+			const std::array<uint32_t, 8> steps = make_alphas(uint32_t(alphas & 255), uint32_t((alphas >> 8) & 255));
 			const uint32_t first = reader.read_u16();
 			const uint32_t second = reader.read_u16();
 			std::array<Color, 4> colors{unpack_color(first), unpack_color(second)};
-			const bool has_four_colors = compression == BlockCompression::Dxt3 || first > second;
+			const bool has_four_colors = compression != BlockCompression::Dxt1 || first > second;
 			colors[2] = has_four_colors ? mix(colors[0], 2, colors[1], 1) : mix(colors[0], 1, colors[1], 1);
 			// otherwise it stays black and transparent
 			if (has_four_colors) colors[3] = mix(colors[0], 1, colors[1], 2);
@@ -70,6 +80,7 @@ PixelImage unpack_blocks(std::span<const std::byte> blocks, uint32_t width, uint
 				if (x >= width || y >= height) continue;
 				Color color = colors[(indices >> (2 * i)) & 3];
 				if (compression == BlockCompression::Dxt3) color[3] = uint32_t((alphas >> (4 * i)) & 15) * 17;
+				if (compression == BlockCompression::Dxt5) color[3] = steps[(alphas >> (16 + 3 * i)) & 7];
 				if (color[3] != 255) image.has_alpha = true;
 				std::ranges::transform(color, image.pixels.begin() + std::ptrdiff_t((std::size_t(y) * width + x) * 4), [](uint32_t value) { return std::byte(value); });
 			}

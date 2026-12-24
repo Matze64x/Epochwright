@@ -14,6 +14,8 @@ namespace
 {
 constexpr uint32_t max_depth = 64;
 constexpr std::string_view symbols = "{}[]()=|";
+// some tables of the third game start with it
+constexpr std::string_view byte_order_mark = "\xef\xbb\xbf";
 
 struct Token
 {
@@ -32,7 +34,7 @@ struct Token
 class Reader
 {
 public:
-	explicit Reader(std::string_view text) : text(text) { next = read_token(); }
+	explicit Reader(std::string_view text) : text(text.substr(text.starts_with(byte_order_mark) ? byte_order_mark.size() : 0)) { next = read_token(); }
 
 	std::vector<DdfObject> read()
 	{
@@ -91,6 +93,11 @@ private:
 			return Token{Token::Kind::Text, text.substr(start + 1, end - start - 1)};
 		}
 		while (position < text.size() && !symbols.contains(text[position]) && !std::string_view(" \t\r\n,;\"").contains(text[position]) && !text.substr(position).starts_with("//") && !text.substr(position).starts_with("/*")) position++;
+		// a few negative numbers have a space after the sign
+		if (text.substr(start, position - start) == "-" && position < text.size() && text[position] == ' ')
+		{
+			position = std::min(text.find_first_not_of("0123456789.", position + 1), text.size());
+		}
 		return Token{Token::Kind::Word, text.substr(start, position - start)};
 	}
 

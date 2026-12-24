@@ -25,6 +25,8 @@ Claude commits here on its own: one self-contained, working change per commit. P
 
 - `src/formats`: parsers for the game's files, without other engine dependencies. Bad data throws `FormatError`, nothing else.
   What a file format looks like is documented in `docs/formats/`.
+- `src/script`: runs the missions of Empire Earth II, which are libraries of 32-bit x86 code in the user's copy: `Machine` interprets the code, which only sees its own memory,
+  `Program` has their variables, rules and actions, and `functions.hpp` is the table of what they can ask of the game (`Host`). Nothing of the missions goes into git.
 - `src/sim`: the state of a game and its rules, without any dependencies. Fixed tick of 20 per second, fixed-point numbers, and
   every order is a command, so that a replay gives the same state on every machine. `statistics.cpp` counts what everybody does, which `statistics_window` shows after a game. `flight.cpp` is how planes move, which live in
   hangars; helicopters move like units on land. `gates.cpp` has the doors and locks of gates. `orders.cpp` has what units do one after another (`Entity::orders`, whose first one is the current order once

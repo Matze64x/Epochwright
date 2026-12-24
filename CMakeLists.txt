@@ -72,6 +72,7 @@ else()
 endif()
 
 add_subdirectory(src/formats)
+add_subdirectory(src/script)
 add_subdirectory(src/sim)
 add_subdirectory(src/ai)
 add_subdirectory(src/music)

@@ -48,6 +48,8 @@ add_library(formats STATIC
 	inflate.hpp
 	jpeg.cpp
 	jpeg.hpp
+	library_image.cpp
+	library_image.hpp
 	music.cpp
 	music.hpp
 	nif.cpp

@@ -25,6 +25,7 @@ add_executable(formats_tests
 	formats/jpeg_tests.cpp
 	formats/implode.cpp
 	formats/implode.hpp
+	formats/library_image_tests.cpp
 	formats/music_files.cpp
 	formats/music_files.hpp
 	formats/music_tests.cpp
@@ -103,3 +104,9 @@ add_executable(net_tests
 )
 target_link_libraries(net_tests PRIVATE net engine_options Catch2::Catch2WithMain)
 catch_discover_tests(net_tests)
+
+add_executable(script_tests
+	script/machine_tests.cpp
+)
+target_link_libraries(script_tests PRIVATE script engine_options Catch2::Catch2WithMain)
+catch_discover_tests(script_tests)

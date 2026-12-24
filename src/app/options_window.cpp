@@ -67,7 +67,7 @@ void OptionsWindow::draw()
 {
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	const ImVec2 size(860.0f * scale, (ui.shows_expansion_title() ? 845.0f : 780.0f) * scale);
+	const ImVec2 size(860.0f * scale, (has_expansion ? 845.0f : 780.0f) * scale);
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y / 2.0f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
 	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(25, 18, 10, 240));
@@ -78,7 +78,7 @@ void OptionsWindow::draw()
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f * scale, 11.0f * scale));
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f * scale, 16.0f * scale));
 	ImGui::Begin("options", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-	ImGui::PushFont(ui.get_title_font());
+	ImGui::PushFont(fonts.get_title());
 	ImGui::SetCursorPos(ImVec2(margin * scale, 26.0f * scale));
 	ImGui::TextUnformatted(shows_keys ? "Keys" : "Options");
 	ImGui::PopFont();
@@ -95,7 +95,7 @@ void OptionsWindow::draw_main_page(ImVec2 size)
 
 	const float field_x = 330.0f * scale;
 	const float field_width = size.x - field_x - margin * scale;
-	ImGui::PushFont(ui.get_text_font());
+	ImGui::PushFont(fonts.get_text());
 	ImGui::SetCursorPosY(100.0f * scale);
 	ImGui::BeginDisabled(trial.has_value());
 	draw_graphics(field_x, field_width);
@@ -106,15 +106,15 @@ void OptionsWindow::draw_main_page(ImVec2 size)
 	else
 	{
 		const ImVec2 button(360.0f * scale, 84.0f * scale);
-		ImGui::PushFont(ui.get_title_font());
+		ImGui::PushFont(fonts.get_title());
 		ImGui::SetCursorPos(ImVec2(margin * scale, size.y - button.y - 30.0f * scale));
-		if (ui.draw_button("Keys", button))
+		if (Ui::draw_framed_button("Keys", button, true, button_frame))
 		{
 			shows_keys = true;
 			key_message.clear();
 		}
 		ImGui::SetCursorPos(ImVec2(size.x - button.x - margin * scale, size.y - button.y - 30.0f * scale));
-		if (ui.draw_button("Done", button)) close();
+		if (Ui::draw_framed_button("Done", button, true, button_frame)) close();
 		ImGui::PopFont();
 	}
 }
@@ -150,7 +150,7 @@ void OptionsWindow::draw_keys(ImVec2 size)
 	const ImVec2 button(360.0f * scale, 84.0f * scale);
 	const float bottom = size.y - button.y - 30.0f * scale;
 	const float key_width = 200.0f * scale;
-	ImGui::PushFont(ui.get_text_font());
+	ImGui::PushFont(fonts.get_text());
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f * scale, 6.0f * scale));
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * scale, 6.0f * scale));
 	ImGui::SetCursorPos(ImVec2(margin * scale, 90.0f * scale));
@@ -202,17 +202,17 @@ void OptionsWindow::draw_keys(ImVec2 size)
 	if (key_message.empty()) ImGui::TextDisabled("Click on a key to change it, right-click to remove it.");
 	else ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", key_message.c_str());
 	ImGui::PopFont();
-	ImGui::PushFont(ui.get_title_font());
+	ImGui::PushFont(fonts.get_title());
 	// not where the button for this page was, so that a double click doesn't lose anything
 	ImGui::SetCursorPos(ImVec2(size.x - button.x - margin * scale, bottom));
-	if (ui.draw_button("Usual keys", button))
+	if (Ui::draw_framed_button("Usual keys", button, true, button_frame))
 	{
 		stop_choosing_key();
 		key_message.clear();
 		keys.reset();
 	}
 	ImGui::SetCursorPos(ImVec2(margin * scale, bottom));
-	if (ui.draw_button("Back", button)) go_back();
+	if (Ui::draw_framed_button("Back", button, true, button_frame)) go_back();
 	ImGui::PopFont();
 }
 
@@ -271,17 +271,17 @@ void OptionsWindow::draw_graphics(float field_x, float field_width)
 
 void OptionsWindow::draw_sound(float field_x, float field_width)
 {
-	const auto draw_volume = [&](const char* label, auto& player)
+	const auto draw_volume = [&](const char* label, float& volume)
 	{
 		draw_label(label, field_x, field_width);
-		float volume = player.get_volume() * 100.0f;
-		if (ImGui::SliderFloat((std::string("##") + label).c_str(), &volume, 0.0f, 100.0f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) player.set_volume(volume / 100.0f);
+		float percentage = volume * 100.0f;
+		if (ImGui::SliderFloat((std::string("##") + label).c_str(), &percentage, 0.0f, 100.0f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) volume = percentage / 100.0f;
 	};
-	draw_volume("Sound", sound_player);
-	draw_volume("Music", music_box);
-	if (!ui.shows_expansion_title()) return;
-	std::size_t title = *ui.shows_expansion_title() ? 1 : 0;
-	if (draw_choice("Main menu", title, {"Empire Earth", "The Art of Conquest"}, field_x, field_width)) ui.show_expansion_title(title == 1);
+	draw_volume("Sound", preferences.sound_volume);
+	draw_volume("Music", preferences.music_volume);
+	if (!has_expansion) return;
+	std::size_t title = preferences.shows_expansion_title ? 1 : 0;
+	if (draw_choice("Main menu", title, {"Empire Earth", "The Art of Conquest"}, field_x, field_width)) preferences.shows_expansion_title = title == 1;
 }
 
 void OptionsWindow::draw_trial(ImVec2 size)
@@ -291,15 +291,15 @@ void OptionsWindow::draw_trial(ImVec2 size)
 	const std::string text = std::format("Keep this resolution? Otherwise, the old one comes back in {} seconds.", std::max(int(std::ceil(seconds)), 0));
 	const ImVec2 button(360.0f * scale, 84.0f * scale);
 	const float y = size.y - button.y - 30.0f * scale;
-	ImGui::PushFont(ui.get_text_font());
+	ImGui::PushFont(fonts.get_text());
 	ImGui::SetCursorPos(ImVec2(margin * scale, y - 44.0f * scale));
 	ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.6f, 1.0f), "%s", text.c_str());
 	ImGui::PopFont();
-	ImGui::PushFont(ui.get_title_font());
+	ImGui::PushFont(fonts.get_title());
 	ImGui::SetCursorPos(ImVec2(margin * scale, y));
-	const bool is_rejected = ui.draw_button("Go back", button) || seconds <= 0.0;
+	const bool is_rejected = Ui::draw_framed_button("Go back", button, true, button_frame) || seconds <= 0.0;
 	ImGui::SetCursorPos(ImVec2(size.x - button.x - margin * scale, y));
-	const bool is_accepted = ui.draw_button("Keep it", button);
+	const bool is_accepted = Ui::draw_framed_button("Keep it", button, true, button_frame);
 	ImGui::PopFont();
 	if (is_rejected) display.apply(trial->old_settings);
 	if (is_rejected || is_accepted) trial.reset();

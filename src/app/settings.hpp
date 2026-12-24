@@ -42,19 +42,27 @@ struct GraphicsSettings
 	bool operator==(const GraphicsSettings&) const = default;
 };
 
+// What the player changes while the program runs, apart from graphics and keys.
+struct Preferences
+{
+	// from 0 to 1
+	float sound_volume = 0.7f;
+	float music_volume = 0.6f;
+	// whether the first game's main menu looks like that of the expansion, if there is one
+	bool shows_expansion_title = true;
+
+	bool operator==(const Preferences&) const = default;
+};
+
 // What the program remembers for the user, in a text file with a "name=value" per line.
 struct Settings
 {
 	std::optional<std::filesystem::path> game_directory;
 	// of Empire Earth II
 	std::optional<std::filesystem::path> second_game_directory;
-	// from 0 to 1
-	float sound_volume = 0.7f;
-	float music_volume = 0.6f;
+	Preferences preferences;
 	// whether an installed program looks for newer versions and installs them
 	bool updates_automatically = true;
-	// whether the main menu looks like that of the expansion, if there is one
-	bool shows_expansion_title = true;
 	// in multiplayer games: what others see, and where the last game was
 	std::string player_name = "Player";
 	std::string host_address;

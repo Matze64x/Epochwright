@@ -32,7 +32,6 @@ public:
 	// what is played fades out if it changes
 	void set_in_game(bool is_in_game);
 	// from 0 to 1
-	float get_volume() const { return volume; }
 	void set_volume(float new_volume);
 
 private:

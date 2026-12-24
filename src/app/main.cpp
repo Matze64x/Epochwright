@@ -33,7 +33,6 @@
 #include "app/key_bindings.hpp"
 #include "app/main_menu.hpp"
 #include "app/match.hpp"
-#include "app/game_chooser.hpp"
 #include "app/model_browser.hpp"
 #include "app/model_viewer.hpp"
 #include "app/second_game.hpp"
@@ -48,6 +47,7 @@
 #include "app/settings.hpp"
 #include "app/setup_screen.hpp"
 #include "app/sound_player.hpp"
+#include "app/start_menu.hpp"
 #include "app/ui.hpp"
 #include "app/updates.hpp"
 #include "render/renderer.hpp"
@@ -340,10 +340,7 @@ struct Continuation
 
 struct PlayResult
 {
-	// whether the player wants to choose another installation of the game
-	bool wants_other_game = false;
-	// or another part of the series
-	bool wants_game_choice = false;
+	bool wants_start_menu = false;
 	std::optional<Continuation> continuation;
 };
 
@@ -358,15 +355,28 @@ std::optional<std::string> find_next_mission(const std::vector<app::Campaign>& c
 	return std::nullopt;
 }
 
+// what the player has changed since they were loaded
+void take_settings(app::Settings& settings, const app::Options& options, const app::Display& display, const app::KeyBindings& keys, const app::Preferences& preferences, const app::Updates* updates)
+{
+	const app::Preferences old_preferences = settings.preferences;
+	settings.preferences = preferences;
+	if (options.is_muted)
+	{
+		settings.preferences.sound_volume = old_preferences.sound_volume;
+		settings.preferences.music_volume = old_preferences.music_volume;
+	}
+	if (uses_graphics_settings(options)) settings.graphics = display.get_settings();
+	if (uses_own_keys(options)) settings.keys = keys.get_map();
+	if (updates) settings.updates_automatically = updates->is_automatic();
+}
+
 // the menu and the games that are started from it, or what the options tell
-PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, const app::UiFonts& fonts, Shell& shell, app::Updates* updates, std::unique_ptr<app::NetGame>& net_game, bool is_first, const Continuation& continuation)
+PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, app::Preferences& preferences, const app::UiFonts& fonts, Shell& shell, const app::Updates* updates, std::unique_ptr<app::NetGame>& net_game, bool is_first, const Continuation& continuation)
 {
 	app::Ui ui(data, renderer, fonts, keys);
 	const app::Settings settings = app::load_settings(get_settings_path(options));
 	app::SoundPlayer sound_player(data);
-	sound_player.set_volume(options.is_muted ? 0.0f : settings.sound_volume);
-	app::MusicBox music_box(data, options.is_muted ? 0.0f : settings.music_volume);
-	app::OptionsWindow options_window(ui, display, sound_player, music_box, keys);
+	app::MusicBox music_box(data, options.is_muted ? 0.0f : preferences.music_volume);
 
 	const std::filesystem::path save_directory = get_save_directory(options);
 	const std::vector<app::Campaign> campaigns = app::find_campaigns(data.game_directory, app::find_expansion(data.game_directory));
@@ -412,10 +422,18 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		}
 	}
 	const bool has_expansion = expansion.has_value();
-	if (has_expansion) ui.show_expansion_title(settings.shows_expansion_title);
+	app::OptionsWindow options_window(fonts, display, keys, preferences, has_expansion);
+	options_window.set_button_frame(ui.find_button_frame());
+	const auto apply_preferences = [&]
+	{
+		sound_player.set_volume(options.is_muted ? 0.0f : preferences.sound_volume);
+		music_box.set_volume(options.is_muted ? 0.0f : preferences.music_volume);
+		if (has_expansion) ui.show_expansion_title(preferences.shows_expansion_title);
+	};
+	apply_preferences();
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, sound_player, net_game, identity, rules, campaigns, progress, second_maps, save_directory, skirmish_settings, updates, has_expansion);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, sound_player, net_game, identity, rules, campaigns, progress, second_maps, save_directory, skirmish_settings, has_expansion);
 		menu = new_menu.get();
 		game_view = nullptr;
 		viewer = std::move(new_menu);
@@ -457,6 +475,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	while (shell.show(*viewer))
 	{
 		if (net_game) net_game->update();
+		apply_preferences();
 		music_box.set_in_game(!menu);
 		music_box.update();
 		if (game_view && game_view->take_victory()) progress.add(game_view->get_match_name());
@@ -465,8 +484,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 			const std::string last_match = game_view ? game_view->get_match_name() : std::string();
 			const std::optional<app::GameView::Continuation> next = game_view ? game_view->take_continuation() : std::nullopt;
 			keep_game();
-			result.wants_other_game = menu && menu->wants_other_game();
-			result.wants_game_choice = menu && menu->wants_game_choice();
+			result.wants_start_menu = menu && menu->wants_start_menu();
 			if (menu || !starts_with_menu) break;
 			show_menu();
 			// the view used it until now
@@ -551,18 +569,10 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	// a resolution that is only tried out isn't kept
 	options_window.close();
 	app::Settings new_settings = settings;
-	if (!options.is_muted)
-	{
-		new_settings.sound_volume = sound_player.get_volume();
-		new_settings.music_volume = music_box.get_volume();
-	}
+	take_settings(new_settings, options, display, keys, preferences, updates);
 	new_settings.player_name = identity.name;
 	if (!options.host_address) new_settings.host_address = identity.host_address;
-	if (uses_graphics_settings(options)) new_settings.graphics = display.get_settings();
-	if (uses_own_keys(options)) new_settings.keys = keys.get_map();
 	new_settings.formation = ui.get_formation();
-	new_settings.shows_expansion_title = ui.shows_expansion_title().value_or(settings.shows_expansion_title);
-	if (updates) new_settings.updates_automatically = updates->is_automatic();
 	if (new_settings != settings) save_settings(new_settings, options);
 	return result;
 }
@@ -601,32 +611,41 @@ void show_second_game(const std::filesystem::path& directory, const app::Options
 	}
 }
 
-// Lets the player choose between the games, and asks where the second one is if it is needed. None to quit. The message is what went wrong before.
-std::optional<app::Game> choose_game(const app::Options& options, const std::optional<std::filesystem::path>& first_directory, std::optional<std::filesystem::path>& second_directory, const app::UiFonts& fonts, Shell& shell, std::string message)
+// Shows the start menu until a game is chosen that has a folder, and asks for that if needed. None to quit. The message is what went wrong before.
+std::optional<app::Game> choose_game(const app::Options& options, std::optional<std::filesystem::path>& first_directory, std::optional<std::filesystem::path>& second_directory, app::Display& display, app::KeyBindings& keys, app::Preferences& preferences, const app::UiFonts& fonts, Shell& shell, app::Updates* updates, std::string message)
 {
-	while (true)
+	std::optional<app::Game> game;
+	bool has_ended = false;
+	while (!game && !has_ended)
 	{
-		app::GameChooser chooser(fonts, first_directory.has_value(), first_directory && app::find_expansion(*first_directory), second_directory.has_value(), std::exchange(message, {}));
-		while (!chooser.is_done())
+		const bool has_expansion = first_directory && app::find_expansion(*first_directory);
+		app::OptionsWindow options_window(fonts, display, keys, preferences, has_expansion);
+		app::StartMenu menu(fonts, options_window, updates, {.first = first_directory, .has_expansion = has_expansion, .second = second_directory}, std::exchange(message, {}));
+		while (!menu.is_done() && !has_ended) has_ended = !shell.show(menu);
+		options_window.close();
+		const std::optional<app::StartMenu::Choice> choice = menu.get_result();
+		if (!choice) break;
+		if (!choice->changes_folder)
 		{
-			if (!shell.show(chooser)) return std::nullopt;
+			game = choice->game;
+			break;
 		}
-		if (!chooser.get_result() || *chooser.get_result() == app::Game::First) return chooser.get_result();
-		if (!second_directory)
-		{
-			app::SetupScreen setup(fonts, app::Game::Second, std::nullopt, "");
-			while (!setup.is_done())
-			{
-				if (!shell.show(setup)) return std::nullopt;
-			}
-			if (!setup.get_result()) continue;
-			second_directory = setup.get_result();
-			app::Settings settings = app::load_settings(get_settings_path(options));
-			settings.second_game_directory = second_directory;
-			save_settings(settings, options);
-		}
-		return app::Game::Second;
+		std::optional<std::filesystem::path>& directory = choice->game == app::Game::First ? first_directory : second_directory;
+		app::SetupScreen setup(fonts, choice->game, directory, "");
+		while (!setup.is_done() && !has_ended) has_ended = !shell.show(setup);
+		if (!setup.get_result()) continue;
+		// somebody who has looked for a game that wasn't there wants to play it
+		if (!directory) game = choice->game;
+		directory = setup.get_result();
+		app::Settings settings = app::load_settings(get_settings_path(options));
+		(choice->game == app::Game::First ? settings.game_directory : settings.second_game_directory) = directory;
+		save_settings(settings, options);
 	}
+	const app::Settings settings = app::load_settings(get_settings_path(options));
+	app::Settings new_settings = settings;
+	take_settings(new_settings, options, display, keys, preferences, updates);
+	if (new_settings != settings) save_settings(new_settings, options);
+	return game;
 }
 
 void run(const app::Options& options, app::Updates* updates)
@@ -636,6 +655,7 @@ void run(const app::Options& options, app::Updates* updates)
 	const std::unique_ptr<render::Renderer> renderer = make_renderer(options, graphics);
 	app::Display display(*renderer, graphics);
 	app::KeyBindings keys(uses_own_keys(options) ? app::load_settings(get_settings_path(options)).keys : app::get_usual_keys());
+	app::Preferences preferences = app::load_settings(get_settings_path(options)).preferences;
 	Shell shell(options, *renderer, display, keys);
 	const app::UiFonts fonts = app::UiFonts::load();
 
@@ -662,38 +682,20 @@ void run(const app::Options& options, app::Updates* updates)
 	// from when the player hosts or joins one until it ends, whichever version is loaded
 	std::unique_ptr<app::NetGame> net_game;
 	std::optional<std::filesystem::path> second_directory = options.second_game_directory ? options.second_game_directory : find_second_game(options);
-	// with a single game, there is nothing to choose
+	// scripts and those who join a game go to the main menu of the first game
 	const bool is_for_player = can_ask && !options.input_path && !options.frame_limit && !options.host_address;
-	bool chooses = options.chooses_game || (is_for_player && second_directory);
+	bool chooses = options.chooses_game || is_for_player || (can_ask && !directory);
 	bool is_first = true;
 	Continuation continuation{.version = options.second_game_directory ? formats::GameVersion::Second : app::get_version(options.map_name)};
-	bool asks = !directory && continuation.version != formats::GameVersion::Second;
-	// about the second game, for the choice between them
-	std::string second_message;
 	while (true)
 	{
 		if (std::exchange(chooses, false))
 		{
-			const std::optional<app::Game> game = choose_game(options, directory, second_directory, fonts, shell, std::exchange(second_message, {}));
+			const std::optional<app::Game> game = choose_game(options, directory, second_directory, display, keys, preferences, fonts, shell, updates, std::exchange(message, {}));
 			if (!game) return;
 			if (*game == app::Game::Second) continuation = Continuation{.version = formats::GameVersion::Second};
-			// the other one doesn't need it
-			asks = *game == app::Game::First && !directory;
 		}
 		const bool is_second = continuation.version == formats::GameVersion::Second;
-		bool is_new = false;
-		if (asks && !is_second)
-		{
-			app::SetupScreen setup(fonts, app::Game::First, directory, message);
-			while (!setup.is_done())
-			{
-				if (!shell.show(setup)) return;
-			}
-			is_new = setup.get_result().has_value();
-			if (is_new) directory = setup.get_result();
-			if (!directory) return;
-			message.clear();
-		}
 		LoadedGame loaded;
 		try
 		{
@@ -702,17 +704,7 @@ void run(const app::Options& options, app::Updates* updates)
 		}
 		catch (const std::exception& e)
 		{
-			if (is_second)
-			{
-				if (!can_ask) throw;
-				spdlog::error("Empire Earth II: {}", e.what());
-				second_message = std::string("This copy of Empire Earth II can't be read: ") + e.what();
-				second_directory.reset();
-				chooses = true;
-				continuation = Continuation();
-				continue;
-			}
-			if (continuation.version == formats::GameVersion::Expansion && options.map_name.empty())
+			if (!is_second && continuation.version == formats::GameVersion::Expansion && options.map_name.empty())
 			{
 				// the game itself may still be fine
 				spdlog::error("The Art of Conquest: {}", e.what());
@@ -721,28 +713,22 @@ void run(const app::Options& options, app::Updates* updates)
 				continue;
 			}
 			if (!can_ask) throw;
-			spdlog::error("{}: {}", directory->string(), e.what());
-			message = std::string("This copy of Empire Earth can't be read: ") + e.what();
-			directory.reset();
-			asks = true;
+			const char* const name = is_second ? "Empire Earth II" : "Empire Earth";
+			spdlog::error("{}: {}", name, e.what());
+			message = std::string("This copy of ") + name + " can't be read: " + e.what();
+			(is_second ? second_directory : directory).reset();
+			net_game.reset();
+			chooses = true;
+			continuation = Continuation();
 			continue;
 		}
 		spdlog::info("{} is in {}", is_second ? "Empire Earth II" : "Empire Earth", loaded.get_data().game_directory.string());
-		if (is_new)
-		{
-			app::Settings settings = app::load_settings(get_settings_path(options));
-			settings.game_directory = directory;
-			save_settings(settings, options);
-		}
-		PlayResult result = play(options, loaded.get_data(), loaded.get_rules(), *renderer, display, keys, fonts, shell, updates, net_game, std::exchange(is_first, false), continuation);
-		if (!result.wants_other_game && !result.wants_game_choice && !result.continuation) return;
+		PlayResult result = play(options, loaded.get_data(), loaded.get_rules(), *renderer, display, keys, preferences, fonts, shell, updates, net_game, std::exchange(is_first, false), continuation);
+		if (!result.wants_start_menu && !result.continuation) return;
 		renderer->clear_models();
 		renderer->remove_terrain();
 		renderer->clear_ui_textures();
-		asks = result.wants_other_game && !is_second;
-		chooses = result.wants_game_choice || (result.wants_other_game && is_second);
-		// the choice asks where it is
-		if (result.wants_other_game && is_second) second_directory.reset();
+		chooses = result.wants_start_menu;
 		continuation = result.continuation ? *std::move(result.continuation) : Continuation();
 	}
 }

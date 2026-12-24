@@ -9,6 +9,8 @@ add_executable(engine
 	cheat_window.hpp
 	diplomacy_window.cpp
 	diplomacy_window.hpp
+	start_menu.cpp
+	start_menu.hpp
 	statistics_window.cpp
 	statistics_window.hpp
 	civilizations.cpp
@@ -19,8 +21,6 @@ add_executable(engine
 	display.hpp
 	fog_of_war.cpp
 	fog_of_war.hpp
-	game_chooser.cpp
-	game_chooser.hpp
 	game_setup.cpp
 	game_setup.hpp
 	installation.cpp

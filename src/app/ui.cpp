@@ -268,7 +268,7 @@ void Ui::draw_background(const std::string& path)
 	}
 }
 
-bool Ui::draw_button(const char* label, ImVec2 size, bool is_enabled)
+bool Ui::draw_framed_button(const char* label, ImVec2 size, bool is_enabled, const std::optional<UiImage>& frame)
 {
 	const ImVec2 position = ImGui::GetCursorScreenPos();
 	ImGui::BeginDisabled(!is_enabled);
@@ -282,11 +282,12 @@ bool Ui::draw_button(const char* label, ImVec2 size, bool is_enabled)
 	const float inset = size.y * 0.12f;
 	list->AddRectFilled(ImVec2(position.x + inset, position.y + inset), ImVec2(end.x - inset, end.y - inset), is_hovered ? IM_COL32(95, 60, 25, 245) : IM_COL32(35, 26, 17, 235), rounding);
 	// two frames above each other, for the button and the pressed one
-	if (const std::optional<UiImage> frame = find_image("textures/eegenericbutton"))
+	if (frame)
 	{
 		const float first_y = is_active ? 0.336f : 0.0f;
 		list->AddImage(frame->texture, position, end, ImVec2(0.0f, first_y), ImVec2(1.0f, first_y + 0.31f), !is_enabled ? IM_COL32(125, 125, 125, 255) : is_hovered ? IM_COL32(255, 225, 150, 255) : white);
 	}
+	else list->AddRect(ImVec2(position.x + inset, position.y + inset), ImVec2(end.x - inset, end.y - inset), !is_enabled ? IM_COL32(80, 65, 45, 255) : is_hovered ? IM_COL32(255, 220, 140, 255) : IM_COL32(150, 115, 65, 255), rounding, 0, 2.0f * get_scale());
 	const std::string_view text = std::string_view(label).substr(0, std::string_view(label).find("##"));
 	const char* const text_end = text.data() + text.size();
 	// between the ornaments at both ends

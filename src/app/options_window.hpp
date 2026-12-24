@@ -6,18 +6,19 @@
 
 #include "app/display.hpp"
 #include "app/key_bindings.hpp"
-#include "app/music_box.hpp"
 #include "app/settings.hpp"
-#include "app/sound_player.hpp"
 #include "app/ui.hpp"
 
 namespace app
 {
-// The window with the player's settings. All of them apply at once.
+// The window with the player's settings, the same in the start menu and in every game. All of them apply at once.
 class OptionsWindow
 {
 public:
-	OptionsWindow(Ui& ui, Display& display, SoundPlayer& sound_player, MusicBox& music_box, KeyBindings& keys) : ui(ui), display(display), sound_player(sound_player), music_box(music_box), keys(keys) {}
+	// the preferences are applied by who plays sounds; the expansion's choice is only shown if it is there
+	OptionsWindow(const UiFonts& fonts, Display& display, KeyBindings& keys, Preferences& preferences, bool has_expansion) : fonts(fonts), display(display), keys(keys), preferences(preferences), has_expansion(has_expansion) {}
+	// buttons get the frame of a game
+	void set_button_frame(std::optional<UiImage> new_frame) { button_frame = new_frame; }
 
 	void open() { is_shown = true; }
 	void close();
@@ -34,11 +35,12 @@ private:
 		double end;
 	};
 
-	Ui& ui;
+	UiFonts fonts;
 	Display& display;
-	SoundPlayer& sound_player;
-	MusicBox& music_box;
 	KeyBindings& keys;
+	Preferences& preferences;
+	bool has_expansion;
+	std::optional<UiImage> button_frame;
 	bool is_shown = false;
 	bool shows_keys = false;
 	// for what the player is choosing a key

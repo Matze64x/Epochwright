@@ -116,7 +116,7 @@ void SetupScreen::draw_overlay()
 
 	const ImVec2 button(250.0f * scale, 60.0f * scale);
 	ImGui::SetCursorPos(ImVec2(40.0f * scale, size.y - button.y - 34.0f * scale));
-	if (ImGui::Button(current || game == Game::Second ? "Back" : "Quit", button)) is_closing = true;
+	if (ImGui::Button("Back", button)) is_closing = true;
 	ImGui::SameLine(size.x - button.x - 40.0f * scale);
 	ImGui::BeginDisabled(directory[0] == '\0');
 	if (ImGui::Button("Continue", button) || (is_entered && directory[0] != '\0')) accept();

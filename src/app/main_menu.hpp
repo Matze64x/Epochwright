@@ -11,12 +11,10 @@
 #include "app/campaigns.hpp"
 #include "app/match.hpp"
 #include "app/net_game.hpp"
-#include "app/options_window.hpp"
 #include "app/saved_games.hpp"
 #include "app/second_match.hpp"
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
-#include "app/updates.hpp"
 #include "app/viewer.hpp"
 
 namespace app
@@ -34,8 +32,8 @@ struct NetIdentity
 class MainMenu : public Viewer
 {
 public:
-	// The net game exists from when the player hosts or joins one, and starts with take_start(). Then where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
-	MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, std::unique_ptr<NetGame>& net_game, NetIdentity& identity, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, const std::vector<SecondMapInfo>& second_maps, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion);
+	// The net game exists from when the player hosts or joins one, and starts with take_start(). Then where the saved games are, what was chosen for the last skirmish, if there was one
+	MainMenu(Ui& ui, SoundPlayer& sound_player, std::unique_ptr<NetGame>& net_game, NetIdentity& identity, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, const std::vector<SecondMapInfo>& second_maps, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, bool has_expansion);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -67,11 +65,9 @@ public:
 	void join();
 	// something that went wrong
 	void show_message(std::string new_message) { message = std::move(new_message); }
-	bool is_done() const override { return is_quitting || is_changing_game || is_choosing_game; }
-	// done because the player wants to choose another installation of the game
-	bool wants_other_game() const { return is_changing_game; }
-	// done because the player wants to play another part of the series
-	bool wants_game_choice() const { return is_choosing_game; }
+	bool is_done() const override { return is_quitting || is_going_back; }
+	// done because the player wants to go back to the start menu
+	bool wants_start_menu() const { return is_going_back; }
 
 private:
 	enum class Screen
@@ -83,15 +79,12 @@ private:
 		Campaigns,
 		Briefing,
 		Load,
-		Options,
 		// one frame that tells that the map is being made
 		Loading
 	};
 
 	Ui& ui;
-	OptionsWindow& options;
 	const GameRules& rules;
-	Updates* updates;
 	std::unique_ptr<NetGame>& net_game;
 	NetIdentity& identity;
 	ChatBox chat;
@@ -101,8 +94,7 @@ private:
 	bool is_loading_shown = false;
 	bool is_quitting = false;
 	bool asks_to_quit = false;
-	bool is_changing_game = false;
-	bool is_choosing_game = false;
+	bool is_going_back = false;
 	SavedGames saved_games;
 	std::optional<std::filesystem::path> chosen_game;
 	SoundPlayer& sound_player;
@@ -121,8 +113,6 @@ private:
 
 	void draw_title();
 	void draw_quit_question();
-	void draw_installation();
-	void draw_updates();
 	void draw_message();
 	void draw_multiplayer();
 	void draw_connecting();

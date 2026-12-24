@@ -79,7 +79,10 @@ public:
 	// one of the pictures that fill the screen, which are cut into 3 x 4 parts
 	void draw_background(const std::string& path);
 	// in the frame of the original's buttons
-	bool draw_button(const char* label, ImVec2 size, bool is_enabled = true);
+	bool draw_button(const char* label, ImVec2 size, bool is_enabled = true) { return draw_framed_button(label, size, is_enabled, find_button_frame()); }
+	// looks the same but for the frame, which not every game has
+	static bool draw_framed_button(const char* label, ImVec2 size, bool is_enabled, const std::optional<UiImage>& frame);
+	std::optional<UiImage> find_button_frame() { return find_image("textures/eegenericbutton"); }
 	// a stretch of stone with a wooden border on top, from the original's status bar
 	void draw_panel(ImDrawList* list, ImVec2 lower, ImVec2 upper);
 	// by sim::Resource, then for the population

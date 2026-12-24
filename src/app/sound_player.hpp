@@ -36,7 +36,6 @@ public:
 	// has to be called every frame
 	void update();
 	// from 0 to 1
-	float get_volume() const { return volume; }
 	void set_volume(float new_volume);
 
 private:

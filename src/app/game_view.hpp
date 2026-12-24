@@ -23,6 +23,7 @@
 #include "app/match.hpp"
 #include "app/mission_view.hpp"
 #include "app/diplomacy_window.hpp"
+#include "app/statistics_window.hpp"
 #include "app/music_box.hpp"
 #include "app/net_game.hpp"
 #include "app/options_window.hpp"
@@ -114,6 +115,7 @@ private:
 	Hud hud;
 	CheatWindow cheats;
 	DiplomacyWindow diplomacy;
+	StatisticsWindow statistics;
 	std::vector<std::string> player_names;
 	FogOfWar fog;
 	SoundPlayer& sound_player;
@@ -331,6 +333,8 @@ private:
 	void draw_waiting();
 	void draw_lost_game();
 	void draw_mission_result(bool is_won);
+	// nothing is given away anymore
+	bool can_see_statistics() const;
 	bool is_watching() const { return mission && mission->is_cinematic(); }
 	void update_mission(bool is_watched);
 };

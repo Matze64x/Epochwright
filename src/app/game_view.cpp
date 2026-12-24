@@ -195,6 +195,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	hud(ui, rules, terrain, renderer),
 	cheats(ui, rules),
 	diplomacy(ui),
+	statistics(ui),
 	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog, match.human.has_value()),
 	sound_player(sound_player),
 	music_box(music_box),
@@ -279,6 +280,7 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 		else if (cheats.get_creation()) cheats.stop_creating();
 		else if (saved_games.is_open()) saved_games.close();
 		else if (options.is_open()) options.go_back();
+		else if (statistics.close()) {}
 		else if (!is_menu_open && ((mission && mission->close_window()) || diplomacy.close())) {}
 		else is_menu_open = !is_menu_open;
 		selection_start.reset();
@@ -2119,7 +2121,8 @@ void GameView::draw_menu()
 	const ImVec2 button(460.0f * scale, 84.0f * scale);
 	const bool ends_for_all = net && net->is_host();
 	const bool has_note = ends_for_all || is_worth_saving();
-	const ImVec2 size(button.x + 60.0f * scale, 5.0f * button.y + (has_note ? 135.0f : 90.0f) * scale);
+	const float button_count = can_see_statistics() ? 6.0f : 5.0f;
+	const ImVec2 size(button.x + 60.0f * scale, button_count * button.y + (button_count - 5.0f) * ImGui::GetStyle().ItemSpacing.y + (has_note ? 135.0f : 90.0f) * scale);
 	ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), screen, IM_COL32(0, 0, 0, 110));
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.45f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
@@ -2135,6 +2138,15 @@ void GameView::draw_menu()
 	if (ui.draw_button("Load a game", button, !is_net_game)) saved_games.open_for_loading();
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Options", button)) options.open();
+	if (can_see_statistics())
+	{
+		ImGui::SetCursorPosX(30.0f * scale);
+		if (ui.draw_button("Statistics", button))
+		{
+			statistics.open();
+			is_menu_open = false;
+		}
+	}
 	ImGui::SetCursorPosX(30.0f * scale);
 	if (ui.draw_button("Leave the game", button)) is_closing = true;
 	ImGui::PopFont();
@@ -2225,9 +2237,23 @@ void GameView::draw_lost_game()
 	tick_seconds = 0.0f;
 }
 
+bool GameView::can_see_statistics() const
+{
+	const sim::World& world = get_world();
+	if (start.replay || !match.human || world.get_winner() || world.get_players()[*match.human].is_defeated) return true;
+	if (!mission) return false;
+	const sim::ScriptState::Player& result = world.get_script_state().players[get_player()];
+	return result.has_won || result.has_lost;
+}
+
 void GameView::draw_result()
 {
 	const sim::World& world = get_world();
+	if (statistics.is_open())
+	{
+		statistics.draw({.world = world, .names = player_names, .colors = match.colors, .civilizations = match.civilizations, .rules = rules, .is_mission = mission.has_value()});
+		return;
+	}
 	if (mission)
 	{
 		const sim::ScriptState::Player& result = world.get_script_state().players[get_player()];
@@ -2256,7 +2282,7 @@ void GameView::draw_result()
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const bool ends_for_all = net && net->is_host() && !winner;
-	const ImVec2 size(720.0f * scale, (ends_for_all ? 300.0f : 260.0f) * scale);
+	const ImVec2 size(1050.0f * scale, (ends_for_all ? 300.0f : 260.0f) * scale);
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.35f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
 	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 235));
@@ -2267,6 +2293,8 @@ void GameView::draw_result()
 	const ImVec2 button(310.0f * scale, 80.0f * scale);
 	ImGui::SetCursorPos(ImVec2(30.0f * scale, 145.0f * scale));
 	if (ui.draw_button("Keep watching", button)) is_result_hidden = true;
+	ImGui::SetCursorPos(ImVec2((size.x - button.x) / 2.0f, 145.0f * scale));
+	if (ui.draw_button("Statistics", button)) statistics.open();
 	ImGui::SetCursorPos(ImVec2(size.x - button.x - 30.0f * scale, 145.0f * scale));
 	if (ui.draw_button("To the menu", button)) is_closing = true;
 	ImGui::PopFont();
@@ -2286,7 +2314,7 @@ void GameView::draw_mission_result(bool is_won)
 	const float scale = Ui::get_scale();
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const ImVec2 button(330.0f * scale, 80.0f * scale);
-	const ImVec2 size(3.0f * button.x + 80.0f * scale, 260.0f * scale);
+	const ImVec2 size(4.0f * button.x + 100.0f * scale, 260.0f * scale);
 	ImGui::SetNextWindowPos(ImVec2(screen.x / 2.0f, screen.y * 0.4f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
 	ImGui::SetNextWindowSize(size);
 	ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(30, 22, 14, 235));
@@ -2301,6 +2329,8 @@ void GameView::draw_mission_result(bool is_won)
 	ImGui::SetCursorPos(ImVec2(40.0f * scale + button.x, y));
 	if (ui.draw_button("Keep playing", button)) is_result_hidden = true;
 	ImGui::SetCursorPos(ImVec2(60.0f * scale + 2.0f * button.x, y));
+	if (ui.draw_button("Statistics", button)) statistics.open();
+	ImGui::SetCursorPos(ImVec2(80.0f * scale + 3.0f * button.x, y));
 	if (ui.draw_button(is_won ? "Go on" : "Try again", button))
 	{
 		continuation = is_won ? Continuation::NextMission : Continuation::SameMission;

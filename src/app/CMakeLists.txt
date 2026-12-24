@@ -9,6 +9,8 @@ add_executable(engine
 	cheat_window.hpp
 	diplomacy_window.cpp
 	diplomacy_window.hpp
+	statistics_window.cpp
+	statistics_window.hpp
 	civilizations.cpp
 	civilizations.hpp
 	console.cpp

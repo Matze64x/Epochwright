@@ -98,23 +98,26 @@ void add_wine_places(std::vector<std::filesystem::path>& places)
 }
 #endif
 
-std::expected<std::filesystem::path, std::string> find_second_game_in(const std::filesystem::path& chosen)
+std::expected<std::filesystem::path, std::string> find_sequel_in(const std::filesystem::path& chosen, Game game)
 {
+	// both have the same archives
+	const bool is_third = game == Game::Third;
+	const char* const program = is_third ? "EE3.exe" : "EE2.exe";
+	const char* const usual_name = is_third ? "Empire Earth III" : "Empire Earth II Gold";
 	const std::filesystem::path directory = chosen.has_filename() ? chosen : chosen.parent_path();
-	for (const std::filesystem::path& candidate : {directory, directory / "Empire Earth II Gold", directory.parent_path()})
+	for (const std::filesystem::path& candidate : {directory, directory / usual_name, directory.parent_path()})
 	{
 		const std::filesystem::path archives = candidate / "zips";
-		// the third game has the same archives
-		if (!candidate.empty() && is_there(candidate / "EE2.exe") && is_there(archives / "db.zip") && is_there(archives / "graphics.zip") && is_there(archives / "textures.zip")) return candidate;
+		if (!candidate.empty() && is_there(candidate / program) && is_there(archives / "db.zip") && is_there(archives / "graphics.zip") && is_there(archives / "textures.zip")) return candidate;
 	}
-	return std::unexpected("Empire Earth II isn't in this folder. It is the one that contains \"EE2.exe\" and \"zips\".");
+	return std::unexpected(std::format("Empire Earth {} isn't in this folder. It is the one that contains \"{}\" and \"zips\".", is_third ? "III" : "II", program));
 }
 } // namespace
 
 std::expected<std::filesystem::path, std::string> find_game_in(const std::filesystem::path& chosen, Game game)
 {
 	if (chosen.empty() || !is_there(chosen)) return std::unexpected("This folder doesn't exist.");
-	if (game == Game::Second) return find_second_game_in(chosen);
+	if (game != Game::First) return find_sequel_in(chosen, game);
 	bool has_expansion = false;
 	bool has_unpacked_game = false;
 	// a trailing separator would hide the parent
@@ -148,7 +151,7 @@ std::optional<std::filesystem::path> find_expansion(const std::filesystem::path&
 
 std::vector<std::filesystem::path> find_installations(Game game)
 {
-	std::vector<std::filesystem::path> places{".", "gamedata/Empire Earth", "gamedata/Empire Earth 2"};
+	std::vector<std::filesystem::path> places{".", "gamedata/Empire Earth", "gamedata/Empire Earth 2", "gamedata/Empire Earth 3"};
 #ifdef _WIN32
 	add_registered_places(places);
 	for (const char* const place : usual_places) places.push_back(std::filesystem::path("C:/") / place);

@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "app/map_assets.hpp"
+#include "app/second_game.hpp"
 #include "app/unit_stats.hpp"
 #include "formats/sst.hpp"
 
@@ -1322,7 +1323,7 @@ UiImage Hud::get_stat_picture(std::size_t stat, const sim::EntityType& type)
 	if (ui.get_data().second_game)
 	{
 		// it has none for armor
-		constexpr std::array<const char*, 4> names{"spr_game_unitinfo_icon_attack", "icon_unitpwr_healGroup", "spr_game_unitinfo_icon_speed", "spr_game_unitinfo_icon_range"};
+		const std::array<const char*, 4> names{"spr_game_unitinfo_icon_attack", ui.get_data().second_game->is_third() ? "icon_upg_hitpoints" : "icon_unitpwr_healGroup", "spr_game_unitinfo_icon_speed", "spr_game_unitinfo_icon_range"};
 		return stat < names.size() ? ui.find_image(names[stat]).value_or(UiImage{}) : UiImage{};
 	}
 	const bool drives = type.fires_on_the_move || type.is_plane || type.medium != sim::Medium::Land;

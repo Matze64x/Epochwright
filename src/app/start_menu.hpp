@@ -23,6 +23,7 @@ public:
 		// The Art of Conquest
 		bool has_expansion = false;
 		std::optional<std::filesystem::path> second;
+		std::optional<std::filesystem::path> third;
 	};
 	struct Choice
 	{
@@ -53,8 +54,6 @@ private:
 	bool is_closing = false;
 
 	void draw_game(Game game, const char* title, const char* description, const std::optional<std::filesystem::path>& directory, float width);
-	// not supported yet
-	void draw_later_game(const char* title, float width) const;
 	void draw_updates();
 };
 } // namespace app

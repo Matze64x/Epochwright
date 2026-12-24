@@ -39,8 +39,8 @@ struct GameData
 	// missing.
 	GameData(const std::filesystem::path& game_directory, const std::optional<std::filesystem::path>& expansion_directory);
 
-	// for Empire Earth II, whose tables are filled in by load_second_game()
-	explicit GameData(std::shared_ptr<const SecondGameModels> second_game) : version(formats::GameVersion::Second), second_game(std::move(second_game)) {}
+	// for Empire Earth II and III, whose tables are filled in by load_second_game()
+	explicit GameData(std::shared_ptr<const SecondGameModels> second_game);
 
 	std::filesystem::path game_directory;
 	std::optional<std::filesystem::path> expansion_directory;

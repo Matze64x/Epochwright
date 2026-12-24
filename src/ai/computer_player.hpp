@@ -40,7 +40,9 @@ private:
 		Helicopter,
 		Paratroopers,
 		// on the ground
-		AntiAir
+		AntiAir,
+		// such as rams, which do nothing against soldiers
+		Siege
 	};
 
 	struct Overview

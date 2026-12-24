@@ -14,7 +14,8 @@ enum class Game : uint8_t
 {
 	// with or without its expansion
 	First,
-	Second
+	Second,
+	Third
 };
 
 // The directory of the game in or around the one that was chosen, such as the one for the GOG version's two games, or the game's

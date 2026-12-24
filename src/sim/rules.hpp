@@ -504,6 +504,8 @@ struct Rules
 {
 	// the first ones that exist in this game
 	std::size_t resource_count = first_resource_count;
+	// those among them that this game has no use for
+	std::array<bool, sim::resource_count> is_unused{};
 	// whether players still have to do the research of the epoch that they start in
 	bool has_research_of_first_epoch = false;
 	std::vector<EntityType> types;
@@ -543,7 +545,7 @@ inline bool Rules::is_needed(std::size_t resource, uint32_t epoch) const
 {
 	// the others are only needed for a while
 	constexpr std::size_t common_count = 4;
-	if (resource >= resource_count) return false;
+	if (resource >= resource_count || is_unused[resource]) return false;
 	if (resource_count == first_resource_count || resource < common_count) return true;
 	return std::ranges::any_of(techs, [&](const Tech& tech) { return tech.costs[resource] > 0 && tech.first_epoch <= epoch && epoch <= tech.last_epoch; });
 }

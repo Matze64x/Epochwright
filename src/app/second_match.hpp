@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,8 +29,9 @@ struct SecondMapInfo
 std::vector<SecondMapInfo> find_second_maps(const std::filesystem::path& game_directory);
 // throws a std::runtime_error if there is none with this name
 formats::SecondMap load_second_map(const std::filesystem::path& game_directory, std::string_view name);
-// The map with a town for each player at one of the places to start, which depends on the seed. Without territories, everybody can build everywhere. Throws if there aren't enough.
-formats::Scenario make_second_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, uint32_t player_count, uint32_t epoch, uint32_t seed, bool has_territories);
+// The map with a town for each player at one of the places to start, which depends on the seed. The regions are those of the players'
+// civilizations. Without territories, everybody can build everywhere. Throws if there aren't enough places.
+formats::Scenario make_second_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, std::span<const uint32_t> regions, uint32_t epoch, uint32_t seed, bool has_territories);
 
 // The map of a mission with everything on it, and which entity each of its units becomes. The epochs are by player.
 struct SecondMissionScenario

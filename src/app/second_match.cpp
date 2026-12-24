@@ -17,6 +17,7 @@
 
 #include "app/second_game.hpp"
 #include "app/second_terrain.hpp"
+#include "app/third_rules.hpp"
 #include "formats/archive_helpers.hpp"
 
 namespace app
@@ -25,12 +26,25 @@ namespace
 {
 constexpr std::string_view map_directory = "maps";
 constexpr std::string_view map_extension = ".map";
-constexpr std::string_view center_name = "CityCenter";
-constexpr std::string_view worker_name = "Citizen";
+constexpr std::string_view usual_center_name = "CityCenter";
+constexpr std::string_view usual_worker_name = "Citizen";
 constexpr uint32_t starting_citizen_count = 6;
 // what every town needs close to it
 constexpr std::array<std::string_view, 7> deposit_names{"ResourceStone", "ResourceGold", "ResourceTin", "ResourceIron", "ResourceSaltpeter", "ResourceOil", "ResourceUranium"};
 constexpr float max_deposit_distance = 32.0f;
+
+// what the third game marks as a place for a warehouse
+std::string_view get_deposit_name(formats::SecondMap::Site::Kind kind)
+{
+	using enum formats::SecondMap::Site::Kind;
+	switch (kind)
+	{
+	case Mine: return "ResourceGold";
+	case Quarry: return "ResourceStone";
+	case Fish: return "ResourceFish";
+	default: return "ResourceForest";
+	}
+}
 
 // the same on every machine
 class Random
@@ -410,11 +424,13 @@ formats::SecondMap load_second_map(const std::filesystem::path& game_directory, 
 	throw std::runtime_error(std::format("There is no map named \"{}\"", name));
 }
 
-formats::Scenario make_second_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, uint32_t player_count, uint32_t epoch, uint32_t seed, bool has_territories)
+formats::Scenario make_second_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, std::span<const uint32_t> regions, uint32_t epoch, uint32_t seed, bool has_territories)
 {
+	const uint32_t player_count = uint32_t(regions.size());
 	if (map.start_positions.size() < player_count) throw std::runtime_error(std::format("The map only has room for {} players", map.start_positions.size()));
 	formats::Scenario scenario{.terrain = make_terrain(data, map), .objects = {}, .players = {}, .script = std::nullopt};
-	if (has_territories) add_territories(map, scenario.terrain);
+	// there are none in the third game
+	if (has_territories && !map.territories.empty()) add_territories(map, scenario.terrain);
 	const std::map<std::string, uint32_t> types = find_first_types(data);
 	Random random(seed);
 	const auto add = [&](std::string_view name, uint32_t player, std::array<float, 2> position, float angle)
@@ -428,6 +444,10 @@ formats::Scenario make_second_scenario(const GameData& data, const GameRules& ru
 		if (unit.player == 0) add(unit.type, 0, unit.position, unit.angle);
 	}
 	for (std::size_t i = 0; i < map.trees.size(); i++) add(map.tree_names[map.trees[i].type], 0, map.trees[i].position, get_tree_angle(i));
+	for (const formats::SecondMap::Site& site : map.sites)
+	{
+		if (site.kind != formats::SecondMap::Site::Kind::Village) add(get_deposit_name(site.kind), 0, site.position, 0.0f);
+	}
 
 	std::vector<std::array<float, 2>> places;
 	for (const formats::SecondMap::StartPosition& start : map.start_positions) places.push_back(start.position);
@@ -436,13 +456,16 @@ formats::Scenario make_second_scenario(const GameData& data, const GameRules& ru
 	std::vector<std::array<float, 2>> taken;
 	for (const formats::SecondMap::Unit& unit : map.units) taken.push_back(unit.position);
 	for (const auto& tree : map.trees) taken.push_back(tree.position);
+	for (const formats::SecondMap::Site& site : map.sites) taken.push_back(site.position);
 	for (uint32_t player = 1; player <= player_count; player++)
 	{
 		const std::array<float, 2> town = places[player - 1];
 		for (const std::string_view name : deposit_names)
 		{
-			const bool has_one = std::ranges::any_of(map.units, [&](const formats::SecondMap::Unit& unit) { return formats::is_same_name(unit.type, name) && get_distance(unit.position, town) < max_deposit_distance; });
-			if (has_one) continue;
+			if (!types.contains(formats::normalize_entry_name(name))) continue;
+			const bool has_unit = std::ranges::any_of(map.units, [&](const formats::SecondMap::Unit& unit) { return formats::is_same_name(unit.type, name) && get_distance(unit.position, town) < max_deposit_distance; });
+			const bool has_site = std::ranges::any_of(map.sites, [&](const formats::SecondMap::Site& site) { return site.kind != formats::SecondMap::Site::Kind::Village && get_deposit_name(site.kind) == name && get_distance(site.position, town) < max_deposit_distance; });
+			if (has_unit || has_site) continue;
 			const std::optional<std::array<float, 2>> place = find_deposit_place(map, scenario.terrain, taken, town, random);
 			if (!place) continue;
 			add(name, 0, *place, 0.0f);
@@ -451,6 +474,10 @@ formats::Scenario make_second_scenario(const GameData& data, const GameRules& ru
 	}
 	for (uint32_t player = 1; player <= player_count; player++)
 	{
+		const bool is_third = data.second_game->is_third();
+		const ThirdTown& third_town = third_towns[std::min<std::size_t>(regions[player - 1], third_towns.size() - 1)];
+		const std::string_view center_name = is_third ? third_town.center : usual_center_name;
+		const std::string_view worker_name = is_third ? third_town.worker : usual_worker_name;
 		const auto center_type = types.find(formats::normalize_entry_name(center_name));
 		if (center_type == types.end()) throw std::runtime_error("The game has no city centers");
 		const uint32_t size = rules.rules.types[center_type->second].size;

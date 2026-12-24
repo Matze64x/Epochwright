@@ -58,6 +58,7 @@ constexpr int64_t explored_radius = 17;
 constexpr uint64_t ticks_between_fog_updates = 5;
 // relative to how many cells they are wide
 constexpr float building_ring_size = 0.6f;
+constexpr float max_usual_ring_radius = 3.5f;
 // how much of a building is there at the start of its construction
 constexpr float min_built_height = 0.15f;
 // of what can't be built where the mouse is
@@ -110,10 +111,8 @@ std::vector<glm::vec3> get_ground_colors(const render::TerrainAsset& ground)
 }
 
 // a flat ring with a radius of 1 that takes on the player's color
-render::ModelAsset make_ring()
+render::ModelAsset make_ring(uint32_t segment_count, float inner_radius)
 {
-	constexpr uint32_t segment_count = 32;
-	constexpr float inner_radius = 0.86f;
 	formats::CemFrame frame{};
 	std::vector<uint32_t> indices;
 	for (uint32_t i = 0; i < segment_count; i++)
@@ -256,7 +255,8 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	formation(ui.get_formation()),
 	options(options),
 	saved_games(ui, start.save_directory),
-	selection_model_index(renderer.add_model(make_ring()))
+	selection_model_index(renderer.add_model(make_ring(32, 0.86f))),
+	large_selection_model_index(renderer.add_model(make_ring(64, 0.94f)))
 {
 	if (const std::optional<render::ModelAsset> crops = make_crops(ui.get_data())) crops_model_index = renderer.add_model(*crops);
 	is_space = is_in_space(terrain);
@@ -1974,7 +1974,7 @@ void GameView::add_borders()
 void GameView::add_ring(glm::vec3 position, float radius, glm::vec3 color)
 {
 	const glm::mat4 transform = glm::translate(glm::mat4(1.0f), position + glm::vec3(0.0f, 0.0f, 0.08f));
-	instances.push_back({.model_index = selection_model_index, .transform = glm::scale(transform, glm::vec3(radius)), .player_color = color});
+	instances.push_back({.model_index = radius > max_usual_ring_radius ? large_selection_model_index : selection_model_index, .transform = glm::scale(transform, glm::vec3(radius)), .player_color = color});
 }
 
 void GameView::add_ring(sim::EntityId id, glm::vec3 color)

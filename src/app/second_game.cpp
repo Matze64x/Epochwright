@@ -546,6 +546,14 @@ ModelSource::Model SecondGameModels::load(const formats::DdfObject& look, std::s
 	}
 
 	ConvertedNif converted = convert_nif(nif, states);
+	if (is_third_game && file_name.starts_with("tree_"))
+	{
+		// most of their leaves look away from the sun, and would be almost black
+		for (formats::CemFrame& frame : converted.model.frames)
+		{
+			for (formats::CemVertex& vertex : frame.vertices) vertex.normal = {vertex.normal[0] * 0.5f, vertex.normal[1] * 0.5f, std::abs(vertex.normal[2]) * 0.5f + 0.75f};
+		}
+	}
 	Model model;
 	model.asset.texture.emplace().levels.emplace_back();
 	for (const std::string& texture : converted.textures)

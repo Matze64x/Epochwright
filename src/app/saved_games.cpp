@@ -33,13 +33,22 @@ std::string describe_mission(std::string_view match_name)
 	return name;
 }
 
+// what the player has chosen as the map
+std::string get_map_name(const SkirmishSettings& skirmish)
+{
+	return is_sequel(skirmish.version) ? skirmish.second_map : std::string(map_kind_names[std::size_t(skirmish.map.kind)]);
+}
+
 std::string describe(const sim::Replay& replay, const GameData& data)
 {
 	const std::string duration = format_duration(replay.checkpoints.empty() ? 0 : replay.checkpoints.back().tick_count);
 	const std::optional<SkirmishSettings> skirmish = parse_skirmish(replay.map_name);
 	if (!skirmish) return std::format("{}   {}", duration, describe_mission(replay.map_name));
 	const uint32_t opponents = skirmish->map.player_count - 1;
-	return std::format("{}   {}{}, {}, from the {}", duration, skirmish->version == formats::GameVersion::Expansion ? "The Art of Conquest, " : "", map_kind_names[std::size_t(skirmish->map.kind)], skirmish->is_demo ? std::string("demo") : std::format("{} opponent{}", opponents, opponents == 1 ? "" : "s"), data.get_epoch_name(skirmish->epoch));
+	constexpr std::array<std::string_view, 4> games{"", "The Art of Conquest, ", "Empire Earth II, ", "Empire Earth III, "};
+	// each game has its own
+	const bool knows_epoch = is_sequel(skirmish->version) ? skirmish->version == data.version : !is_sequel(data.version);
+	return std::format("{}   {}{}, {}, from {}", duration, games[std::size_t(skirmish->version)], get_map_name(*skirmish), skirmish->is_demo ? std::string("demo") : std::format("{} opponent{}", opponents, opponents == 1 ? "" : "s"), knows_epoch ? "the " + data.get_epoch_name(skirmish->epoch) : std::format("epoch {}", skirmish->epoch + 1));
 }
 
 // Windows doesn't allow everything in the names of files
@@ -62,7 +71,7 @@ std::string make_file_name(std::string_view name)
 std::string suggest_name(const std::filesystem::path& directory, std::string_view match_name, uint64_t tick_count)
 {
 	const std::optional<SkirmishSettings> skirmish = parse_skirmish(match_name);
-	const std::string kind = skirmish ? std::string(map_kind_names[std::size_t(skirmish->map.kind)]) : describe_mission(match_name);
+	const std::string kind = skirmish ? get_map_name(*skirmish) : describe_mission(match_name);
 	const std::string name = std::format("{}, {} min", kind, tick_count / uint64_t(sim::ticks_per_second) / 60);
 	std::string result = name;
 	std::error_code error;

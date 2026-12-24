@@ -15,11 +15,11 @@ constexpr ImU32 title_color = IM_COL32(255, 230, 170, 255);
 constexpr ImU32 text_color = IM_COL32(248, 240, 222, 255);
 constexpr ImU32 disabled_color = IM_COL32(178, 165, 142, 255);
 
-void draw_card(ImVec2 position, ImVec2 end, bool is_available, bool is_hovered)
+void draw_card(ImVec2 position, ImVec2 end, bool is_hovered)
 {
 	const float rounding = 10.0f * Ui::get_scale();
 	ImDrawList* const list = ImGui::GetWindowDrawList();
-	list->AddRectFilled(position, end, is_hovered ? IM_COL32(120, 87, 44, 255) : is_available ? IM_COL32(80, 59, 33, 255) : IM_COL32(45, 36, 25, 255), rounding);
+	list->AddRectFilled(position, end, is_hovered ? IM_COL32(120, 87, 44, 255) : IM_COL32(80, 59, 33, 255), rounding);
 	list->AddRect(position, end, is_hovered ? IM_COL32(255, 220, 140, 255) : IM_COL32(120, 95, 60, 255), rounding);
 }
 } // namespace
@@ -46,7 +46,7 @@ void StartMenu::draw_game(Game game, const char* title, const char* description,
 	ImGui::SetNextItemAllowOverlap();
 	if (ImGui::InvisibleButton("play", size)) result = Choice{.game = game, .changes_folder = !directory};
 	const bool is_hovered = ImGui::IsItemHovered();
-	draw_card(position, end, true, is_hovered);
+	draw_card(position, end, is_hovered);
 	ImDrawList* const list = ImGui::GetWindowDrawList();
 	ImGui::PushFont(fonts.get_title());
 	const float title_height = ImGui::GetTextLineHeight();
@@ -67,22 +67,6 @@ void StartMenu::draw_game(Game game, const char* title, const char* description,
 	}
 	ImGui::PopID();
 	ImGui::SetCursorPos(ImVec2(next.x, next.y + size.y + ImGui::GetStyle().ItemSpacing.y));
-}
-
-void StartMenu::draw_later_game(const char* title, float width) const
-{
-	const float scale = Ui::get_scale();
-	const float padding = card_padding * scale;
-	const ImVec2 position = ImGui::GetCursorScreenPos();
-	const ImVec2 size(width, 104.0f * scale);
-	draw_card(position, ImVec2(position.x + size.x, position.y + size.y), false, false);
-	ImDrawList* const list = ImGui::GetWindowDrawList();
-	ImGui::PushFont(fonts.get_title());
-	const float title_height = ImGui::GetTextLineHeight();
-	list->AddText(ImVec2(position.x + padding, position.y + padding * 0.7f), disabled_color, title);
-	ImGui::PopFont();
-	list->AddText(ImVec2(position.x + padding, position.y + padding * 0.7f + title_height + 8.0f * scale), disabled_color, "Not supported yet");
-	ImGui::Dummy(size);
 }
 
 void StartMenu::draw_updates()
@@ -144,7 +128,7 @@ void StartMenu::draw_overlay()
 	const float width = size.x - 2.0f * padding.x;
 	draw_game(Game::First, "Empire Earth", installations.has_expansion ? "With The Art of Conquest" : "The original game, as The Art of Conquest isn't installed next to it", installations.first, width);
 	draw_game(Game::Second, "Empire Earth II", "In development: skirmishes and campaigns", installations.second, width);
-	draw_later_game("Empire Earth III", width);
+	draw_game(Game::Third, "Empire Earth III", "In development: skirmishes", installations.third, width);
 	if (updates) draw_updates();
 	if (!message.empty())
 	{

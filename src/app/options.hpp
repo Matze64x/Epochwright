@@ -18,6 +18,7 @@ struct Options
 	std::optional<std::string> game_directory;
 	// where Empire Earth II is installed, whose models or maps are shown then
 	std::optional<std::string> second_game_directory;
+	std::optional<std::string> third_game_directory;
 	// starts with the choice between the games, which automated input doesn't get otherwise
 	bool chooses_game = false;
 	// the model to start with

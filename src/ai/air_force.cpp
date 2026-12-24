@@ -77,6 +77,16 @@ void ComputerPlayer::learn_roles(const World& world)
 		else if (can_hit(type, is_bomber)) roles[i] = is_aircraft(type) ? Role::Fighter : Role::AntiAir;
 		else if (is_aircraft(type) && (can_hit(type, is_building) || can_hit(type, is_soldier))) roles[i] = type.is_plane ? Role::Bomber : Role::Helicopter;
 	}
+	// a fifth of the usual damage is as good as nothing
+	constexpr uint32_t useless_percentage = 20;
+	for (std::size_t i = 0; i < roles.size(); i++)
+	{
+		const EntityType& type = rules.types[i];
+		if (roles[i] != Role::Other || !is_soldier(type) || type.converts || type.is_worker) continue;
+		const bool hits_buildings = can_hit(type, is_building);
+		const bool hits_soldiers = std::ranges::any_of(rules.types, [&](const EntityType& target) { return is_soldier(target) && !target.is_worker && get_damage_percentage(rules, type, target) > useless_percentage; });
+		if (hits_buildings && !hits_soldiers) roles[i] = Role::Siege;
+	}
 }
 
 uint32_t ComputerPlayer::get_anti_air_goal(const Overview& overview) const

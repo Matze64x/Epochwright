@@ -13,6 +13,7 @@ const char* const usage =
 	"  --choose-game        show the start menu, also to scripts\n"
 	"  --second-game <directory>  where Empire Earth II is installed, to play it instead; --model and --map show its models and maps, unless\n"
 	"                       it is a skirmish on one of them: second:<name of the map>:<numbers of a skirmish>\n"
+	"  --third-game <directory>  the same for Empire Earth III, whose skirmishes are third:<name of the map>:<numbers of a skirmish>\n"
 	"  --map <name>         start on the map of the scenario whose name contains <name>, or a skirmish as it is called in replays:\n"
 	"                       skirmish:<number>,<kind>,<size>,<players>,<resources>,<epoch>,<difficulty>,<1 for a demo>\n"
 	"  --simulate <seconds> let the game run that long without a window and tell how it went; needs --map\n"
@@ -64,12 +65,13 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else if (name == "--choose-game") options.chooses_game = true;
 		else if (name == "--host") options.hosts = true;
 		else if (name == "--local") options.is_local = true;
-		else if (name == "--game" || name == "--second-game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--continue" || name == "--check-replay" || name == "--gpu" || name == "--join" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--second-game" || name == "--third-game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--continue" || name == "--check-replay" || name == "--gpu" || name == "--join" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
 			if (name == "--game") options.game_directory = value;
 			else if (name == "--second-game") options.second_game_directory = value;
+			else if (name == "--third-game") options.third_game_directory = value;
 			else if (name == "--model") options.model_name = value;
 			else if (name == "--map") options.map_name = value;
 			else if (name == "--record") options.record_path = value;

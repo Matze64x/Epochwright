@@ -224,13 +224,24 @@ void Ui::draw_full_picture(const UiImage& image, float ratio)
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	const float height = std::max(screen.y, screen.x / ratio);
 	const ImVec2 origin((screen.x - height * ratio) / 2.0f, (screen.y - height) / 2.0f);
-	ImGui::GetBackgroundDrawList()->AddImage(image.texture, origin, ImVec2(origin.x + height * ratio, origin.y + height));
+	ImGui::GetBackgroundDrawList()->AddImage(image.texture, origin, ImVec2(origin.x + height * ratio, origin.y + height), image.first, image.second);
 }
 
 void Ui::draw_background(const std::string& path)
 {
 	if (data.second_game)
 	{
+		if (data.second_game->is_third())
+		{
+			const std::optional<UiImage> screen = find_picture("main screen", [&] { return data.second_game->load_texture("ui_fe_Mainscreen_1600X1200"); });
+			if (!screen) return;
+			// it doesn't fill its texture
+			constexpr float texture_size = 2048.0f;
+			UiImage part = *screen;
+			part.second = ImVec2(1600.0f / texture_size, 1200.0f / texture_size);
+			draw_full_picture(part, 4.0f / 3.0f);
+			return;
+		}
 		// the only one that is large enough
 		const std::optional<UiImage> upper = find_image("spr_load_bkg_1A");
 		const std::optional<UiImage> lower = find_image("spr_load_bkg_1B");

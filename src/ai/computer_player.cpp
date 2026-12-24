@@ -70,6 +70,12 @@ bool is_caster(const EntityType& type)
 	return type.speed > Fixed() && !type.powers.empty() && type.damage == 0 && !type.is_worker && type.medium == sim::Medium::Land;
 }
 
+// what most things cost, first of all workers
+std::size_t get_main_resource(const sim::Rules& rules)
+{
+	return std::size_t(rules.is_unused[std::size_t(Resource::Food)] ? Resource::Wood : Resource::Food);
+}
+
 // of the land that somebody stands on
 uint32_t get_land_area(const World& world, Vec2 position)
 {
@@ -234,6 +240,8 @@ std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(c
 	// what the next epoch costs comes on top
 	const std::size_t resource_count = world.get_rules().resource_count;
 	std::fill(weights.begin() + std::ptrdiff_t(resource_count), weights.end(), 0u);
+	// whatever takes the place of food is needed as much, too
+	if (const std::size_t main = get_main_resource(world.get_rules()); main != std::size_t(Resource::Food)) weights[main] += std::exchange(weights[std::size_t(Resource::Food)], 0u);
 	sim::Resources goals;
 	goals.fill(plentiful_amount);
 	const uint32_t epoch = world.get_players()[player].epoch;
@@ -480,8 +488,10 @@ void ComputerPlayer::trade(const World& world, const Overview& overview, std::ve
 	const auto market = std::ranges::find_if(overview.buildings, [&](EntityId id) { return world.get_rules().types[world.get_entities()[id].type].is_market; });
 	if (market == overview.buildings.end()) return;
 	const auto resources = std::span(budget).first(world.get_rules().resource_count);
-	const auto most = std::ranges::max_element(resources);
-	const auto least = std::ranges::min_element(resources);
+	const std::array<bool, sim::resource_count>& is_unused = world.get_rules().is_unused;
+	// what nobody needs is neither
+	const auto most = std::ranges::max_element(resources, {}, [&](const uint32_t& amount) { return is_unused[std::size_t(&amount - resources.data())] ? 0 : amount; });
+	const auto least = std::ranges::min_element(resources, {}, [&](const uint32_t& amount) { return is_unused[std::size_t(&amount - resources.data())] ? UINT32_MAX : amount; });
 	const uint32_t resource = uint32_t(most - resources.begin());
 	if (budget[gold] < plenty && resource != gold && *most > plenty) commands.push_back(sim::ExchangeCommand{.player = player, .market = *market, .resource = resource, .is_sale = true});
 	else if (budget[gold] > little + sim::gold_per_purchase && *least < little) commands.push_back(sim::ExchangeCommand{.player = player, .market = *market, .resource = uint32_t(least - resources.begin()), .is_sale = false});
@@ -636,12 +646,12 @@ void ComputerPlayer::build(const World& world, Overview& overview, std::vector<C
 		else if (types[type].damage > 0 || types[type].converts) tower_count += overview.building_counts[type];
 		if (types[type].hangar_capacity > 0) hangar_count += overview.building_counts[type];
 	}
-	const bool has_plenty = world.get_players()[player].resources[std::size_t(Resource::Food)] > 2 * plentiful_amount;
+	const bool has_plenty = world.get_players()[player].resources[get_main_resource(world.get_rules())] > 2 * plentiful_amount;
 	const uint32_t military_goal = std::min((has_plenty ? 3 : 1) + uint32_t(world.get_tick_count() / (4 * ticks_per_minute)), difficulty == Difficulty::Easy ? 3u : difficulty == Difficulty::Normal ? 6u : 9u);
 	std::optional<uint32_t> best;
 	std::optional<Vec2> dock_place;
 	// such as on planets
-	const bool needs_farms = farm_count < 2 && std::ranges::none_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == 0 && types[entity.type].resource == sim::Resource::Food; });
+	const bool needs_farms = !world.get_rules().is_unused[std::size_t(Resource::Food)] && farm_count < 2 && std::ranges::none_of(entities, [&](const Entity& entity) { return entity.is_alive && entity.player == 0 && types[entity.type].resource == sim::Resource::Food; });
 	// with plenty of food, soldiers come first
 	const uint32_t farm_goal = has_plenty ? 2 : std::min(4 + epoch * 3, max_farm_count);
 	const bool looks_for_dock = get_random(turns_between_sailing) == 0;
@@ -885,7 +895,7 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 	// workers first
 	const std::size_t worker_count = overview.workers.size();
 	if (worker_count < 6) return;
-	const std::size_t food = std::size_t(Resource::Food);
+	const std::size_t food = get_main_resource(world.get_rules());
 	if (worker_count < std::size_t(std::min(get_worker_goal(world), min_worker_count))) budget[food] -= std::min(budget[food], 2 * food_for_worker);
 	for (const EntityId id : overview.buildings)
 	{
@@ -903,6 +913,10 @@ void ComputerPlayer::train_soldiers(const World& world, const Overview& overview
 		std::ranges::copy_if(choices, std::back_inserter(anti_air), [&](uint32_t i) { return roles[*techs[i].type] == Role::AntiAir; });
 		if (overview.enemy_aircraft_count == 0) std::erase_if(choices, [&](uint32_t i) { return std::ranges::contains(anti_air, i); });
 		else if (!anti_air.empty() && get_random(3) == 0) choices = anti_air;
+		// a few of these are enough for the buildings of an enemy
+		constexpr std::size_t soldiers_per_siege_weapon = 6;
+		const std::size_t siege_count = std::size_t(std::ranges::count_if(overview.soldiers, [&](EntityId soldier) { return roles[world.get_entities()[soldier].type] == Role::Siege; }));
+		if ((siege_count + 1) * soldiers_per_siege_weapon > overview.soldiers.size()) std::erase_if(choices, [&](uint32_t i) { return roles[*techs[i].type] == Role::Siege; });
 		if (choices.empty()) continue;
 		// mostly the newest ones
 		const std::size_t skipped = choices.size() > 3 ? choices.size() - 3 : 0;

@@ -203,6 +203,8 @@ private:
 	float elapsed_seconds = 0.0f;
 	Animator animator;
 	uint32_t selection_model_index;
+	// for the largest buildings, whose ring would be too thick otherwise
+	uint32_t large_selection_model_index;
 	// the wheat on farms
 	std::optional<uint32_t> crops_model_index;
 	void add_crops(const DrawnEntity& farm);

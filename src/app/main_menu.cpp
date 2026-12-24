@@ -87,6 +87,7 @@ MainMenu::MainMenu(Ui& ui, SoundPlayer& sound_player, std::unique_ptr<NetGame>& 
 		use_second_map();
 		return;
 	}
+	settings.last_epoch = std::min(settings.last_epoch, get_last_epoch(ui.get_data().version));
 	settings.map = {.seed = seed, .kind = MapKind::Continental, .side_length = 70, .player_count = 2};
 	settings.version = ui.get_data().version;
 	use_second_map();
@@ -94,7 +95,7 @@ MainMenu::MainMenu(Ui& ui, SoundPlayer& sound_player, std::unique_ptr<NetGame>& 
 
 void MainMenu::use_second_map()
 {
-	if (settings.version != formats::GameVersion::Second || second_maps.empty()) return;
+	if (!is_sequel(settings.version) || second_maps.empty()) return;
 	auto map = std::ranges::find(second_maps, settings.second_map, &SecondMapInfo::name);
 	if (map == second_maps.end()) map = second_maps.begin();
 	settings.second_map = map->name;
@@ -154,7 +155,7 @@ bool MainMenu::open_campaign(std::size_t index)
 {
 	try
 	{
-		if (campaigns.at(index).version == formats::GameVersion::Second) campaign_files.reset();
+		if (is_sequel(campaigns.at(index).version)) campaign_files.reset();
 		else campaign_files.emplace(campaigns[index].path);
 		campaign_index = index;
 		message.clear();
@@ -274,7 +275,7 @@ void MainMenu::draw_title()
 	begin_window("title", ImVec2(screen_size.x / 2.0f, screen_size.y * 0.65f), ImVec2(button.x + 40.0f, 7.0f * (button.y + 16.0f) + 20.0f));
 	ImGui::PushFont(ui.get_title_font());
 	if (ui.draw_button("Campaigns", button, !campaigns.empty()) && open_campaign(campaign_index)) screen = Screen::Campaigns;
-	const bool is_second = data.version == formats::GameVersion::Second;
+	const bool is_second = is_sequel(data.version);
 	if (ui.draw_button(is_second ? "Skirmish" : data.get_text(random_map_text, "Random Map").c_str(), button, !is_second || !second_maps.empty())) screen = Screen::Skirmish;
 	if (ui.draw_button("Load Game", button))
 	{
@@ -653,9 +654,12 @@ bool MainMenu::update_lobby()
 		leave_lobby("The host plays The Art of Conquest, which isn't installed here");
 		return false;
 	}
-	if (const bool is_second = ui.get_data().version == formats::GameVersion::Second; is_second != (net_game->get_settings().version == formats::GameVersion::Second))
+	// the first game and its expansion can be exchanged here, the others only in the start menu
+	const formats::GameVersion own_version = ui.get_data().version;
+	const formats::GameVersion host_version = net_game->get_settings().version;
+	if (own_version != host_version && (is_sequel(own_version) || is_sequel(host_version)))
 	{
-		leave_lobby(is_second ? "The host plays the first Empire Earth. Choose it with \"Other games\" to join." : "The host plays Empire Earth II. Choose it with \"Other games\" to join.");
+		leave_lobby(std::format("The host plays {}. Choose it in the start menu to join.", host_version == formats::GameVersion::Second ? "Empire Earth II" : host_version == formats::GameVersion::Third ? "Empire Earth III" : "the first Empire Earth"));
 		return false;
 	}
 	settings = net_game->get_settings();
@@ -873,7 +877,8 @@ void MainMenu::draw_skirmish()
 	if (net_game && !update_lobby()) return;
 	const bool is_host = !net_game || net_game->is_host();
 	const GameData& data = ui.get_data();
-	const bool is_second = data.version == formats::GameVersion::Second;
+	const bool is_second = is_sequel(data.version);
+	const bool is_third = data.version == formats::GameVersion::Third;
 	const float scale = Ui::get_scale();
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
 	const ImVec2 size(860.0f * scale, 975.0f * scale);
@@ -959,8 +964,9 @@ void MainMenu::draw_skirmish()
 			max_players = second_maps[map].max_players;
 			settings.map.player_count = std::min(settings.map.player_count, max_players);
 		}
-		uint32_t has_territories = settings.has_territories ? 1 : 0;
-		draw_choice("Territories", has_territories, 2, [](uint32_t i) { return std::string(i == 0 ? "No, build everywhere" : "Yes, claim them with city centers"); });
+		uint32_t has_territories = settings.has_territories && !is_third ? 1 : 0;
+		// the maps of the third game have none
+		if (!is_third) draw_choice("Territories", has_territories, 2, [](uint32_t i) { return std::string(i == 0 ? "No, build everywhere" : "Yes, claim them with city centers"); });
 		settings.has_territories = has_territories == 1;
 	}
 	else
@@ -983,8 +989,9 @@ void MainMenu::draw_skirmish()
 	uint32_t opponents = settings.map.player_count - 2;
 	draw_choice("Other players", opponents, max_players - 1, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;
-	uint32_t has_civilizations = settings.has_civilizations ? 1 : 0;
-	draw_choice("Civilizations", has_civilizations, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
+	// in the third game, everything belongs to one
+	uint32_t has_civilizations = settings.has_civilizations || is_third ? 1 : 0;
+	if (!is_third) draw_choice("Civilizations", has_civilizations, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
 	settings.has_civilizations = has_civilizations == 1;
 	draw_choice(data.get_text(resources_text, "Resources"), settings.resources, uint32_t(starting_resources.size()), [&](uint32_t i) { return data.get_text(starting_resources_texts[i], starting_resources[i].name); });
 	if (settings.map.kind == MapKind::Space)
@@ -996,7 +1003,7 @@ void MainMenu::draw_skirmish()
 	}
 	else
 	{
-		const uint32_t epoch_count = settings.version == formats::GameVersion::Original ? space_epoch : space_epoch + 1;
+		const uint32_t epoch_count = get_last_epoch(settings.version) + 1;
 		const auto get_epoch_name = [&](uint32_t i) { return i < data.epochs.size() ? data.get_epoch_name(i) : std::string("Space Age"); };
 		const bool had_all_epochs = settings.last_epoch + 1 >= epoch_count;
 		draw_choice(data.get_text(epoch_text, "Starting Epoch"), settings.epoch, uint32_t(data.epochs.size()), get_epoch_name);

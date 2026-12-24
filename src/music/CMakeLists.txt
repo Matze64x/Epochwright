@@ -20,7 +20,8 @@ add_library(music STATIC
 	reverb.hpp
 	synthesizer.cpp
 	synthesizer.hpp
+	vorbis.cpp
 )
 target_include_directories(music PUBLIC "${PROJECT_SOURCE_DIR}/src")
-target_include_directories(music SYSTEM PRIVATE "${dr_libs_SOURCE_DIR}")
+target_include_directories(music SYSTEM PRIVATE "${dr_libs_SOURCE_DIR}" "${stb_SOURCE_DIR}")
 target_link_libraries(music PUBLIC formats PRIVATE engine_options)

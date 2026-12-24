@@ -24,6 +24,8 @@ namespace app
 inline constexpr std::string_view skirmish_prefix = "skirmish:";
 // Those in Empire Earth II, followed by the name of the map, another colon and the numbers of a skirmish.
 inline constexpr std::string_view second_skirmish_prefix = "second:";
+// the same for Empire Earth III
+inline constexpr std::string_view third_skirmish_prefix = "third:";
 // and those of missions, followed by the version of the game (2 for Empire Earth II), the name of the campaign's file and that of the scenario
 inline constexpr std::string_view mission_prefix = "mission:";
 
@@ -74,12 +76,18 @@ AllPlayerSettings make_usual_players(ai::Difficulty difficulty = ai::Difficulty:
 
 // only in the expansion
 constexpr uint32_t space_epoch = 14;
+// that one can play in
+constexpr uint32_t get_last_epoch(formats::GameVersion version)
+{
+	constexpr uint32_t last_of_third_game = 4;
+	return version == formats::GameVersion::Original ? space_epoch - 1 : version == formats::GameVersion::Third ? last_of_third_game : space_epoch;
+}
 
 struct SkirmishSettings
 {
 	formats::GameVersion version = formats::GameVersion::Original;
 	RandomMapSettings map;
-	// instead of a random one, only for Empire Earth II
+	// instead of a random one, only for Empire Earth II and III
 	std::string second_map;
 	// on those maps: players only build in the territories that they claim with a city center
 	bool has_territories = true;
@@ -141,7 +149,6 @@ SkirmishSettings read_unfinished_skirmish(std::string_view name);
 // whose data a match with this name needs; throws like parse_skirmish()
 formats::GameVersion get_version(std::string_view name);
 // in Empire Earth II
-bool is_second_skirmish(std::string_view name);
 // whether it isn't a mission, in any of the games
 bool is_skirmish(std::string_view name);
 // The human is the one at this machine. Throws a std::runtime_error if the map isn't there or doesn't have enough places.

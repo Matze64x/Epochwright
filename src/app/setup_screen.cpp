@@ -84,7 +84,7 @@ void SetupScreen::draw_overlay()
 	ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(90, 65, 32, 255));
 	ImGui::Begin("setup", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
 	ImGui::PushFont(fonts.get_title());
-	ImGui::TextUnformatted(game == Game::First ? "Where is Empire Earth?" : "Where is Empire Earth II?");
+	ImGui::TextUnformatted(game == Game::First ? "Where is Empire Earth?" : game == Game::Second ? "Where is Empire Earth II?" : "Where is Empire Earth III?");
 	ImGui::PopFont();
 	ImGui::PushFont(fonts.get_text());
 	ImGui::PushTextWrapPos(0.0f);

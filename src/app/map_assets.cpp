@@ -229,7 +229,9 @@ std::optional<uint32_t> ModelLibrary::load_second(uint32_t entry, uint32_t regio
 		Action action;
 	};
 	// The first one that a model has counts. Only gates open, which never do anything else.
-	constexpr std::array states{State{"Idle", Action::Idle}, State{"Walk", Action::Walk}, State{"Attack1", Action::Attack}, State{"Death", Action::Death}, State{"Attack1", Action::Hunt}, State{"MineGold", Action::Mine}, State{"Mine", Action::Mine}, State{"Forage", Action::Forage}, State{"FarmHarvesting", Action::Farm}, State{"ChopWood", Action::Chop}, State{"Build", Action::Build}, State{"CarryWood", Action::Carry}, State{"Open", gate_action}};
+	constexpr std::array states{State{"Idle", Action::Idle}, State{"Walk", Action::Walk}, State{"Attack1", Action::Attack}, State{"Death", Action::Death}, State{"Attack1", Action::Hunt}, State{"MineGold", Action::Mine}, State{"Mine", Action::Mine}, State{"Forage", Action::Forage}, State{"FarmHarvesting", Action::Farm}, State{"ChopWood", Action::Chop}, State{"Build", Action::Build}, State{"CarryWood", Action::Carry}, State{"Open", gate_action},
+		// those of the third game only know one kind of work, and some machines only drive
+		State{"Harvest", Action::Chop}, State{"Harvest", Action::Mine}, State{"Harvest", Action::Build}, State{"Run", Action::Walk}};
 	std::array<std::string_view, states.size()> names;
 	std::ranges::transform(states, names.begin(), &State::name);
 	formats::GraphicsEntry graphics = data.graphics[entry];

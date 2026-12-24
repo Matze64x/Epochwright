@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -12,6 +13,10 @@
 #define DR_MP3_IMPLEMENTATION
 #define DR_MP3_NO_STDIO
 #include <dr_mp3.h>
+#define STB_VORBIS_HEADER_ONLY
+#define STB_VORBIS_NO_STDIO
+#define STB_VORBIS_NO_PUSHDATA_API
+#include <stb_vorbis.c>
 #ifdef _MSC_VER
 	#pragma warning(pop)
 #endif
@@ -21,6 +26,8 @@ namespace music
 struct Recording::Decoder
 {
 	drmp3 state;
+	// used instead of the other one, if there is one
+	std::unique_ptr<stb_vorbis, decltype(&stb_vorbis_close)> vorbis{nullptr, &stb_vorbis_close};
 	// for files with a single channel
 	std::vector<float> single_channel;
 	// only for files with another sample rate: how many of their frames are in one of the output, and where the output is
@@ -35,6 +42,17 @@ struct Recording::Decoder
 
 Recording::Recording(std::vector<std::byte> new_file, int sample_rate) : file(std::move(new_file)), decoder(std::make_unique<Decoder>())
 {
+	constexpr std::array<std::byte, 4> vorbis_start{std::byte('O'), std::byte('g'), std::byte('g'), std::byte('S')};
+	if (file.size() <= INT_MAX && std::ranges::starts_with(file, vorbis_start))
+	{
+		int error = 0;
+		decoder->vorbis.reset(stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(file.data()), int(file.size()), &error, nullptr));
+		if (!decoder->vorbis) throw std::runtime_error("The recording is not a valid OGG Vorbis file");
+		const stb_vorbis_info info = stb_vorbis_get_info(decoder->vorbis.get());
+		if (info.sample_rate == 0 || info.channels < 1 || info.channels > 2) throw std::runtime_error("The recording has an unsupported format");
+		decoder->step = double(info.sample_rate) / double(sample_rate);
+		return;
+	}
 	if (!drmp3_init_memory(&decoder->state, file.data(), file.size(), nullptr)) throw std::runtime_error("The recording is not a valid MP3 file");
 	decoder->step = double(decoder->state.sampleRate) / double(sample_rate);
 	if (decoder->state.sampleRate > 0 && decoder->state.channels <= 2) return;
@@ -44,7 +62,7 @@ Recording::Recording(std::vector<std::byte> new_file, int sample_rate) : file(st
 
 Recording::~Recording()
 {
-	drmp3_uninit(&decoder->state);
+	if (!decoder->vorbis) drmp3_uninit(&decoder->state);
 }
 
 void Recording::render(std::span<float> samples)
@@ -70,8 +88,32 @@ void Recording::render(std::span<float> samples)
 	}
 }
 
+void Recording::read_vorbis(std::span<float> samples)
+{
+	constexpr int channel_count = 2;
+	std::size_t done = 0;
+	bool has_restarted = false;
+	while (done + channel_count <= samples.size())
+	{
+		const std::span<float> rest = samples.subspan(done);
+		const int count = stb_vorbis_get_samples_float_interleaved(decoder->vorbis.get(), channel_count, rest.data(), int(std::min<std::size_t>(rest.size(), INT_MAX)));
+		done += std::size_t(std::max(count, 0)) * channel_count;
+		if (count > 0)
+		{
+			has_restarted = false;
+			continue;
+		}
+		// from the start again, unless there is nothing at all
+		if (has_restarted || stb_vorbis_seek_start(decoder->vorbis.get()) == 0) break;
+		has_restarted = true;
+		is_repeated = true;
+	}
+	std::ranges::fill(samples.subspan(done), 0.0f);
+}
+
 void Recording::read(std::span<float> samples)
 {
+	if (decoder->vorbis) return read_vorbis(samples);
 	const std::size_t frame_count = samples.size() / 2;
 	const bool is_stereo = decoder->state.channels == 2;
 	if (!is_stereo) decoder->single_channel.resize(frame_count);

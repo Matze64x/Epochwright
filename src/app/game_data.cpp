@@ -8,6 +8,7 @@
 #include <ranges>
 #include <stdexcept>
 
+#include "app/second_game.hpp"
 #include "formats/string_table.hpp"
 
 namespace app
@@ -24,6 +25,9 @@ std::map<uint32_t, std::string> load_strings(const std::filesystem::path& path)
 	return formats::read_string_table(std::as_bytes(std::span(data)));
 }
 } // namespace
+
+GameData::GameData(std::shared_ptr<const SecondGameModels> game) : version(game->is_third() ? formats::GameVersion::Third : formats::GameVersion::Second), second_game(std::move(game))
+{}
 
 GameData::GameData(const std::filesystem::path& game_directory, const std::optional<std::filesystem::path>& expansion_directory) : game_directory(game_directory), expansion_directory(expansion_directory), version(expansion_directory ? formats::GameVersion::Expansion : formats::GameVersion::Original), archive(game_directory / "Data" / "data.ssa")
 {

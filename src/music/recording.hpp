@@ -17,7 +17,7 @@ struct Samples
 // all of an MP3 file; throws a std::runtime_error if it isn't one
 Samples decode_mp3(std::span<const std::byte> file);
 
-// An MP3 file that is decoded while it plays, over and over.
+// An MP3 or OGG Vorbis file that is decoded while it plays, over and over.
 class Recording
 {
 public:
@@ -41,5 +41,6 @@ private:
 
 	// as it is stored
 	void read(std::span<float> samples);
+	void read_vorbis(std::span<float> samples);
 };
 } // namespace music

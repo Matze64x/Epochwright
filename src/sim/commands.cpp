@@ -274,7 +274,11 @@ void World::execute(const CheatCommand& command)
 	switch (command.cheat)
 	{
 	case Cheat::Resources:
-		for (uint32_t& amount : std::span(target.resources).first(rules.resource_count)) amount += std::min(command.value, max_resources - std::min(amount, max_resources));
+		for (std::size_t i = 0; i < rules.resource_count; i++)
+		{
+			uint32_t& amount = target.resources[i];
+			if (!rules.is_unused[i]) amount += std::min(command.value, max_resources - std::min(amount, max_resources));
+		}
 		break;
 	case Cheat::NextEpoch:
 	{
@@ -488,7 +492,7 @@ void World::execute(const AbilityCommand& command)
 void World::execute(const ExchangeCommand& command)
 {
 	const Entity* const market = find_building(command.player, command.market);
-	if (!market || !get_type(*market).is_market || command.resource >= rules.resource_count || command.resource == uint32_t(Resource::Gold)) return;
+	if (!market || !get_type(*market).is_market || command.resource >= rules.resource_count || rules.is_unused[command.resource] || command.resource == uint32_t(Resource::Gold)) return;
 	Resources& resources = players[command.player].resources;
 	uint32_t& gold = resources[std::size_t(Resource::Gold)];
 	uint32_t& other = resources[command.resource];

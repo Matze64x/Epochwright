@@ -15,6 +15,7 @@ namespace
 {
 constexpr std::string_view game_directory_prefix = "game_directory=";
 constexpr std::string_view second_game_directory_prefix = "second_game_directory=";
+constexpr std::string_view third_game_directory_prefix = "third_game_directory=";
 constexpr std::string_view sound_volume_prefix = "sound_volume=";
 constexpr std::string_view music_volume_prefix = "music_volume=";
 constexpr std::string_view player_name_prefix = "player_name=";
@@ -104,6 +105,7 @@ Settings load_settings(const std::filesystem::path& path)
 	{
 		if (line.starts_with(game_directory_prefix)) settings.game_directory = read_directory(std::string_view(line).substr(game_directory_prefix.size()));
 		else if (line.starts_with(second_game_directory_prefix)) settings.second_game_directory = read_directory(std::string_view(line).substr(second_game_directory_prefix.size()));
+		else if (line.starts_with(third_game_directory_prefix)) settings.third_game_directory = read_directory(std::string_view(line).substr(third_game_directory_prefix.size()));
 		else if (line.starts_with(sound_volume_prefix)) read_volume(std::string_view(line).substr(sound_volume_prefix.size()), settings.preferences.sound_volume);
 		else if (line.starts_with(music_volume_prefix)) read_volume(std::string_view(line).substr(music_volume_prefix.size()), settings.preferences.music_volume);
 		else if (line.starts_with(player_name_prefix)) settings.player_name = line.substr(player_name_prefix.size());
@@ -143,6 +145,7 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	std::ofstream file(new_path);
 	if (settings.game_directory) file << game_directory_prefix << settings.game_directory->string() << '\n';
 	if (settings.second_game_directory) file << second_game_directory_prefix << settings.second_game_directory->string() << '\n';
+	if (settings.third_game_directory) file << third_game_directory_prefix << settings.third_game_directory->string() << '\n';
 	file << sound_volume_prefix << settings.preferences.sound_volume << '\n' << music_volume_prefix << settings.preferences.music_volume << '\n' << updates_prefix << (settings.updates_automatically ? "automatic" : "off") << '\n';
 	file << title_prefix << (settings.preferences.shows_expansion_title ? "expansion" : "original") << '\n';
 	file << player_name_prefix << settings.player_name << '\n' << host_address_prefix << settings.host_address << '\n';

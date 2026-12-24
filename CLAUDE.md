@@ -13,7 +13,7 @@ the engine.
 - The original is a reference, not a specification. Improving behavior, physics or AI is welcome, as is designing our own
   solution where the original can't be worked out.
 - The first game and its expansion, The Art of Conquest, come first, and the expansion stays optional: everything has to work without it.
-  Empire Earth II is a target as well (then maybe III), but as a source of art and data for our own rules, not as a copy: mechanics that
+  Empire Earth II and III are targets as well, but as a source of art and data for our own rules, not as a copy: mechanics that
   aren't fun are left out or replaced. The first game must keep working as it does.
 
 ## Committing
@@ -61,6 +61,9 @@ Claude commits here on its own: one self-contained, working change per commit. P
   Empire Earth II is played with the same views: `second_rules` turns its tables into a `GameData` and `GameRules` of our kind, `second_match` its maps into scenarios,
   `second_terrain` makes the ground, `GameView::make_second_wall` puts its walls together from pillars and segments, and `second_pictures` knows which of its pictures replaces one of the first game's. Roads are drawn by the ground's shader (`GameView::find_roads`, `render::pack_roads`). In its maps, roads and walls are pieces at any angle, which `second_match` lays out in cells. `second_mission` finds its campaigns and makes a match from a mission. What only one of the games has is asked with
   `GameData::second_game`. `--second-game <directory>` alone shows its menu, `--map "second:<name of the map>:<numbers of a skirmish>"` starts a skirmish, also with `--simulate`.
+  Empire Earth III is played in the same way, so most of what is called "second" is for both: `third_tables` reads its XML tables into the objects of the second game's, and `third_rules` makes the rules from them
+  (`table_rules` is what both share). `SecondGameModels::is_third()` and `GameVersion::Third` tell them apart. Its options are `--third-game <directory>` and `--map "third:<name of the map>:<numbers of a skirmish>"`; the 11th number has to be 1,
+  or everybody is western. It only has wood and gold (`Rules::is_unused`), and no walls or campaigns.
   `start_menu` is our own menu before that of a game: which one to play, their folders, options and updates; scripts only get it with `--choose-game`. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have

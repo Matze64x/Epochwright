@@ -13,10 +13,13 @@
 
 #include <spdlog/spdlog.h>
 
+#include "app/second_game.hpp"
+
 namespace app
 {
 namespace
 {
+constexpr std::string_view third_music_directory = "data/music/Ambient";
 constexpr int sample_rate = 44100;
 constexpr uint64_t ms_between_attempts = 3000;
 constexpr uint64_t ms_between_pieces = 8000;
@@ -51,7 +54,13 @@ MusicBox::MusicBox(const GameData& data, float volume) : directory(data.game_dir
 	{
 		// every piece is a file
 		std::error_code error;
-		for (std::filesystem::directory_iterator file(data.game_directory / "music" / "Ambient", error); !error && file != std::filesystem::directory_iterator(); file.increment(error)) recordings.push_back(file->path());
+		const bool is_third = data.second_game->is_third();
+		const std::filesystem::path pieces = is_third ? data.game_directory / third_music_directory : data.game_directory / "music" / "Ambient";
+		for (std::filesystem::directory_iterator file(pieces, error); !error && file != std::filesystem::directory_iterator(); file.increment(error))
+		{
+			// the others are short answers to what happens, or for the globe
+			if (!is_third || file->path().filename().string().starts_with("B_")) recordings.push_back(file->path());
+		}
 		std::ranges::sort(recordings);
 	}
 	load_theme(data);
@@ -73,7 +82,7 @@ void MusicBox::load_theme(const GameData& data)
 	{
 		if (!entry)
 		{
-			theme = load_recording(data.game_directory / "music" / "Global" / "Shell_music.mp3");
+			theme = load_recording(data.second_game->is_third() ? data.game_directory / third_music_directory / "Shell.ogg" : data.game_directory / "music" / "Global" / "Shell_music.mp3");
 			return;
 		}
 		theme = std::make_unique<music::Recording>(data.archive.read(*entry), sample_rate);

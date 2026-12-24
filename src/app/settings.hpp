@@ -60,6 +60,8 @@ struct Settings
 	std::optional<std::filesystem::path> game_directory;
 	// of Empire Earth II
 	std::optional<std::filesystem::path> second_game_directory;
+	// and of Empire Earth III
+	std::optional<std::filesystem::path> third_game_directory;
 	Preferences preferences;
 	// whether an installed program looks for newer versions and installs them
 	bool updates_automatically = true;

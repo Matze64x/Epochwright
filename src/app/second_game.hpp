@@ -125,6 +125,7 @@ private:
 	// where the model of a look can be, by region
 	std::vector<std::string> find_model_files(const formats::DdfObject& look) const;
 	Model load(const formats::DdfObject& look, std::string_view file_name, std::optional<std::span<const std::string_view>> wanted_states) const;
+	Model load_farm(const formats::DdfObject& plot) const;
 	// nullptr if neither the look nor what it is based on has it
 	const formats::DdfValue* find_value(const formats::DdfObject& look, std::string_view name) const;
 	std::vector<std::byte> read_graphics(std::string_view file_name) const;

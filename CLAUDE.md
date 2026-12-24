@@ -54,6 +54,9 @@ Claude commits here on its own: one self-contained, working change per commit. P
   `GameRules` of their own, which have what only scenarios use. `--simulate` with a mission lists what of its script isn't supported, and its effects in order, `--model <name>` in a viewer for models, with `--second-game <directory>`
   for those of Empire Earth II (`second_game`, whose `nif_converter` turns bones into poses for the renderer), and with
   `--map <part of a name>` its maps (`second_map_viewer`).
+  Empire Earth II is played with the same views: `second_rules` turns its tables into a `GameData` and `GameRules` of our kind, `second_match` its maps into scenarios,
+  `second_terrain` makes the ground, and `second_pictures` knows which of its pictures replaces one of the first game's. What only one of the games has is asked with
+  `GameData::second_game`. `--second-game <directory>` alone shows its menu, `--map "second:<name of the map>:<numbers of a skirmish>"` starts a skirmish, also with `--simulate`.
   `game_chooser` asks which game to play if the second one is found as well; scripts only get it with `--choose-game`. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have

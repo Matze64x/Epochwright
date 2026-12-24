@@ -20,6 +20,11 @@ namespace
 {
 constexpr std::array<std::string_view, 4> look_types{"UnitModel", "CompositeModel", "WallModel", "FarmPlotModel"};
 constexpr std::string_view unit_type = "UnitType";
+constexpr std::string_view farm_plot_type = "FarmPlotModel";
+// in units of its model
+constexpr float farm_plot_size = 50.0f;
+// of all four plots, in cells
+constexpr float farm_size = 2.0f;
 // what everything does as long as nothing happens
 constexpr std::array<std::string_view, 1> first_state{"Idle"};
 constexpr int epoch_count = 15;
@@ -148,6 +153,7 @@ std::optional<SecondGameModels::FoundLook> SecondGameModels::find_look(std::stri
 	if (!scale) scale = find_scale(*look);
 	const formats::DdfValue* scale_type = find_value(whole, "ScaleType");
 	if (!scale_type) scale_type = find_value(*look, "ScaleType");
+	if (formats::is_same_name(look->type, farm_plot_type)) return FoundLook{.look = look, .scale = farm_size / (2.0f * farm_plot_size), .is_wall = false};
 	return FoundLook{.look = look, .scale = scale.value_or(building_scale), .is_wall = scale_type && formats::is_same_name(scale_type->text, wall_scale_name)};
 }
 
@@ -160,7 +166,47 @@ std::optional<SecondGameModels::Look> SecondGameModels::load_look(std::string_vi
 {
 	const std::optional<FoundLook> found = find_look(type);
 	if (!found) return std::nullopt;
+	if (formats::is_same_name(found->look->type, farm_plot_type)) return Look{.model = load_farm(*found->look), .scale = found->scale, .is_wall = false};
 	return Look{.model = load(*found->look, find_model_files(*found->look)[0], states), .scale = found->scale, .is_wall = found->is_wall};
+}
+
+// four plots next to each other
+ModelSource::Model SecondGameModels::load_farm(const formats::DdfObject& plot) const
+{
+	const std::vector<std::string> files = find_model_files(plot);
+	// with everything ripe; the first one is only soil
+	Model model = load(plot, files[files.size() > 1 ? 1 : 0], first_state);
+	formats::CemModel& farm = model.asset.model;
+	const formats::CemModel single = farm;
+	const uint32_t vertex_count = uint32_t(single.frames.at(0).vertices.size());
+	for (formats::CemFrame& frame : farm.frames) frame.vertices.clear();
+	for (std::vector<uint32_t>& level : farm.levels) level.clear();
+	farm.materials.clear();
+	uint32_t copy = 0;
+	for (const float x : {-0.5f, 0.5f})
+	{
+		for (const float y : {-0.5f, 0.5f})
+		{
+			for (std::size_t i = 0; i < single.frames.size(); i++)
+			{
+				for (formats::CemVertex vertex : single.frames[i].vertices)
+				{
+					vertex.position[0] += x * farm_plot_size;
+					vertex.position[1] += y * farm_plot_size;
+					farm.frames[i].vertices.push_back(vertex);
+				}
+			}
+			for (formats::CemMaterial material : single.materials)
+			{
+				for (std::size_t level = 0; level < material.ranges.size(); level++) material.ranges[level].first += uint32_t(single.levels[level].size() / 3) * copy;
+				material.first_vertex += vertex_count * copy;
+				farm.materials.push_back(std::move(material));
+			}
+			for (std::size_t level = 0; level < single.levels.size(); level++) farm.levels[level].append_range(single.levels[level]);
+			copy++;
+		}
+	}
+	return model;
 }
 
 std::optional<float> SecondGameModels::find_look_scale(std::string_view type) const
@@ -399,12 +445,18 @@ std::vector<std::string> SecondGameModels::find_model_files(const formats::DdfOb
 	// some have several to choose from
 	const formats::DdfValue* const models = model ? nullptr : find_value(look, "DefaultModelList");
 	if (models && !models->items.empty()) model = &models->items[0];
-	if (!model) return files;
-	const std::string name = formats::normalize_entry_name(remove_extension(model->text));
 	const auto add = [&](std::string file_name)
 	{
 		if (graphics_paths.contains(file_name)) files.push_back(std::move(file_name));
 	};
+	// farms have a model for each state, from the seeds to the harvest
+	const formats::DdfValue* const states = model || !formats::is_same_name(look.type, farm_plot_type) ? nullptr : find_value(look, "States");
+	for (std::size_t i = 0; states && i < states->items.size(); i++)
+	{
+		if (const formats::DdfValue* const state_model = states->items[i].find("ModelName")) add(std::format("{}.nifcache", formats::normalize_entry_name(remove_extension(state_model->text))));
+	}
+	if (!model) return files;
+	const std::string name = formats::normalize_entry_name(remove_extension(model->text));
 	add(std::format("{}.nifcache", name));
 	for (const std::string_view suffix : region_suffixes) add(std::format("{}{}.nifcache", name, suffix));
 	return files;

@@ -435,6 +435,7 @@ void World::update_construction(EntityId id)
 			building.hit_points = std::min(building.hit_points + get_built() - before, type.hit_points);
 			if (building.ticks_to_build == 0) players[building.player].statistics.buildings_built++;
 			if (building.ticks_to_build == 0 && type.is_bridge) open_bridge(building, true);
+			if (building.ticks_to_build == 0 && type.is_wonder) reward_wonder(building.player);
 		}
 		else
 		{
@@ -1059,6 +1060,7 @@ void World::work_on_conversion(Entity& entity)
 		for (const uint32_t research : known) finish_research(entity.player, research);
 	}
 	if (mission) mission->count_conversion(entity.player, target);
+	for (std::size_t i = 0; i < resource_count; i++) players[entity.player].resources[i] += civilizations[entity.player].conversion_reward[i];
 	target.player = entity.player;
 	players[target.player].population += population;
 	target.hit_points = std::min(target.hit_points, get_type(target).hit_points);

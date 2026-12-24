@@ -137,6 +137,8 @@ struct Bonus
 	uint32_t sight = 0;
 	// not in percent: how many more can work there
 	uint32_t workers = 0;
+	// how much faster the energy for its powers comes back
+	uint32_t energy_rate = 0;
 	// adds to those of the type
 	Skills skills{};
 };
@@ -182,6 +184,16 @@ struct Civilization
 	uint32_t refund = 0;
 	// can pay with either of them for the other one
 	bool swaps_gold_and_iron = false;
+	// how much less of a resource everything costs
+	std::array<uint32_t, resource_count> resource_reduction{};
+	// how much more its traders earn
+	uint32_t trade = 0;
+	// what it gets for converting somebody, not in percent
+	Resources conversion_reward{};
+	// for a wonder: of what the next epoch costs
+	uint32_t wonder_reward = 0;
+	// some research of each new epoch is done at once
+	bool has_free_research = false;
 };
 
 // EntityType::max_energy is in points, but it comes back in smaller parts

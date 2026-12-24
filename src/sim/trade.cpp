@@ -85,7 +85,7 @@ void World::update_trade(EntityId id)
 	// the first time, it hasn't brought anything yet
 	if (entity.has_goods)
 	{
-		const uint32_t gold = get_trade_gains(entity, entities[partner], entities[market]);
+		const uint32_t gold = get_trade_gains(entity, entities[partner], entities[market]) * (100 + civilizations[entity.player].trade) / 100;
 		players[entity.player].resources[std::size_t(Resource::Gold)] += gold;
 		if (host != entity.player) players[host].resources[std::size_t(Resource::Gold)] += gold / 2;
 		if (mission) mission->count_trade(entity.player, entities[partner].player == entity.player ? host : entities[partner].player);

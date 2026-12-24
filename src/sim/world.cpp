@@ -197,12 +197,19 @@ uint64_t hash_setup(const Setup& setup)
 			for (const uint32_t gain : bonus.gains) hash.add(gain);
 			for (const uint32_t value : {bonus.attack_rate, bonus.splash_radius, bonus.ammunition, bonus.cost_reduction, bonus.time_reduction}) hash.add(value);
 			if (bonus.sight > 0 || bonus.workers > 0) hash.add(uint64_t(bonus.sight) << 32 | bonus.workers);
+			if (bonus.energy_rate > 0) hash.add(bonus.energy_rate);
 			add_skills(hash, setup.rules, bonus.skills);
 		}
 		add_work(hash, setup.rules, civilization.gathering);
 		for (const uint32_t value : {civilization.population, civilization.conversion_resistance, civilization.high_ground}) hash.add(value);
 		if (civilization.power) hash.add(uint64_t(*civilization.power) + 1);
 		for (const uint32_t group : civilization.groups) hash.add(group);
+		// only if there are any, so that games without them stay the same
+		if (civilization.trade > 0) hash.add(civilization.trade);
+		if (civilization.wonder_reward > 0) hash.add(civilization.wonder_reward);
+		if (civilization.has_free_research) hash.add(true);
+		if (civilization.resource_reduction != Resources()) add_resources(hash, setup.rules, civilization.resource_reduction);
+		if (civilization.conversion_reward != Resources()) add_resources(hash, setup.rules, civilization.conversion_reward);
 		if (civilization.enslaves_workers || civilization.refund > 0 || civilization.swaps_gold_and_iron) hash.add(uint64_t(civilization.refund) << 2 | uint64_t(civilization.enslaves_workers) << 1 | uint64_t(civilization.swaps_gold_and_iron));
 	}
 	return hash.get();
@@ -257,6 +264,7 @@ World::World(const Setup& setup) : setup_hash(hash_setup(setup)), rules(setup.ru
 			if (bonus.cost_reduction > 100 || bonus.time_reduction > 100) throw std::invalid_argument("A civilization saves more than everything");
 			update_type(id, type);
 		}
+		if (std::ranges::any_of(player.civilization.resource_reduction, [](uint32_t reduction) { return reduction > 100; })) throw std::invalid_argument("A civilization saves more than everything");
 		// whoever starts later has done everything up to then
 		for (const Tech& tech : rules.techs)
 		{
@@ -474,6 +482,7 @@ void World::update_type(PlayerId player, uint32_t index)
 		improved.armor[i] = type.armor[i] + add_bonus(base, bonus.gains[stat]) - base + base * gains[stat] / 100;
 	}
 	improved.ticks_between_attacks = type.ticks_between_attacks * 100 / (100 + bonus.attack_rate);
+	improved.energy_per_tick = type.energy_per_tick * (100 + bonus.energy_rate) / 100;
 	if (type.max_workers > 0) improved.max_workers += bonus.workers;
 	improved.skills = join(type.skills, bonus.skills);
 	improved.splash_radius = type.splash_radius * get_ratio(bonus.splash_radius);
@@ -590,6 +599,10 @@ Resources World::get_costs(PlayerId player, const Tech& tech) const
 	{
 		for (uint32_t& cost : costs) cost = (cost * (100 - bonus->cost_reduction) + 50) / 100;
 	}
+	for (std::size_t i = 0; i < resource_count; i++)
+	{
+		if (const uint32_t reduction = civilizations[player].resource_reduction[i]; reduction > 0) costs[i] = (costs[i] * (100 - reduction) + 50) / 100;
+	}
 	if (const uint32_t reduction = get_reduction(player, tech, &Research::Change::cost_reduction); reduction > 0)
 	{
 		for (uint32_t& cost : costs) cost = (cost * (100 - reduction) + 50) / 100;
@@ -630,6 +643,34 @@ void World::advance_epoch(PlayerId player)
 	{
 		if (tech.is_automatic && tech.first_epoch == players[player].epoch && is_for(player, tech)) do_upgrades(player, tech);
 	}
+	if (civilizations[player].has_free_research) do_free_research(player);
+}
+
+// It isn't known before which one, but is the same on every machine.
+void World::do_free_research(PlayerId player)
+{
+	std::vector<uint32_t> choices;
+	for (uint32_t i = 0; i < rules.techs.size(); i++)
+	{
+		const Tech& tech = rules.techs[i];
+		// levels of a unit aren't for everybody, so they don't count
+		if (tech.research && !tech.group && tech.first_epoch == players[player].epoch && !players[player].research.contains(*tech.research) && !players[player].forbidden_techs.contains(i)) choices.push_back(*tech.research);
+	}
+	if (choices.empty()) return;
+	Hash hash;
+	hash.add(tick_count);
+	hash.add(player);
+	finish_research(player, choices[hash.get() % choices.size()]);
+}
+
+void World::reward_wonder(PlayerId player)
+{
+	const uint32_t percentage = civilizations[player].wonder_reward;
+	const uint32_t epoch = players[player].epoch;
+	const auto advance = std::ranges::find_if(rules.techs, [&](const Tech& tech) { return tech.advances_epoch() && tech.first_epoch == epoch; });
+	if (percentage == 0 || advance == rules.techs.end()) return;
+	const Resources costs = get_costs(player, *advance);
+	for (std::size_t i = 0; i < resource_count; i++) players[player].resources[i] += costs[i] * percentage / 100;
 }
 
 uint32_t World::get_ticks(PlayerId player, const Tech& tech, uint32_t producer) const

@@ -323,3 +323,45 @@ TEST_CASE("setups with impossible civilizations are rejected")
 	setup.heights.resize(3);
 	CHECK_THROWS_AS(World(setup), std::invalid_argument);
 }
+
+TEST_CASE("a civilization can save some resources, and gets something for wonders, conversions and epochs")
+{
+	sim::Civilization civilization;
+	civilization.resource_reduction[std::size_t(sim::Resource::Gold)] = 20;
+	civilization.has_free_research = true;
+	civilization.wonder_reward = 50;
+	civilization.conversion_reward[std::size_t(sim::Resource::Food)] = 60;
+	sim::Setup setup = make_game(civilization);
+	sim::EntityType wonder_type = setup.rules.types[barracks];
+	wonder_type.is_wonder = true;
+	setup.rules.types.push_back(wonder_type);
+	const uint32_t wonder = uint32_t(setup.rules.types.size()) - 1;
+	setup.rules.types[priest].ticks_between_attacks = 20;
+	sim::Research research;
+	research.population = 5;
+	setup.rules.research = {research, research};
+	setup.rules.techs.push_back({.costs = {100, 0, 0, 100, 0}, .ticks = 10, .first_epoch = 0, .last_epoch = 0, .producers = {barracks}});
+	setup.rules.techs.push_back({.costs = {1, 0, 0, 0, 0}, .ticks = 10, .first_epoch = 1, .last_epoch = 9, .producers = {barracks}, .research = 0});
+	setup.rules.techs.push_back({.costs = {1, 0, 0, 0, 0}, .ticks = 10, .first_epoch = 2, .last_epoch = 9, .producers = {barracks}, .research = 1});
+	setup.rules.techs.push_back({.type = wonder, .costs = {}, .ticks = 10, .first_epoch = 0, .last_epoch = 9, .producers = {worker}});
+	add_entity(setup, barracks, at(10, 10));
+	add_entity(setup, worker, at(14, 14));
+	add_entity(setup, priest, at(20, 5));
+	add_entity(setup, soldier, at(22, 5), 2);
+	add_entity(setup, barracks, at(25, 25), 2);
+	World world(setup);
+	CHECK(world.get_costs(1, setup.rules.techs[train_soldier]) == sim::Resources{50, 0, 0, 20, 0});
+	CHECK(world.get_costs(2, setup.rules.techs[train_soldier]) == sim::Resources{50, 0, 0, 25, 0});
+
+	const auto get_food = [&](sim::PlayerId player) { return world.get_players()[player].resources[std::size_t(sim::Resource::Food)]; };
+	run(world, {sim::BuildCommand{.player = 1, .entities = {1}, .tech = 5, .position = at(14, 18)}, sim::InteractCommand{.player = 1, .entities = {2}, .target = 3}}, 600);
+	// half of the next epoch, and what it converted
+	CHECK(world.get_entities()[3].player == 1);
+	CHECK(get_food(1) == 1000 + 50 + 60);
+
+	run(world, {sim::TrainCommand{.player = 1, .building = 0, .tech = 2}, sim::TrainCommand{.player = 2, .building = 4, .tech = 2}}, 50);
+	CHECK(world.get_players()[1].epoch == 1);
+	CHECK(world.get_players()[2].epoch == 1);
+	CHECK(world.get_players()[1].research == std::set<uint32_t>{0});
+	CHECK(world.get_players()[2].research.empty());
+}

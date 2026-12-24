@@ -731,6 +731,8 @@ private:
 	// by research, in percent
 	uint32_t get_reduction(PlayerId player, const Tech& tech, uint32_t Research::Change::* reduction) const;
 	void advance_epoch(PlayerId player);
+	void do_free_research(PlayerId player);
+	void reward_wonder(PlayerId player);
 
 	// behavior.cpp
 	void set_order(Entity& entity, Order order, EntityId target = 0);

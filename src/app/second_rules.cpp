@@ -44,6 +44,8 @@ constexpr uint32_t first_epoch_string_id = 30145;
 
 // Our own choices, where the game has something else or nothing. It pays epochs and research with tech points.
 constexpr uint32_t food_per_tech_point = 20;
+// of the veterans among the own units of civilizations, and again of the elite; twice as much as in the game
+constexpr uint32_t level_gain = 10;
 constexpr uint32_t gold_per_tech_point = 12;
 constexpr double seconds_to_advance = 45.0;
 constexpr double seconds_to_research = 30.0;
@@ -211,10 +213,12 @@ public:
 		add_powers();
 		add_types();
 		add_production();
+		end_own_units();
 		add_leaders();
 		add_missiles();
 		add_civilizations();
 		add_research();
+		add_levels();
 		add_rest();
 		return finish();
 	}
@@ -397,7 +401,7 @@ private:
 	void add_unit_powers(std::string_view name, sim::EntityType& type) const
 	{
 		constexpr sim::Fixed leader_range = sim::Fixed::from_int(7);
-		const bool is_spy = formats::is_same_name(name, "Spy");
+		const bool is_spy = tables.is_a(std::string(name), "Spy");
 		const auto leader = std::ranges::find(leaders, name, &Leader::type);
 		if (!is_spy && leader == leaders.end()) return;
 		constexpr double seconds_to_recharge = 60.0;
@@ -851,6 +855,7 @@ private:
 				{
 					const auto row = std::ranges::find_if(effect_rows, [&](const Row& other) { return other.size() >= 8 && formats::is_same_name(other[0], effects->items[i].text); });
 					if (row != effect_rows.end()) add_bonus(*row, civilization);
+					else if (const formats::DdfObject* const special = tables.find_object("UpgradeCivRegBonus", effects->items[i].text)) add_special_bonus(special->value, civilization);
 				}
 			}
 			std::string units;
@@ -860,6 +865,39 @@ private:
 				if (tech.group == group && tech.type) units += (units.empty() ? "Own units: " : ", ") + data.get_text(data.objects[*tech.type].name_string_id, "");
 			}
 			if (!units.empty()) civilization.descriptions.push_back(std::move(units));
+		}
+	}
+
+	// What isn't about a number of a unit. The game pays them with tech points.
+	static void add_special_bonus(const formats::DdfValue& bonus, GameCivilization& civilization)
+	{
+		const formats::DdfValue* const action = bonus.find("onAction");
+		if (!action) return;
+		const uint32_t amount = uint32_t(std::lround(std::abs(get_number(bonus.find("amount")))));
+		if (formats::is_same_name(action->text, "CostModification"))
+		{
+			const uint32_t reduction = uint32_t(std::lround(std::abs(get_number(bonus.find("amount2")))));
+			// all but those that everybody has from the start
+			for (const sim::Resource resource : {sim::Resource::Iron, sim::Resource::Tin, sim::Resource::Saltpeter, sim::Resource::Oil, sim::Resource::Uranium}) civilization.bonuses.resource_reduction[std::size_t(resource)] = reduction;
+			civilization.descriptions.push_back(std::format("Everything costs {}% less tin, iron, saltpeter, oil and uranium", reduction));
+		}
+		else if (formats::is_same_name(action->text, "BuiltWonder"))
+		{
+			civilization.bonuses.wonder_reward = amount;
+			civilization.descriptions.push_back("A wonder brings the resources for the next epoch");
+		}
+		else if (formats::is_same_name(action->text, "Convert"))
+		{
+			const uint32_t food = amount * food_per_tech_point;
+			const uint32_t gold = amount * gold_per_tech_point;
+			civilization.bonuses.conversion_reward[std::size_t(sim::Resource::Food)] = food;
+			civilization.bonuses.conversion_reward[std::size_t(sim::Resource::Gold)] = gold;
+			civilization.descriptions.push_back(std::format("{} food and {} gold for each converted enemy", food, gold));
+		}
+		else if (formats::is_same_name(action->text, "EpochAdvance"))
+		{
+			civilization.bonuses.has_free_research = true;
+			civilization.descriptions.push_back("Each new epoch brings one of its research for free");
 		}
 	}
 
@@ -873,6 +911,12 @@ private:
 		{
 			civilization.bonuses.gathering[std::size_t(sim::Work::GoldMining)] += amount;
 			civilization.descriptions.push_back(std::format("Citizens mine gold {}% faster", amount));
+			return;
+		}
+		if (factor == "TradeRouteDrop")
+		{
+			civilization.bonuses.trade += amount;
+			civilization.descriptions.push_back(std::format("Traders earn {}% more", amount));
 			return;
 		}
 		if (factor == "ConversionResistance")
@@ -889,16 +933,19 @@ private:
 			return;
 		}
 		const bool is_cheaper = factor == "Cost" && value < 0.0f;
-		if (!is_cheaper && factor != "HitPoints" && factor != "Damage") return;
+		const bool is_faster = factor == "PowerRechargeTime" && value < 0.0f && amount < 100;
+		if (!is_cheaper && !is_faster && factor != "HitPoints" && factor != "Damage") return;
 		std::set<std::string> names;
 		for (const uint32_t index : find_affected(row[2]))
 		{
 			const sim::EntityType& type = rules.types[index];
 			// others can't have the units of a single civilization
 			const auto is_available = [&](const sim::Tech& tech) { return tech.type == index && (!tech.group || std::ranges::contains(civilization.bonuses.groups, *tech.group)); };
-			if (std::ranges::none_of(rules.techs, is_available) || (factor == "Damage" && type.damage == 0)) continue;
+			if (std::ranges::none_of(rules.techs, is_available) || (factor == "Damage" && type.damage == 0) || (is_faster && !type.converts && type.powers.empty())) continue;
 			sim::Bonus& bonus = civilization.bonuses.types[index];
 			if (is_cheaper) bonus.cost_reduction += amount;
+			// so much less time is more often
+			else if (is_faster) (type.converts ? bonus.attack_rate : bonus.energy_rate) += amount * 100 / (100 - amount);
 			else bonus.gains[std::size_t(factor == "Damage" ? sim::Stat::Damage : sim::Stat::HitPoints)] += amount;
 			// wonders all have names of their own
 			names.insert(type.is_wonder ? "wonders" : describe_type(objects[index].type));
@@ -907,7 +954,8 @@ private:
 		std::string list;
 		for (const std::string& name : names) list += (list.empty() ? "" : ", ") + name;
 		list[0] = char(std::toupper(list[0]));
-		civilization.descriptions.push_back(is_cheaper ? std::format("{}: {}% cheaper", list, amount) : std::format("{}: +{}% {}", list, amount, factor == "Damage" ? "damage" : "hit points"));
+		if (is_faster) civilization.descriptions.push_back(std::format("{}: recover {}% faster", list, amount));
+		else civilization.descriptions.push_back(is_cheaper ? std::format("{}: {}% cheaper", list, amount) : std::format("{}: +{}% {}", list, amount, factor == "Damage" ? "damage" : "hit points"));
 	}
 
 	void add_production()
@@ -928,6 +976,63 @@ private:
 			const std::vector<uint32_t>& all = found->second;
 			for (std::size_t i = 0; i < all.size(); i++) add_version(row, all, i, first_epoch, producers);
 			for (std::size_t i = first_tech; i < rules.techs.size(); i++) rules.techs[i].group = group;
+		}
+	}
+
+	// The own units of civilizations keep their type for five epochs, after which there is another one.
+	void end_own_units()
+	{
+		for (sim::Tech& tech : rules.techs)
+		{
+			if (!tech.type || !tech.group) continue;
+			std::string next = objects[*tech.type].type;
+			if (!next.starts_with("UniqueUnit") || next.back() < '1' || next.back() > '2') continue;
+			next.back()++;
+			const auto successor = versions.find(formats::normalize_entry_name(next));
+			if (successor == versions.end()) continue;
+			const auto other = std::ranges::find(rules.techs, std::optional(successor->second[0]), &sim::Tech::type);
+			if (other == rules.techs.end() || other->first_epoch <= tech.first_epoch) continue;
+			tech.last_epoch = other->first_epoch - 1;
+			entry_of(tech).last_epoch = tech.last_epoch;
+		}
+	}
+
+	formats::TechEntry& entry_of(const sim::Tech& tech)
+	{
+		const auto& [epoch, index] = entries[std::size_t(&tech - rules.techs.data())];
+		return data.epochs[epoch].techs[*index];
+	}
+
+	// Two levels for each of these units. Others get their new versions instead.
+	void add_levels()
+	{
+		constexpr std::array<std::pair<std::string_view, std::string_view>, 2> levels{{{"_Veteran", "Veterans"}, {"_Elite", "Elite"}}};
+		const std::size_t unit_count = rules.techs.size();
+		for (std::size_t i = 0; i < unit_count; i++)
+		{
+			const sim::Tech unit = rules.techs[i];
+			if (!unit.type || !unit.group || rules.types[*unit.type].is_wonder) continue;
+			std::optional<uint32_t> previous;
+			for (const auto& [suffix, title] : levels)
+			{
+				const std::string name = objects[*unit.type].type + std::string(suffix);
+				const auto row = std::ranges::find_if(tech_rows, [&](const Row& other) { return formats::is_same_name(other[0], name); });
+				if (row == tech_rows.end()) continue;
+				const uint32_t epoch = std::clamp(parse_count((*row)[std::size_t(TechColumn::Epoch)]), 1u, epoch_count) - 1;
+				sim::Tech tech{.costs = get_costs(*row, std::size_t(TechColumn::Costs)), .ticks = to_ticks(parse_number((*row)[std::size_t(TechColumn::Time)])), .first_epoch = epoch, .last_epoch = last_epoch, .producers = unit.producers};
+				tech.group = unit.group;
+				tech.research = uint32_t(rules.research.size());
+				if (previous) tech.required_research = {{*previous}};
+				previous = tech.research;
+				const sim::EntityType& type = rules.types[*unit.type];
+				sim::Research research;
+				sim::Research::Change& change = research.types[*unit.type];
+				change.hit_points = level_gain;
+				if (type.damage > 0) change.damage = std::max((type.damage * level_gain + 50) / 100, 1u);
+				rules.research.push_back(std::move(research));
+				std::string text = std::format("{}: {}\n+{}% hit points and damage", title, data.get_text(data.objects[*unit.type].name_string_id, ""), level_gain);
+				add_tech(std::move(tech), {.name = name, .description_string_id = add_string(std::move(text)), .button_id = add_button((*row)[std::size_t(TechColumn::Icon)])}, epoch);
+			}
 		}
 	}
 
@@ -1034,6 +1139,8 @@ private:
 			return true;
 		}
 		std::set<std::string> names;
+		// of single civilizations, which only make the list long
+		std::set<std::string> own_names;
 		for (const uint32_t index : affected)
 		{
 			const sim::EntityType& type = rules.types[index];
@@ -1051,8 +1158,10 @@ private:
 			else if (factor == "ConvertTimeModifier" && type.converts) change.recharge_rate += amount;
 			else continue;
 			research.types[index] = change;
-			names.insert(data.objects[versions.at(formats::normalize_entry_name(objects[index].type))[0]].name);
+			const auto producing = std::ranges::find(rules.techs, std::optional(index), &sim::Tech::type);
+			(producing->group && !type.is_wonder ? own_names : names).insert(data.objects[versions.at(formats::normalize_entry_name(objects[index].type))[0]].name);
 		}
+		if (names.empty()) names = own_names;
 		if (names.empty()) return false;
 		std::string list;
 		for (const std::string& name : names)

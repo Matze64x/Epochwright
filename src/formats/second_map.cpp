@@ -29,6 +29,8 @@ struct Chunk
 	// up to its first child, or all if there is none
 	std::span<const std::byte> data;
 	std::vector<Chunk> children;
+	// what is before each of its children but the first one
+	std::vector<std::span<const std::byte>> gaps;
 
 	const Chunk* find(std::string_view child_name) const
 	{
@@ -44,10 +46,11 @@ struct Chunk
 };
 
 // the chunk at the offset and its siblings
-std::vector<Chunk> read_chunks(std::span<const std::byte> file, std::size_t offset, uint32_t depth)
+std::vector<Chunk> read_chunks(std::span<const std::byte> file, std::size_t offset, uint32_t depth, std::vector<std::span<const std::byte>>& gaps)
 {
 	if (depth > max_depth) throw FormatError("The map has too many chunks within each other");
 	std::vector<Chunk> chunks;
+	std::size_t last_end = offset;
 	while (true)
 	{
 		if (offset > file.size()) throw FormatError("The map has a chunk after its end");
@@ -62,9 +65,11 @@ std::vector<Chunk> read_chunks(std::span<const std::byte> file, std::size_t offs
 		const std::size_t data_start = offset + reader.get_position();
 		const std::size_t data_end = child == no_offset ? end : child;
 		// everything follows what refers to it, so this ends
-		if (end > file.size() || data_end < data_start || data_end > end || (next != no_offset && next <= offset)) throw FormatError(std::format("The map's chunk \"{}\" has an invalid size", chunk.name));
+		if (end > file.size() || data_end < data_start || data_end > end || (next != no_offset && next < end)) throw FormatError(std::format("The map's chunk \"{}\" has an invalid size", chunk.name));
 		chunk.data = file.subspan(data_start, data_end - data_start);
-		if (child != no_offset) chunk.children = read_chunks(file.first(end), child, depth + 1);
+		if (child != no_offset) chunk.children = read_chunks(file.first(end), child, depth + 1, chunk.gaps);
+		if (chunks.size() > 1) gaps.push_back(file.subspan(last_end, offset - last_end));
+		last_end = end;
 		if (next == no_offset) return chunks;
 		offset = next;
 	}
@@ -199,13 +204,228 @@ void read_start_positions(const Chunk& chunk, SecondMap& map)
 		map.start_positions.push_back({.player = reader.read_u32(), .position = check_position(map, x, y)});
 	}
 }
-} // namespace
 
-SecondMap read_second_map(std::span<const std::byte> data)
+// The children of some chunks have names, which are before them: the first one after the count, the others in the gaps.
+std::vector<std::string> read_child_names(const Chunk& chunk)
+{
+	std::vector<std::string> names;
+	if (chunk.children.empty()) return names;
+	ByteReader first(chunk.data);
+	first.read_u32();
+	names.push_back(read_text(first));
+	for (const std::span<const std::byte> gap : chunk.gaps)
+	{
+		ByteReader reader(gap);
+		names.push_back(read_text(reader));
+	}
+	return names;
+}
+
+template<std::size_t N>
+std::array<float, N> read_floats(ByteReader& reader)
+{
+	std::array<float, N> values{};
+	for (float& value : values) value = reader.read_f32();
+	return values;
+}
+
+std::vector<SecondMap::Name> read_names(const Chunk& map_chunk, std::string_view chunk_name)
+{
+	std::vector<SecondMap::Name> names;
+	const Chunk* const chunk = map_chunk.find(chunk_name);
+	if (!chunk) return names;
+	ByteReader reader(chunk->data);
+	const uint32_t count = reader.read_u32();
+	check_count(reader, count, 6);
+	for (uint32_t i = 0; i < count; i++)
+	{
+		std::string name = read_text(reader);
+		names.push_back({.name = std::move(name), .id = reader.read_u32()});
+	}
+	return names;
+}
+
+SecondMap::Player read_player(const Chunk& chunk)
+{
+	ByteReader reader(chunk.data);
+	SecondMap::Player player{};
+	player.id = reader.read_u32();
+	player.civilization = int32_t(reader.read_u32());
+	// unknown, always 0
+	reader.read_u8();
+	player.leader = read_text(reader);
+	// unknown, mostly 35
+	reader.read_f32();
+	player.color = reader.read_u32();
+	player.name = read_text(reader);
+	// the same without a key, if there is one
+	constexpr uint16_t no_text = 0xffff;
+	// older ones only have a byte there that says whether it is a key
+	constexpr std::size_t old_rest = 9;
+	if (reader.get_remaining() == old_rest) reader.read_u8();
+	else if (const uint16_t length = reader.read_u16(); length != no_text)
+	{
+		const std::string name = to_utf8(reader.read_bytes(length));
+		if (player.name.empty()) player.name = name;
+	}
+	player.is_computer = reader.read_u32() != 0;
+	// its technologies: the player, the epoch, the civilization, and the epoch again
+	if (const Chunk* const techs = chunk.find("TeTr"))
+	{
+		ByteReader tech_reader(techs->data);
+		tech_reader.read_u32();
+		player.epoch = tech_reader.read_u32();
+	}
+	return player;
+}
+
+void read_areas(const Chunk& chunk, SecondMap& map)
+{
+	const std::vector<std::string> names = read_child_names(chunk);
+	for (std::size_t i = 0; i < chunk.children.size(); i++)
+	{
+		ByteReader reader(chunk.children[i].data);
+		const uint32_t kind = reader.read_u32();
+		if (kind > 1) throw FormatError("The map has an area of an unknown shape");
+		SecondMap::Area area{.name = names[i], .center = read_floats<2>(reader), .size = {}, .angle = 0.0f, .is_circle = kind == 0};
+		if (area.is_circle)
+		{
+			const float radius = reader.read_f32();
+			area.size = {radius, radius};
+		}
+		else
+		{
+			area.size = read_floats<2>(reader);
+			area.angle = reader.read_f32();
+		}
+		map.areas.push_back(std::move(area));
+	}
+}
+
+SecondMap::Shot read_shot(const Chunk& chunk, std::string name)
+{
+	ByteReader reader(chunk.data);
+	SecondMap::Shot shot{.name = std::move(name), .followed_unit = {}, .offset = {}, .points = {}, .targets = {}, .times = {}};
+	// what the editor shows as its length
+	reader.read_f32();
+	if (reader.read_u8() != 0)
+	{
+		shot.followed_unit = read_text(reader);
+		shot.offset = read_floats<3>(reader);
+	}
+	const uint32_t point_count = reader.read_u32();
+	check_count(reader, point_count, 17);
+	for (uint32_t i = 0; i < point_count; i++)
+	{
+		const std::array<float, 3> position = read_floats<3>(reader);
+		shot.points.push_back({.position = position, .progress = reader.read_f32()});
+		reader.read_u8();
+	}
+	reader.read_u8();
+	const uint32_t target_count = reader.read_u32();
+	check_count(reader, target_count, 20);
+	for (uint32_t i = 0; i < target_count; i++)
+	{
+		const float progress = reader.read_f32();
+		const uint32_t kind = reader.read_u32();
+		if (kind < uint32_t(SecondMap::Shot::TargetKind::Point) || kind > uint32_t(SecondMap::Shot::TargetKind::Area)) throw FormatError("The map has a camera that looks at something unknown");
+		SecondMap::Shot::Target target{.progress = progress, .kind = SecondMap::Shot::TargetKind(kind), .position = read_floats<3>(reader), .name = {}};
+		if (target.kind == SecondMap::Shot::TargetKind::Unit || target.kind == SecondMap::Shot::TargetKind::Area) target.name = read_text(reader);
+		shot.targets.push_back(std::move(target));
+	}
+	reader.read_u8();
+	const uint32_t time_count = reader.read_u32();
+	check_count(reader, time_count, 9);
+	for (uint32_t i = 0; i < time_count; i++)
+	{
+		const float progress = reader.read_f32();
+		shot.times.push_back({.progress = progress, .seconds = reader.read_f32()});
+		reader.read_u8();
+	}
+	return shot;
+}
+
+void read_cinematics(const Chunk& map_chunk, SecondMap& map)
+{
+	if (const Chunk* const shots = map_chunk.find("ShtT"))
+	{
+		std::vector<std::string> names = read_child_names(*shots);
+		for (std::size_t i = 0; i < shots->children.size(); i++) map.shots.push_back(read_shot(shots->children[i], std::move(names[i])));
+	}
+	const Chunk* const cinematics = map_chunk.find("CinT");
+	if (!cinematics) return;
+	const std::vector<std::string> names = read_child_names(*cinematics);
+	for (std::size_t i = 0; i < cinematics->children.size(); i++)
+	{
+		ByteReader reader(cinematics->children[i].data);
+		SecondMap::Cinematic& cinematic = map.cinematics.emplace_back(names[i]);
+		const uint32_t count = reader.read_u32();
+		check_count(reader, count, sizeof(uint16_t));
+		for (uint32_t j = 0; j < count; j++) cinematic.shots.push_back(read_text(reader));
+	}
+}
+
+void read_groups(const Chunk& chunk, SecondMap& map)
+{
+	const std::vector<std::string> names = read_child_names(chunk);
+	for (std::size_t i = 0; i < chunk.children.size(); i++)
+	{
+		ByteReader reader(chunk.children[i].data);
+		SecondMap::Group& group = map.groups.emplace_back(names[i]);
+		const uint32_t count = reader.read_u32();
+		check_count(reader, count, 8);
+		for (uint32_t j = 0; j < count; j++)
+		{
+			group.units.push_back(reader.read_u32());
+			// the same again
+			reader.read_u32();
+		}
+	}
+}
+
+void read_diplomacy(const Chunk& chunk, SecondMap& map)
+{
+	ByteReader reader(chunk.data);
+	map.diplomacy.resize(SecondMap::player_limit);
+	for (std::array<SecondMap::Diplomacy, SecondMap::player_limit>& row : map.diplomacy)
+	{
+		for (SecondMap::Diplomacy& state : row)
+		{
+			const uint32_t value = reader.read_u32();
+			if (value > uint32_t(SecondMap::Diplomacy::Allied)) throw FormatError("The map has players in an unknown relation");
+			state = SecondMap::Diplomacy(value);
+			// when it ends
+			reader.read_u32();
+		}
+	}
+}
+
+void read_scenario(const Chunk& map_chunk, SecondMap& map)
+{
+	// how a library is called if there is none
+	constexpr std::string_view no_script = "NULL";
+	ByteReader reader(map_chunk.get("EtyM").data);
+	map.script = read_text(reader);
+	if (map.script == no_script) map.script.clear();
+	for (const Chunk& chunk : map_chunk.get("Wrld").children)
+	{
+		if (chunk.name == "Plyr") map.players.push_back(read_player(chunk));
+	}
+	if (const Chunk* const areas = map_chunk.find("ArLs")) read_areas(*areas, map);
+	if (const Chunk* const groups = map_chunk.find("GpNm")) read_groups(*groups, map);
+	if (const Chunk* const diplomacy = map_chunk.find("DipM")) read_diplomacy(*diplomacy, map);
+	read_cinematics(map_chunk, map);
+	map.unit_names = read_names(map_chunk, "UtNm");
+	map.unit_titles = read_names(map_chunk, "UDpT");
+	map.territory_names = read_names(map_chunk, "TNmT");
+}
+
+SecondMap read_map(std::span<const std::byte> data, bool is_scenario)
 {
 	const std::string start = to_utf8(data.first(std::min(data.size(), magic.size())));
 	if (start != magic || data.size() < first_chunk_offset) throw FormatError("The file is not a map of Empire Earth II");
-	const Chunk file{.name = {}, .data = {}, .children = read_chunks(data, first_chunk_offset, 0)};
+	Chunk file{};
+	file.children = read_chunks(data, first_chunk_offset, 0, file.gaps);
 	const Chunk& map_chunk = file.get("Wrld");
 	SecondMap map;
 	// the first one is the ground, the second one has the territories
@@ -230,6 +450,18 @@ SecondMap read_second_map(std::span<const std::byte> data)
 		else if (chunk.name == "Unit") map.units.push_back(read_unit(chunk, map, player));
 		else if (chunk.name == "UtFt") read_trees(chunk, map);
 	}
+	if (is_scenario) read_scenario(map_chunk, map);
 	return map;
+}
+} // namespace
+
+SecondMap read_second_map(std::span<const std::byte> data)
+{
+	return read_map(data, false);
+}
+
+SecondMap read_second_scenario(std::span<const std::byte> data)
+{
+	return read_map(data, true);
 }
 } // namespace formats

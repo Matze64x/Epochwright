@@ -48,4 +48,20 @@ A row of `Plyr`, each followed by what belongs to them, starting with nature as 
 - `UtFt`: the size of the map in cells and the count of trees; each has its position in two numbers of 16 bits, of which 128 are a cell,
   the name of its type and three unknown bytes
 
-Scenarios have many more chunks for objectives and the like, which aren't read. What happens in them is compiled into `scriptlibs/*.dll`.
+## What only scenarios have
+
+Names of children are not in them: the parent has a count of 32 bits and the first name, and each other name is in the gap between two children. Those of the
+expansion differ in some of this.
+
+- `Plyr`: the player, the civilization (-1 for none) and an unknown byte; the key of the leader's name as a text; a float, always 35; the color in 32 bits; the
+  key of the player's name; the name itself as a text, or `ff ff`; whether a computer plays it in 32 bits; 32 unknown bits. In older files, a byte is in the place of the second name. Its child `TeTr` has the player, the epoch from 1, the civilization
+  and the epoch again
+- `ArLs` with its children `Area`: 0 and a circle (center, radius), or 1 and a rectangle (center, half of both sides, angle)
+- `UtNm`, `UDpT`, `TNmT`: a count, then texts with a number each: the names by which the script knows units, the keys of what units are called, and the names of territories
+- `GpNm` with children of the same name: groups of units, a count and the number of each unit twice
+- `DipM`: for each of 16 x 16 players, what the first is to the second one (0 hostile, 1 neutral, 2 allied) and when that ends, or -1; more follows
+- `ShtT` with its children `Shot`, ways of the camera: a float; a byte that says whether it follows a unit, whose name and the distance to it come next; a count of points with a position (3 floats), the
+  progress from 0 to 1 and a byte; a byte; a count of what it looks at, with the progress from which on, a kind (1 a point, 2 a direction, 3 a unit, 4 an area), 3 floats, and the name for the last two; a byte; a count of
+  times, with the progress, the seconds and a byte. Fading follows
+- `CinT` with its children `Cine`, cinematics: a count and the names of their shots
+- `EtyM` starts with the path of the library that has the [script](scriptlibs.md), or `NULL`

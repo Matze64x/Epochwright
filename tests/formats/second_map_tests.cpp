@@ -18,6 +18,8 @@ struct TestChunk
 	std::string_view name;
 	std::vector<std::byte> data;
 	std::vector<TestChunk> children;
+	// between the children
+	std::vector<std::vector<std::byte>> gaps{};
 };
 
 void append_text(std::vector<std::byte>& data, std::string_view text)
@@ -31,7 +33,7 @@ void write_u32(std::vector<std::byte>& data, std::size_t offset, std::size_t val
 	for (std::size_t i = 0; i < 4; i++) data[offset + i] = std::byte((value >> (8 * i)) & 0xff);
 }
 
-void append_chunks(std::vector<std::byte>& file, const std::vector<TestChunk>& chunks)
+void append_chunks(std::vector<std::byte>& file, const std::vector<TestChunk>& chunks, const std::vector<std::vector<std::byte>>& gaps = {})
 {
 	for (std::size_t i = 0; i < chunks.size(); i++)
 	{
@@ -45,10 +47,12 @@ void append_chunks(std::vector<std::byte>& file, const std::vector<TestChunk>& c
 		if (!chunks[i].children.empty())
 		{
 			write_u32(file, start + 16, file.size());
-			append_chunks(file, chunks[i].children);
+			append_chunks(file, chunks[i].children, chunks[i].gaps);
 		}
 		write_u32(file, start + 4, file.size());
-		if (i + 1 < chunks.size()) write_u32(file, start + 12, file.size());
+		if (i + 1 >= chunks.size()) continue;
+		if (i < gaps.size()) append(file, gaps[i]);
+		write_u32(file, start + 12, file.size());
 	}
 }
 
@@ -60,7 +64,7 @@ struct TestMap
 };
 
 // two cells next to each other
-std::vector<std::byte> make_map(const TestMap& settings = {})
+std::vector<std::byte> make_map(const TestMap& settings = {}, std::vector<TestChunk> more_chunks = {}, std::vector<std::byte> player = {})
 {
 	std::vector<std::byte> ground;
 	append_u32(ground, 3);
@@ -92,10 +96,10 @@ std::vector<std::byte> make_map(const TestMap& settings = {})
 	append_f32(start_position, {1.5f, 0.5f});
 	append_u32(start_position, 2);
 
-	std::vector<std::byte> nature;
-	append_u32(nature, 0);
-	std::vector<std::byte> player;
-	append_u32(player, 3);
+	std::vector<std::byte> nature = player;
+	if (nature.empty()) append_u32(nature, 0);
+	else write_u32(nature, 0, 0);
+	if (player.empty()) append_u32(player, 3);
 	std::vector<std::byte> unit;
 	append_u32(unit, 77);
 	// partly outside
@@ -119,8 +123,96 @@ std::vector<std::byte> make_map(const TestMap& settings = {})
 	std::vector<std::byte> file = to_bytes("LChunkFile");
 	append_u32(file, 0);
 	const std::vector<TestChunk> objects{{"Plyr", nature, {}}, {"UtFt", trees, {}}, {"Plyr", player, {}}, {"Unit", unit, {{"UAbD", {}, {}}}}};
-	append_chunks(file, {{"Vers", to_bytes("1234"), {}}, {"Wrld", to_bytes("1234"), {{"SPSL", {}, {{"SPos", start_position, {}}}}, {"Terr", ground, {}}, {"Wrld", {}, objects}, {"Terr", territories, {}}}}});
+	std::vector<TestChunk> chunks{{"SPSL", {}, {{"SPos", start_position, {}}}}, {"Terr", ground, {}}, {"Wrld", {}, objects}, {"Terr", territories, {}}};
+	for (TestChunk& chunk : more_chunks) chunks.push_back(std::move(chunk));
+	append_chunks(file, {{"Vers", to_bytes("1234"), {}}, {"Wrld", to_bytes("1234"), chunks}});
 	return file;
+}
+
+std::vector<std::byte> make_text(std::string_view text)
+{
+	std::vector<std::byte> data;
+	append_text(data, text);
+	return data;
+}
+
+// a count, then the name of the first child
+std::vector<std::byte> make_list(std::size_t count, std::string_view first)
+{
+	std::vector<std::byte> data;
+	append_u32(data, count);
+	append_text(data, first);
+	return data;
+}
+
+std::vector<std::byte> make_scenario(std::size_t area_kind = 0)
+{
+	std::vector<std::byte> player;
+	append_u32(player, 3);
+	append_u32(player, 6);
+	append_u8(player, 0);
+	append_text(player, "");
+	append_f32(player, {35.0f});
+	append_u32(player, 5);
+	append_text(player, "text_name");
+	append_u16(player, 0xffff);
+	append_u32(player, 1);
+	append_u32(player, 0);
+
+	std::vector<std::byte> circle;
+	append_u32(circle, area_kind);
+	append_f32(circle, {1.0f, 0.5f, 0.25f});
+	std::vector<std::byte> rectangle;
+	append_u32(rectangle, 1);
+	append_f32(rectangle, {1.0f, 0.5f, 0.75f, 0.5f, 2.0f});
+
+	std::vector<std::byte> group;
+	append_u32(group, 1);
+	append_u32(group, 77);
+	append_u32(group, 77);
+
+	std::vector<std::byte> diplomacy;
+	for (std::size_t i = 0; i < 256; i++)
+	{
+		append_u32(diplomacy, i == 18 ? 2 : 0);
+		append_f32(diplomacy, {-1.0f});
+	}
+
+	std::vector<std::byte> shot;
+	append_f32(shot, {300.0f});
+	append_u8(shot, 0);
+	append_u32(shot, 1);
+	append_f32(shot, {1.0f, 2.0f, 3.0f, 1.0f});
+	append_u8(shot, 0);
+	append_u8(shot, 0);
+	append_u32(shot, 1);
+	append_f32(shot, {0.0f});
+	append_u32(shot, 4);
+	append_f32(shot, {0.0f, 0.0f, 1.0f});
+	append_text(shot, "north");
+	append_u8(shot, 0);
+	append_u32(shot, 2);
+	append_f32(shot, {0.0f, 0.0f});
+	append_u8(shot, 0);
+	append_f32(shot, {1.0f, 12.0f});
+	append_u8(shot, 0);
+
+	std::vector<std::byte> cinematic;
+	append_u32(cinematic, 1);
+	append_text(cinematic, "arrival");
+
+	std::vector<std::byte> names = make_list(1, "castle");
+	append_u32(names, 77);
+
+	return make_map({}, {
+		{"ArLs", make_list(2, "north"), {{"Area", circle, {}}, {"Area", rectangle, {}}}, {make_text("south")}},
+		{"ShtT", make_list(1, "arrival"), {{"Shot", shot, {}}}},
+		{"CinT", make_list(1, "opening"), {{"Cine", cinematic, {}}}},
+		{"UtNm", names, {}},
+		{"GpNm", make_list(1, "guards"), {{"GpNm", group, {}}}},
+		{"DipM", diplomacy, {}},
+		{"EtyM", make_text("ScriptLibs/Test.dll"), {}}
+	}, player);
 }
 } // namespace
 
@@ -154,23 +246,59 @@ TEST_CASE("a map of the second game has a ground, territories and what is on it"
 	CHECK(map.trees[0].position == std::array{1.5f, 0.5f});
 }
 
+TEST_CASE("a scenario of the second game has what its mission needs")
+{
+	const formats::SecondMap map = formats::read_second_scenario(make_scenario());
+	CHECK(map.script == "ScriptLibs/Test.dll");
+	REQUIRE(map.players.size() == 2);
+	CHECK(map.players[1].id == 3);
+	CHECK(map.players[1].civilization == 6);
+	CHECK(map.players[1].name == "text_name");
+	CHECK(map.players[1].color == 5);
+	CHECK(map.players[1].is_computer);
+	REQUIRE(map.areas.size() == 2);
+	CHECK(map.areas[0].name == "north");
+	CHECK(map.areas[0].is_circle);
+	CHECK(map.areas[0].size == std::array{0.25f, 0.25f});
+	CHECK(map.areas[1].name == "south");
+	CHECK(!map.areas[1].is_circle);
+	CHECK(map.areas[1].angle == 2.0f);
+	REQUIRE(map.groups.size() == 1);
+	CHECK(map.groups[0].name == "guards");
+	CHECK(map.groups[0].units == std::vector<uint32_t>{77});
+	REQUIRE(map.unit_names.size() == 1);
+	CHECK(map.unit_names[0].name == "castle");
+	CHECK(map.unit_names[0].id == 77);
+	CHECK(map.diplomacy[1][2] == formats::SecondMap::Diplomacy::Allied);
+	CHECK(map.diplomacy[2][1] == formats::SecondMap::Diplomacy::Hostile);
+	REQUIRE(map.shots.size() == 1);
+	CHECK(map.shots[0].points[0].position == std::array{1.0f, 2.0f, 3.0f});
+	CHECK(map.shots[0].targets[0].name == "north");
+	CHECK(map.shots[0].times[1].seconds == 12.0f);
+	REQUIRE(map.cinematics.size() == 1);
+	CHECK(map.cinematics[0].name == "opening");
+	CHECK(map.cinematics[0].shots == std::vector<std::string>{"arrival"});
+}
+
 TEST_CASE("a map of the second game rejects what refers to nothing")
 {
 	CHECK_THROWS_AS(formats::read_second_map(make_map({.terrain_index = 2})), formats::FormatError);
 	CHECK_THROWS_AS(formats::read_second_map(make_map({.territory = 2})), formats::FormatError);
 	CHECK_THROWS_AS(formats::read_second_map(make_map({.cliff_x = 2})), formats::FormatError);
 	CHECK_THROWS_AS(formats::read_second_map(to_bytes("something else")), formats::FormatError);
+	CHECK_THROWS_AS(formats::read_second_scenario(make_map()), formats::FormatError);
+	CHECK_THROWS_AS(formats::read_second_scenario(make_scenario(2)), formats::FormatError);
 }
 
 // mostly for the sanitizers: whatever the damage, only a FormatError may come out
 TEST_CASE("a damaged map of the second game is read or rejected, but nothing else happens")
 {
-	const std::vector<std::byte> valid = make_map();
+	const std::vector<std::byte> valid = make_scenario();
 	const auto check = [](std::span<const std::byte> data)
 	{
 		try
 		{
-			formats::read_second_map(data);
+			formats::read_second_scenario(data);
 		}
 		catch (const formats::FormatError&)
 		{

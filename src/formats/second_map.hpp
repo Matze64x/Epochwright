@@ -64,8 +64,112 @@ struct SecondMap
 	std::vector<Tree> trees;
 	std::vector<StartPosition> start_positions;
 
+	// what only the scenarios of campaigns have, see read_second_scenario()
+	struct Player
+	{
+		uint32_t id;
+		// among the game's civilizations, or -1
+		int32_t civilization;
+		// the keys of texts, or none
+		std::string leader;
+		std::string name;
+		uint32_t color;
+		// from 1
+		uint32_t epoch;
+		bool is_computer;
+	};
+	struct Area
+	{
+		std::string name;
+		std::array<float, 2> center;
+		// half of both sides; both are the radius of a circle
+		std::array<float, 2> size;
+		// in radians
+		float angle;
+		bool is_circle;
+	};
+	// a unit, a territory or something else with a name, or what it is called
+	struct Name
+	{
+		std::string name;
+		uint32_t id;
+	};
+	struct Group
+	{
+		std::string name;
+		std::vector<uint32_t> units;
+	};
+	// the way of the camera
+	struct Shot
+	{
+		struct Point
+		{
+			std::array<float, 3> position;
+			// from 0 to 1, how much of the way is over there
+			float progress;
+		};
+		enum class TargetKind : uint8_t
+		{
+			Point = 1,
+			// in this direction
+			Direction,
+			Unit,
+			Area
+		};
+		// what it looks at from this progress on
+		struct Target
+		{
+			float progress;
+			TargetKind kind;
+			// from the unit or the middle of the area, if it is one of these
+			std::array<float, 3> position;
+			std::string name;
+		};
+		// when it has got how far
+		struct Time
+		{
+			float progress;
+			float seconds;
+		};
+
+		std::string name;
+		// whose position is added to those of the points; none if they are on the map
+		std::string followed_unit;
+		std::array<float, 3> offset;
+		std::vector<Point> points;
+		std::vector<Target> targets;
+		std::vector<Time> times;
+	};
+	struct Cinematic
+	{
+		std::string name;
+		std::vector<std::string> shots;
+	};
+	enum class Diplomacy : uint8_t
+	{
+		Hostile,
+		Neutral,
+		Allied
+	};
+	static constexpr std::size_t player_limit = 16;
+	std::vector<Player> players;
+	std::vector<Area> areas;
+	std::vector<Name> unit_names;
+	// the keys of the texts that units are called by
+	std::vector<Name> unit_titles;
+	std::vector<Name> territory_names;
+	std::vector<Group> groups;
+	std::vector<Shot> shots;
+	std::vector<Cinematic> cinematics;
+	// what each player is to each other one; a row for each player
+	std::vector<std::array<Diplomacy, player_limit>> diplomacy;
+	// the path of the library with its script, or none
+	std::string script;
+
 	std::size_t get_corner(uint32_t x, uint32_t y) const { return std::size_t(y) * (width + 1) + x; }
 };
 
 SecondMap read_second_map(std::span<const std::byte> data);
+// the same with what the mission needs; those of the expansion are different
+SecondMap read_second_scenario(std::span<const std::byte> data);
 } // namespace formats

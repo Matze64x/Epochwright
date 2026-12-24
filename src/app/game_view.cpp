@@ -1123,7 +1123,8 @@ std::optional<uint32_t> GameView::find_second_wall_part(uint32_t type, std::stri
 
 std::vector<render::ModelInstance> GameView::make_second_wall(uint32_t type, sim::PlayerId player, glm::ivec2 cell, const std::function<bool(glm::ivec2)>& has_wall)
 {
-	constexpr float segment_length = 34.64f;
+	const bool is_third = ui.get_data().second_game->is_third();
+	const float segment_length = is_third ? 1.0f : 34.64f;
 	constexpr std::array<glm::ivec2, 8> directions{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}}};
 	std::vector<glm::ivec2> links;
 	for (const glm::ivec2 direction : directions)
@@ -1136,8 +1137,8 @@ std::vector<render::ModelInstance> GameView::make_second_wall(uint32_t type, sim
 	}
 	const sim::EntityType& rule = rules.rules.types[type];
 	const std::string& name = ui.get_data().objects[type].name;
-	const std::optional<uint32_t> segment = rule.is_wall ? std::optional(type) : find_second_wall_part(type, name.starts_with("Palisade") ? "Palisade" : "Wall");
-	const std::optional<uint32_t> connector = rule.is_wall ? find_second_wall_part(type, name + "_Connector") : rule.is_gate ? std::nullopt : std::optional(type);
+	const std::optional<uint32_t> segment = rule.is_wall ? std::optional(type) : find_second_wall_part(type, is_third ? name.substr(0, name.rfind('_')) : name.starts_with("Palisade") ? "Palisade" : "Wall");
+	const std::optional<uint32_t> connector = rule.is_wall ? find_second_wall_part(type, name + (is_third ? "_connector" : "_Connector")) : rule.is_gate ? std::nullopt : std::optional(type);
 	const uint32_t region = get_region(player);
 	const glm::vec3 color = get_player_color(ui.get_data(), match.colors, player);
 	const glm::vec2 center = glm::vec2(cell) + 0.5f;
@@ -1174,7 +1175,7 @@ std::optional<render::ModelInstance> GameView::make_second_gate(uint32_t type, s
 	const std::optional<uint32_t> model = models.find(type, get_region(player));
 	if (!model) return std::nullopt;
 	// it reaches half a cell beyond both ends
-	constexpr float gate_length = 150.0f;
+	const float gate_length = ui.get_data().second_game->is_third() ? 3.3f : 150.0f;
 	const glm::vec2 margin = (last - first) / float(sim::World::gate_length - 1) * 0.55f;
 	const auto get_ground = [&](glm::vec2 place) { return glm::vec3(place, std::max(get_height(place), 0.0f)); };
 	const glm::vec3 lower = get_ground(first - margin);

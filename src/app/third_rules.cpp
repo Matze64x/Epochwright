@@ -63,6 +63,7 @@ constexpr uint32_t warehouse_price = 150;
 constexpr uint32_t market_price = 400;
 // they give more room in the game, but only raise the morale here, and only one civilization has them
 constexpr uint32_t house_price = 80;
+constexpr uint32_t gate_price = 100;
 constexpr uint32_t trader_price = 100;
 constexpr uint32_t gold_per_trip = 60;
 constexpr uint32_t transport_price = 200;
@@ -234,7 +235,9 @@ private:
 			if (!tables.get_types().contains(formats::normalize_entry_name(name))) return std::nullopt;
 		}
 		const std::string simple = formats::normalize_entry_name(name);
-		if (!tables.get_types().contains(simple) || is_a(name, "ROOT_WallBase") || is_a(name, "ROOT_Wall_Connector_Base")) return std::nullopt;
+		if (!tables.get_types().contains(simple) ) return std::nullopt;
+		// towers with stairs are left out, as nobody walks on walls here
+		if (is_a(name, "ROOT_WallBase")) return simple.ends_with("_access") ? std::nullopt : std::optional(name);
 		// what only builds has been replaced by workers, and monuments are for tribes that aren't there
 		constexpr std::array<std::string_view, 2> unwanted{"builder", "monument"};
 		if (std::ranges::any_of(unwanted, [&](std::string_view word) { return simple.contains(word); })) return std::nullopt;
@@ -395,6 +398,7 @@ private:
 		if (is_mobile && type.damage > 0 && !type.is_worker) type.hit_points = type.hit_points * regions[unit.region].hit_points / 100;
 		type.improvement = (type.damage > 0 && is_mobile) || type.is_worker ? std::optional(0u) : std::nullopt;
 		add_roles(simple, name, type);
+		if (type.is_building) object.tile_count = type.size;
 		add_look(name, type, object);
 		add_sounds(name, type, object);
 		object.hit_points = type.hit_points;
@@ -429,6 +433,15 @@ private:
 		{
 			accept(sim::Resource::Gold);
 			type.auras.push_back({.kind = Kind::Healing, .range = sim::Fixed::from_int(8), .amount = 20, .medium = sim::Medium::Water});
+		}
+		if (is_a(name, "ROOT_WallBase"))
+		{
+			type.is_gate = simple.ends_with("_gate");
+			// it takes up four cells, through which friends can walk
+			type.is_obstacle = !type.is_gate;
+			// what connects the parts of a wall is only a part of its look
+			type.is_wall = !type.is_gate && !simple.ends_with("_connector");
+			type.size = 1;
 		}
 		type.is_market = is_a(name, "ROOT_market") || (type.is_building && simple.contains("market"));
 		type.is_house = type.is_building && simple.contains("house") && !simple.contains("warehouse");
@@ -774,6 +787,7 @@ private:
 		if (simple.contains("warehouse")) return make_costs(warehouse_price, 0);
 		if (type.is_house) return make_costs(house_price, 0);
 		if (type.is_market) return make_costs(market_price, 0);
+		if (type.is_gate) return make_costs(gate_price, 0);
 		if (type.gold_per_trip > 0) return make_costs(trader_price, 0);
 		if (type.capacity > 0) return make_costs(transport_price, 0);
 		const auto definition = tables.get_types().find(formats::normalize_entry_name(unit.name));
@@ -803,7 +817,7 @@ private:
 		const sim::EntityType& rule = rules.types[type];
 		if (!rule.is_building) return is_useful(rule);
 		const bool collects = std::ranges::any_of(rule.accepts, std::identity());
-		if (collects || rule.damage > 0 || rule.is_market || rule.is_house || rule.hangar_capacity > 0 || !rule.auras.empty()) return true;
+		if (collects || rule.damage > 0 || rule.is_market || rule.is_house || rule.is_wall || rule.is_gate || rule.hangar_capacity > 0 || !rule.auras.empty()) return true;
 		return std::ranges::any_of(units, [&](const Unit& unit) { return unit.row && !rules.types[unit.type].is_building && is_useful(rules.types[unit.type]) && std::ranges::contains(find_producers(*unit.row, unit.region), type); });
 	}
 
@@ -1020,7 +1034,7 @@ private:
 			if (const auto found = types.find(formats::normalize_entry_name(missile)); found != types.end()) data.objects[type].projectile_id = found->second;
 		}
 		std::vector<bool> targets;
-		for (const sim::EntityType& type : rules.types) targets.push_back(type.is_building && !type.resource);
+		for (const sim::EntityType& type : rules.types) targets.push_back(type.is_building && !type.is_wall && !type.is_gate && !type.resource);
 		for (sim::Power& power : rules.powers)
 		{
 			if (sim::needs_building(power.kind)) power.victims = targets;

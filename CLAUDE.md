@@ -63,7 +63,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
   `GameData::second_game`. `--second-game <directory>` alone shows its menu, `--map "second:<name of the map>:<numbers of a skirmish>"` starts a skirmish, also with `--simulate`.
   Empire Earth III is played in the same way, so most of what is called "second" is for both: `third_tables` reads its XML tables into the objects of the second game's, and `third_rules` makes the rules from them
   (`table_rules` is what both share). `SecondGameModels::is_third()` and `GameVersion::Third` tell them apart. Its options are `--third-game <directory>` and `--map "third:<name of the map>:<numbers of a skirmish>"`; the 11th number has to be 1,
-  or everybody is western. It only has wood and gold (`Rules::is_unused`), and no walls or campaigns.
+  or everybody is western. It only has wood and gold (`Rules::is_unused`), and no campaigns. The Middle East has no walls.
   `start_menu` is our own menu before that of a game: which one to play, their folders, options and updates; scripts only get it with `--choose-game`. `--record`, `--replay` and `--check-replay`
   write, play and verify a game's commands. `game_setup` makes the simulation's rules from the game's tables, `research` what its
   technologies change. `civilizations` does the same for those of the game; what a player pays or can have

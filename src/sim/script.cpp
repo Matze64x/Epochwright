@@ -276,15 +276,15 @@ uint32_t World::get_player_value(PlayerId player, Script::PlayerValue value, uin
 	const Resources& resources = players[player].resources;
 	switch (value)
 	{
-	case Script::PlayerValue::Resource: return index < resource_count ? resources[index] : 0;
-	case Script::PlayerValue::EveryResource: return std::ranges::min(resources);
-	case Script::PlayerValue::AnyResource: return std::ranges::max(resources);
+	case Script::PlayerValue::Resource: return index < first_resource_count ? resources[index] : 0;
+	case Script::PlayerValue::EveryResource: return std::ranges::min(std::span(resources).first(rules.resource_count));
+	case Script::PlayerValue::AnyResource: return std::ranges::max(std::span(resources).first(rules.resource_count));
 	case Script::PlayerValue::Population: return players[player].population;
 	case Script::PlayerValue::MaxPopulation: return get_max_population(player);
 	case Script::PlayerValue::Units: return count([](const EntityType&) { return true; });
 	case Script::PlayerValue::Soldiers: return count([](const EntityType& type) { return type.damage > 0 && !type.is_worker; });
 	case Script::PlayerValue::Workers: return count([](const EntityType& type) { return type.is_worker; });
-	case Script::PlayerValue::Tribute: return index < resource_count ? script_state.players[player].tribute[index] : 0;
+	case Script::PlayerValue::Tribute: return index < first_resource_count ? script_state.players[player].tribute[index] : 0;
 	case Script::PlayerValue::Variable: return index < player_variable_count ? script_state.players[player].variables[index] : 0;
 	}
 	return 0;
@@ -559,7 +559,7 @@ void World::set_player_value(const Script::Effect& effect, PlayerId player)
 	{
 	case Script::PlayerValue::Resource:
 	case Script::PlayerValue::EveryResource:
-		for (std::size_t i = 0; i < resource_count; i++)
+		for (std::size_t i = 0; i < rules.resource_count; i++)
 		{
 			if (effect.player_value == Script::PlayerValue::Resource && i != effect.value_index) continue;
 			uint32_t& amount = players[player].resources[i];
@@ -574,7 +574,7 @@ void World::set_player_value(const Script::Effect& effect, PlayerId player)
 		break;
 	}
 	case Script::PlayerValue::Tribute:
-		if (effect.value_index < resource_count) script_state.players[player].tribute[effect.value_index] = effect.value;
+		if (effect.value_index < first_resource_count) script_state.players[player].tribute[effect.value_index] = effect.value;
 		break;
 	default: break;
 	}

@@ -18,13 +18,12 @@ namespace app
 {
 namespace
 {
-constexpr std::array<const char*, sim::resource_count> resource_names{"food", "wood", "stone", "gold", "iron"};
-// what the game's authors used where an icon was missing
 float to_float(sim::Fixed value)
 {
 	return float(double(value.get_raw()) / double(int64_t(1) << sim::Fixed::fraction_bits));
 }
 
+// what the game's authors used where an icon was missing
 constexpr std::string_view placeholder_icon = "smileyface";
 constexpr ImU32 text_color = IM_COL32(245, 235, 210, 255);
 constexpr ImU32 dim_text_color = IM_COL32(230, 220, 195, 255);
@@ -121,6 +120,15 @@ formats::PixelImage make_map_image(const formats::TerrainMap& map)
 }
 } // namespace
 
+bool is_resource_used(const sim::Rules& rules, std::size_t resource, uint32_t epoch)
+{
+	if (resource >= rules.resource_count) return false;
+	// everything else is only needed for a while
+	constexpr std::size_t common_count = 4;
+	if (rules.resource_count == sim::first_resource_count || resource < common_count) return true;
+	return std::ranges::any_of(rules.techs, [&](const sim::Tech& tech) { return tech.costs[resource] > 0 && tech.first_epoch <= epoch && epoch <= tech.last_epoch; });
+}
+
 std::string describe_costs(const sim::Resources& costs)
 {
 	std::string text;
@@ -186,6 +194,8 @@ void Hud::draw_resources(const State& state, Actions& actions)
 	const std::array<uint32_t, sim::resource_count> gatherers = state.world.count_gatherers(state.player);
 	for (std::size_t i = 0; i <= sim::resource_count; i++)
 	{
+		// the last one is the population
+		if (i < sim::resource_count && !is_resource_used(state.world.get_rules(), i, player.epoch)) continue;
 		if (const std::optional<UiImage> icon = ui.find_resource_icon(i)) list->AddImage(icon->texture, ImVec2(x, 5.0f * scale), ImVec2(x + 48.0f * scale, height - 4.0f * scale), icon->first, icon->second);
 		const std::string text = i < sim::resource_count ? std::format("{}", player.resources[i]) : std::format("{} / {}", player.population, state.world.get_max_population(state.player));
 		const ImVec2 corner(x + 52.0f * scale, 8.0f * scale);

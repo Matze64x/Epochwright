@@ -35,11 +35,22 @@ Skills join(const Skills& a, const Skills& b)
 }
 
 // only if there are any, so that games without them stay the same
-void add_skills(Hash& hash, const Skills& skills)
+// those that don't exist in the game are left out, so that they don't change the first one's
+void add_resources(Hash& hash, const Rules& rules, const Resources& resources)
+{
+	for (std::size_t i = 0; i < rules.resource_count; i++) hash.add(resources[i]);
+}
+
+void add_work(Hash& hash, const Rules& rules, const std::array<uint32_t, work_count>& values)
+{
+	for (std::size_t i = 0; i < (rules.resource_count > first_resource_count ? work_count : first_work_count); i++) hash.add(values[i]);
+}
+
+void add_skills(Hash& hash, const Rules& rules, const Skills& skills)
 {
 	if (skills == Skills()) return;
 	for (const uint32_t value : {uint32_t(skills.ability), skills.ability_type, skills.first_ability_epoch, skills.last_ability_epoch}) hash.add(value);
-	for (const uint32_t cost : skills.ability_costs) hash.add(cost);
+	add_resources(hash, rules, skills.ability_costs);
 	if (skills.teleported_units > 0)
 	{
 		hash.add(skills.teleported_units);
@@ -68,7 +79,7 @@ uint64_t hash_setup(const Setup& setup)
 		for (const uint32_t value : {type.size, type.hit_points, type.damage, type.ticks_between_attacks, type.weapon, type.family, type.attack_class, type.resource_amount, type.population, type.capacity, type.runway_length, type.max_workers, type.ammunition, type.ticks_to_rearm, type.training_rate}) hash.add(value);
 		for (const bool value : {type.is_obstacle, type.is_building, type.is_worker, type.is_unique}) hash.add(value);
 		for (const uint32_t value : type.armor) hash.add(value);
-		for (const bool value : type.accepts) hash.add(value);
+		for (std::size_t i = 0; i < setup.rules.resource_count; i++) hash.add(type.accepts[i]);
 		hash.add(type.resource ? uint64_t(*type.resource) + 1 : 0);
 		hash.add(type.improvement ? uint64_t(*type.improvement) + 1 : 0);
 		if (type.priced_type) hash.add(*type.priced_type);
@@ -81,7 +92,7 @@ uint64_t hash_setup(const Setup& setup)
 		if (type.is_wall) hash.add(true);
 		if (type.is_market) hash.add(true);
 		if (type.ticks_per_food > 0) hash.add(type.ticks_per_food);
-		add_skills(hash, type.skills);
+		add_skills(hash, setup.rules, type.skills);
 		for (const Aura& aura : type.auras) add_aura(aura);
 		// only if there are any, so that games without them stay the same
 		if (type.powers.empty()) continue;
@@ -98,7 +109,7 @@ uint64_t hash_setup(const Setup& setup)
 	for (const Tech& tech : setup.rules.techs)
 	{
 		hash.add(tech.type ? uint64_t(*tech.type) + 1 : 0);
-		for (const uint32_t cost : tech.costs) hash.add(cost);
+		add_resources(hash, setup.rules, tech.costs);
 		for (const uint32_t value : {tech.ticks, tech.first_epoch, tech.last_epoch}) hash.add(value);
 		hash.add(tech.kept_until);
 		// only if there are any, so that games without them stay the same
@@ -128,7 +139,7 @@ uint64_t hash_setup(const Setup& setup)
 			if (!change.auras) continue;
 			for (const Aura& aura : *change.auras) add_aura(aura);
 		}
-		for (const uint32_t value : research.gathering_time_reduction) hash.add(value);
+		add_work(hash, setup.rules, research.gathering_time_reduction);
 		hash.add(research.population);
 		hash.add(research.requirement ? uint64_t(*research.requirement) + 1 : 0);
 	}
@@ -144,7 +155,7 @@ uint64_t hash_setup(const Setup& setup)
 	{
 		hash.add(setup.rules.capitol->type);
 		hash.add(setup.rules.capitol->replaced_type);
-		for (const uint32_t cost : setup.rules.capitol->costs) hash.add(cost);
+		add_resources(hash, setup.rules, setup.rules.capitol->costs);
 	}
 	for (const Improvement& improvement : setup.rules.improvements)
 	{
@@ -163,9 +174,9 @@ uint64_t hash_setup(const Setup& setup)
 			for (const uint32_t gain : bonus.gains) hash.add(gain);
 			for (const uint32_t value : {bonus.attack_rate, bonus.splash_radius, bonus.ammunition, bonus.cost_reduction, bonus.time_reduction}) hash.add(value);
 			if (bonus.sight > 0 || bonus.workers > 0) hash.add(uint64_t(bonus.sight) << 32 | bonus.workers);
-			add_skills(hash, bonus.skills);
+			add_skills(hash, setup.rules, bonus.skills);
 		}
-		for (const uint32_t value : civilization.gathering) hash.add(value);
+		add_work(hash, setup.rules, civilization.gathering);
 		for (const uint32_t value : {civilization.population, civilization.conversion_resistance, civilization.high_ground}) hash.add(value);
 		if (civilization.power) hash.add(uint64_t(*civilization.power) + 1);
 		if (civilization.enslaves_workers || civilization.refund > 0 || civilization.swaps_gold_and_iron) hash.add(uint64_t(civilization.refund) << 2 | uint64_t(civilization.enslaves_workers) << 1 | uint64_t(civilization.swaps_gold_and_iron));
@@ -778,7 +789,7 @@ uint64_t World::get_hash() const
 			hash.add(type);
 			for (const uint8_t level : levels) hash.add(level);
 		}
-		for (const uint32_t amount : player.resources) hash.add(amount);
+		add_resources(hash, rules, player.resources);
 		for (const auto& [old_type, new_type] : player.upgraded_types)
 		{
 			hash.add(old_type);
@@ -820,7 +831,7 @@ uint64_t World::get_hash() const
 		for (const ScriptState::Player& player : script_state.players)
 		{
 			for (const uint32_t value : player.variables) hash.add(value);
-			for (const uint32_t value : player.tribute) hash.add(value);
+			add_resources(hash, rules, player.tribute);
 			hash.add(uint64_t(player.is_active) << 2 | uint64_t(player.has_won) << 1 | uint64_t(player.has_lost));
 		}
 		for (const auto& [id, variables] : script_state.variables)

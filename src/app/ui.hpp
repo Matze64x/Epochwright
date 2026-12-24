@@ -19,6 +19,7 @@
 #include "app/mouse_pointer.hpp"
 #include "render/renderer.hpp"
 #include "sim/command.hpp"
+#include "sim/rules.hpp"
 
 namespace app
 {

@@ -169,8 +169,8 @@ void StatisticsWindow::draw_table(const State& state, std::span<const Row> rows)
 		{"Built", "Buildings", std::nullopt, [](const sim::Statistics& statistics) { return uint64_t(statistics.buildings_built); }},
 		{"Destroyed", nullptr, std::nullopt, [](const sim::Statistics& statistics) { return uint64_t(statistics.buildings_destroyed); }},
 		{"Lost", nullptr, std::nullopt, [](const sim::Statistics& statistics) { return uint64_t(statistics.buildings_lost); }, false}};
-	constexpr std::array<const char*, sim::resource_count> resource_names{"Food", "Wood", "Stone", "Gold", "Iron"};
-	for (std::size_t i = 0; i < sim::resource_count; i++) columns.push_back({resource_names[i], i == 0 ? "Gathered" : nullptr, i, [i](const sim::Statistics& statistics) { return statistics.gathered[i]; }});
+	constexpr std::array<const char*, sim::resource_count> column_names{"Food", "Wood", "Stone", "Gold", "Iron", "Tin", "Saltpeter", "Oil", "Uranium"};
+	for (std::size_t i = 0; i < state.world.get_rules().resource_count; i++) columns.push_back({column_names[i], i == 0 ? "Gathered" : nullptr, i, [i](const sim::Statistics& statistics) { return statistics.gathered[i]; }});
 	columns.push_back({"Total", nullptr, std::nullopt, [](const sim::Statistics& statistics) { return std::accumulate(statistics.gathered.begin(), statistics.gathered.end(), uint64_t(0)); }});
 
 	const float scale = Ui::get_scale();

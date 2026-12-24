@@ -131,7 +131,7 @@ struct Script
 		// followed by the others
 		Resource,
 		// the smallest and the largest amount of any resource
-		EveryResource = Resource + resource_count,
+		EveryResource = Resource + first_resource_count,
 		AnyResource,
 		Population,
 		MaxPopulation,
@@ -140,7 +140,7 @@ struct Script
 		Workers,
 		// what it got from others, by resource
 		Tribute,
-		Variable = Tribute + resource_count
+		Variable = Tribute + first_resource_count
 	};
 
 	struct Condition

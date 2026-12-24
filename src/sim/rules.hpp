@@ -26,10 +26,17 @@ enum class Resource : uint8_t
 	Wood,
 	Stone,
 	Gold,
-	Iron
+	Iron,
+	// only in the second game
+	Tin,
+	Saltpeter,
+	Oil,
+	Uranium
 };
 
-constexpr std::size_t resource_count = 5;
+constexpr std::size_t resource_count = 9;
+// how many of them the first game has
+constexpr std::size_t first_resource_count = 5;
 // by Resource
 using Resources = std::array<uint32_t, resource_count>;
 
@@ -143,9 +150,14 @@ enum class Work : uint8_t
 	Woodcutting,
 	StoneMining,
 	GoldMining,
-	IronMining
+	IronMining,
+	TinMining,
+	SaltpeterMining,
+	OilPumping,
+	UraniumMining
 };
-constexpr std::size_t work_count = 7;
+constexpr std::size_t work_count = 11;
+constexpr std::size_t first_work_count = 7;
 
 // all of it in percent; without any, a player is like everybody else
 struct Civilization
@@ -422,6 +434,8 @@ struct Tech
 
 struct Rules
 {
+	// the first ones that exist in this game
+	std::size_t resource_count = first_resource_count;
 	std::vector<EntityType> types;
 	std::vector<Tech> techs;
 	// by the family of the defender, then by the class of the attacker; whoever is not in it takes all of the damage

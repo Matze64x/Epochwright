@@ -22,7 +22,7 @@ using sim::World;
 namespace
 {
 constexpr uint64_t ticks_per_minute = 60 * sim::ticks_per_second;
-constexpr std::array<uint32_t, sim::resource_count> usual_gatherer_weights{36, 26, 6, 18, 14};
+constexpr std::array<uint32_t, sim::resource_count> usual_gatherer_weights{36, 26, 6, 18, 14, 14, 14, 14, 14};
 // a resource is scarce below the first amount, and there is plenty of it above the second one
 constexpr uint32_t scarce_amount = 100;
 constexpr uint32_t plentiful_amount = 1000;
@@ -224,16 +224,18 @@ std::array<uint32_t, sim::resource_count> ComputerPlayer::get_gatherer_weights(c
 {
 	std::array<uint32_t, sim::resource_count> weights = usual_gatherer_weights;
 	// what the next epoch costs comes on top
+	const std::size_t resource_count = world.get_rules().resource_count;
+	std::fill(weights.begin() + std::ptrdiff_t(resource_count), weights.end(), 0u);
 	sim::Resources goals;
 	goals.fill(plentiful_amount);
 	const uint32_t epoch = world.get_players()[player].epoch;
 	for (const Tech& tech : world.get_rules().techs)
 	{
 		if (!tech.advances_epoch() || tech.first_epoch != epoch || epoch >= world.get_rules().last_epoch) continue;
-		for (std::size_t i = 0; i < sim::resource_count; i++) goals[i] += tech.costs[i];
+		for (std::size_t i = 0; i < resource_count; i++) goals[i] += tech.costs[i];
 		break;
 	}
-	for (std::size_t i = 0; i < sim::resource_count; i++)
+	for (std::size_t i = 0; i < resource_count; i++)
 	{
 		const uint32_t amount = world.get_players()[player].resources[i];
 		// nothing needs much stone
@@ -302,7 +304,7 @@ void ComputerPlayer::use_abilities(const World& world, const Overview& overview,
 			if (is_in_danger) target = entity.position;
 			break;
 		case sim::Ability::Hurry:
-			if (is_in_danger || std::ranges::min(budget) > plenty) target = entity.position;
+			if (is_in_danger || std::ranges::min(std::span(budget).first(world.get_rules().resource_count)) > plenty) target = entity.position;
 			break;
 		case sim::Ability::DropTroops:
 		{
@@ -443,11 +445,12 @@ void ComputerPlayer::trade(const World& world, const Overview& overview, std::ve
 	constexpr std::size_t gold = std::size_t(sim::Resource::Gold);
 	const auto market = std::ranges::find_if(overview.buildings, [&](EntityId id) { return world.get_rules().types[world.get_entities()[id].type].is_market; });
 	if (market == overview.buildings.end()) return;
-	const auto most = std::ranges::max_element(budget);
-	const auto least = std::ranges::min_element(budget);
-	const uint32_t resource = uint32_t(most - budget.begin());
+	const auto resources = std::span(budget).first(world.get_rules().resource_count);
+	const auto most = std::ranges::max_element(resources);
+	const auto least = std::ranges::min_element(resources);
+	const uint32_t resource = uint32_t(most - resources.begin());
 	if (budget[gold] < plenty && resource != gold && *most > plenty) commands.push_back(sim::ExchangeCommand{.player = player, .market = *market, .resource = resource, .is_sale = true});
-	else if (budget[gold] > little + sim::gold_per_purchase && *least < little) commands.push_back(sim::ExchangeCommand{.player = player, .market = *market, .resource = uint32_t(least - budget.begin()), .is_sale = false});
+	else if (budget[gold] > little + sim::gold_per_purchase && *least < little) commands.push_back(sim::ExchangeCommand{.player = player, .market = *market, .resource = uint32_t(least - resources.begin()), .is_sale = false});
 }
 
 void ComputerPlayer::train_workers(const World& world, const Overview& overview, std::vector<Command>& commands)

@@ -151,7 +151,7 @@ TEST_CASE("workers build one thing after another and gather then")
 	CHECK(std::ranges::count_if(world.get_entities(), [](const sim::Entity& entity) { return entity.type == farm && entity.ticks_to_build == 0; }) == 2);
 	CHECK(world.get_entities()[unit].order == Order::Gather);
 	CHECK(world.get_entities()[unit].target == tree_id);
-	CHECK(world.count_gatherers(1) == std::array<uint32_t, 5>{0, 1, 0, 0, 0});
+	CHECK(world.count_gatherers(1) == sim::Resources{0, 1, 0, 0, 0});
 	// it doesn't go away with full hands
 	run(world, {sim::MoveCommand{.player = 1, .entities = {unit}, .target = at(35, 35), .is_queued = true}}, 1500);
 	CHECK(is_at(world, unit, at(35, 35)));

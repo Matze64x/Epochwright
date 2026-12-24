@@ -384,6 +384,10 @@ uint32_t World::get_gathering_rate(const Entity& worker, const Entity& resource)
 	case Resource::Stone: work = Work::StoneMining; break;
 	case Resource::Gold: work = Work::GoldMining; break;
 	case Resource::Iron: work = Work::IronMining; break;
+	case Resource::Tin: work = Work::TinMining; break;
+	case Resource::Saltpeter: work = Work::SaltpeterMining; break;
+	case Resource::Oil: work = Work::OilPumping; break;
+	case Resource::Uranium: work = Work::UraniumMining; break;
 	}
 	uint32_t reduction = 0;
 	for (const uint32_t research : players[worker.player].research) reduction += rules.research[research].gathering_time_reduction[std::size_t(work)];

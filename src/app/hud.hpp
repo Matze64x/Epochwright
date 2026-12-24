@@ -19,6 +19,10 @@
 
 namespace app
 {
+// by sim::Resource
+constexpr std::array<const char*, sim::resource_count> resource_names{"food", "wood", "stone", "gold", "iron", "tin", "saltpeter", "oil", "uranium"};
+// those that matter in the epoch, which are all of them in the first game
+bool is_resource_used(const sim::Rules& rules, std::size_t resource, uint32_t epoch);
 // what the player lacks, to tell them
 std::string describe_missing(const sim::Resources& available, const sim::Resources& costs);
 

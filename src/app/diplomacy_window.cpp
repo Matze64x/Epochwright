@@ -4,6 +4,7 @@
 
 #include <imgui.h>
 
+#include "app/hud.hpp"
 #include "app/map_assets.hpp"
 
 namespace app
@@ -55,6 +56,7 @@ void DiplomacyWindow::draw(const State& state, std::vector<sim::Command>& comman
 					gives_to_anyone = true;
 					for (std::size_t resource = 0; resource < sim::resource_count; resource++)
 					{
+						if (!is_resource_used(world.get_rules(), resource, world.get_players()[other].epoch)) continue;
 						if (resource > 0) ImGui::SameLine();
 						ImGui::PushID(int(resource));
 						ImGui::BeginDisabled(world.get_players()[state.player].resources[resource] < given);

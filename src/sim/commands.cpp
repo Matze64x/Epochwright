@@ -230,7 +230,7 @@ void World::execute(const ImproveCommand& command)
 
 void World::execute(const TributeCommand& command)
 {
-	if (command.player == 0 || command.receiver == 0 || command.player == command.receiver || command.player >= players.size() || command.receiver >= players.size() || command.resource >= resource_count) return;
+	if (command.player == 0 || command.receiver == 0 || command.player == command.receiver || command.player >= players.size() || command.receiver >= players.size() || command.resource >= rules.resource_count) return;
 	uint32_t& own = players[command.player].resources[command.resource];
 	uint32_t& other = players[command.receiver].resources[command.resource];
 	const uint32_t amount = std::min({command.amount, own, max_resources - std::min(other, max_resources)});
@@ -252,7 +252,7 @@ void World::execute(const CheatCommand& command)
 	switch (command.cheat)
 	{
 	case Cheat::Resources:
-		for (uint32_t& amount : target.resources) amount += std::min(command.value, max_resources - std::min(amount, max_resources));
+		for (uint32_t& amount : std::span(target.resources).first(rules.resource_count)) amount += std::min(command.value, max_resources - std::min(amount, max_resources));
 		break;
 	case Cheat::NextEpoch:
 	{
@@ -466,7 +466,7 @@ void World::execute(const AbilityCommand& command)
 void World::execute(const ExchangeCommand& command)
 {
 	const Entity* const market = find_building(command.player, command.market);
-	if (!market || !get_type(*market).is_market || command.resource >= resource_count || command.resource == uint32_t(Resource::Gold)) return;
+	if (!market || !get_type(*market).is_market || command.resource >= rules.resource_count || command.resource == uint32_t(Resource::Gold)) return;
 	Resources& resources = players[command.player].resources;
 	uint32_t& gold = resources[std::size_t(Resource::Gold)];
 	uint32_t& other = resources[command.resource];

@@ -298,7 +298,9 @@ std::optional<UiImage> Ui::find_resource_icon(std::size_t index)
 	// where they are in the picture, as columns and rows
 	constexpr std::array<std::array<int, 2>, 6> places{{{0, 1}, {2, 0}, {0, 0}, {1, 0}, {1, 1}, {2, 1}}};
 	std::optional<UiImage> image = find_image("textures/ingamebackground_01a");
-	if (!image || index >= places.size()) return std::nullopt;
+	if (index == sim::resource_count) index = places.size() - 1;
+	else if (index >= sim::first_resource_count) return std::nullopt;
+	if (!image) return std::nullopt;
 	constexpr float left = 94.0f;
 	constexpr float width = 54.0f;
 	constexpr float height = 34.0f;

@@ -32,6 +32,8 @@ public:
 		std::string value;
 	};
 
+	// an empty one
+	SsaArchive() = default;
 	// throws a FormatError if the file isn't a valid archive, a std::runtime_error if it can't be read
 	explicit SsaArchive(const std::filesystem::path& path);
 	// Adds what another file has, as the expansion does: its entries take the place of those with the same name.

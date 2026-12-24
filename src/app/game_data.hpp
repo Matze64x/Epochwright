@@ -4,9 +4,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "formats/area_effect_table.hpp"
@@ -28,6 +30,8 @@
 
 namespace app
 {
+class SecondGameModels;
+
 // the game's archive and those of its tables that the whole program uses
 struct GameData
 {
@@ -35,9 +39,14 @@ struct GameData
 	// missing.
 	GameData(const std::filesystem::path& game_directory, const std::optional<std::filesystem::path>& expansion_directory);
 
+	// for Empire Earth II, whose tables are filled in by load_second_game()
+	explicit GameData(std::shared_ptr<const SecondGameModels> second_game) : version(formats::GameVersion::Second), second_game(std::move(second_game)) {}
+
 	std::filesystem::path game_directory;
 	std::optional<std::filesystem::path> expansion_directory;
 	formats::GameVersion version;
+	// where the models and pictures come from then, instead of the archive
+	std::shared_ptr<const SecondGameModels> second_game;
 	formats::SsaArchive archive;
 	std::vector<formats::ObjectEntry> objects;
 	std::vector<formats::GraphicsEntry> graphics;

@@ -69,7 +69,7 @@ public:
 	void set_terrain(vkte::MemoryManager& memory_manager, const TerrainAsset& asset);
 	// nothing is drawn until the next one
 	void remove_terrain(vkte::MemoryManager& memory_manager) { destroy_terrain(memory_manager); }
-	// for the same map with other heights, if no cells are replaced
+	// for the same map with other heights; replaced cells stay as they are
 	void update_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map);
 	// makes room for the brightness; has to come before the engine begins the frame
 	void reserve_brightness(vkte::MemoryManager& memory_manager, uint32_t frame_index, std::size_t cell_count);
@@ -101,8 +101,10 @@ private:
 	uint32_t water_frame_count = 0;
 	bool is_space = false;
 	bool has_corner_terrain = false;
+	// see TerrainAsset
+	std::vector<bool> replaced_cells;
+	std::vector<glm::vec3> replacing_triangles;
 
-	void set_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map, const std::vector<bool>& replaced_cells, const std::vector<glm::vec3>& replacing_triangles);
 	void destroy_terrain(vkte::MemoryManager& memory_manager);
 };
 } // namespace render

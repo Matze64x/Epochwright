@@ -14,6 +14,8 @@
 #include <spdlog/spdlog.h>
 
 #include "app/game_setup.hpp"
+#include "app/nif_converter.hpp"
+#include "app/second_game.hpp"
 #include "formats/cem.hpp"
 #include "formats/sst.hpp"
 
@@ -171,7 +173,9 @@ std::optional<uint32_t> ModelLibrary::find(uint32_t object, uint32_t look_index,
 const formats::GraphicsEntry* ModelLibrary::find_graphics(uint32_t object, std::optional<uint32_t> epoch) const
 {
 	const std::optional<uint32_t> entry = get_entry(object, epoch);
-	return entry ? &data.graphics[*entry] : nullptr;
+	if (!entry) return nullptr;
+	const auto second = second_graphics.find(*entry);
+	return second == second_graphics.end() ? &data.graphics[*entry] : &second->second;
 }
 
 std::optional<uint32_t> ModelLibrary::get_entry(uint32_t object, std::optional<uint32_t> epoch) const
@@ -185,6 +189,7 @@ std::optional<uint32_t> ModelLibrary::get_entry(uint32_t object, std::optional<u
 
 std::optional<uint32_t> ModelLibrary::load(uint32_t entry, uint32_t look_index)
 {
+	if (data.second_game) return load_second(entry);
 	const formats::GraphicsEntry& graphics = data.graphics[entry];
 	formats::GraphicsEntry::Look look = graphics.look;
 	if (look_index < graphics.alternative_looks.size() && !graphics.alternative_looks[look_index].model_path.empty())
@@ -210,6 +215,55 @@ std::optional<uint32_t> ModelLibrary::load(const formats::GraphicsEntry::Look& l
 	{
 		// what can't be read isn't seen, but the game goes on
 		spdlog::warn("{}: {}", look.model_path, e.what());
+		return std::nullopt;
+	}
+}
+
+std::optional<uint32_t> ModelLibrary::load_second(uint32_t entry)
+{
+	using Action = formats::GraphicsEntry::Action;
+	struct State
+	{
+		std::string_view name;
+		Action action;
+	};
+	// the first one that a model has counts
+	constexpr std::array states{State{"Idle", Action::Idle}, State{"Walk", Action::Walk}, State{"Attack1", Action::Attack}, State{"Death", Action::Death}, State{"Attack1", Action::Hunt}, State{"MineGold", Action::Mine}, State{"Mine", Action::Mine}, State{"Forage", Action::Forage}, State{"FarmHarvesting", Action::Farm}, State{"ChopWood", Action::Chop}, State{"Build", Action::Build}, State{"CarryWood", Action::Carry}};
+	std::array<std::string_view, states.size()> names;
+	std::ranges::transform(states, names.begin(), &State::name);
+	formats::GraphicsEntry graphics = data.graphics[entry];
+	try
+	{
+		std::optional<SecondGameModels::Look> look = data.second_game->load_look(graphics.look.model_path, names);
+		if (!look) return std::nullopt;
+		for (formats::CemFrame& frame : look->model.asset.model.frames)
+		{
+			if (!graphics.is_turned) break;
+			for (formats::CemVertex& vertex : frame.vertices)
+			{
+				for (const std::size_t i : {0, 1})
+				{
+					vertex.position[i] = -vertex.position[i];
+					vertex.normal[i] = -vertex.normal[i];
+				}
+			}
+		}
+		for (const State& state : states)
+		{
+			formats::GraphicsEntry::Animation& animation = graphics.animations[std::size_t(state.action)];
+			const auto found = std::ranges::find_if(look->model.animations, [&](const ModelSource::Animation& other) { return formats::is_same_name(other.name, state.name); });
+			if (animation.seconds_per_frame > 0.0f || found == look->model.animations.end() || found->frame_count < 2) continue;
+			animation = {.first_frame = found->first_frame, .last_frame = found->first_frame + found->frame_count - 1, .seconds_per_frame = 1.0f / converted_frames_per_second};
+			// about when a blow hits or an arrow leaves
+			animation.action_frame = animation.first_frame + found->frame_count / 2;
+		}
+		const uint32_t model = renderer.add_model(look->model.asset);
+		second_graphics.insert_or_assign(entry, std::move(graphics));
+		return model;
+	}
+	catch (const std::exception& e)
+	{
+		spdlog::warn("{}: {}", graphics.name, e.what());
 		return std::nullopt;
 	}
 }

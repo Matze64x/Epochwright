@@ -177,15 +177,12 @@ void TerrainRenderer::set_terrain(vkte::MemoryManager& memory_manager, const Ter
 	has_corner_terrain = !asset.corner_terrain_indices.empty();
 	const std::vector<uint8_t>& terrain_indices = has_corner_terrain ? asset.corner_terrain_indices : asset.map.terrain_indices;
 	cell_buffer = add_buffer(memory_manager, "terrain cells", std::vector<uint32_t>(terrain_indices.begin(), terrain_indices.end()), storage_usage);
-	set_heights(memory_manager, asset.map, asset.replaced_cells, asset.replacing_triangles);
+	replaced_cells = asset.replaced_cells;
+	replacing_triangles = asset.replacing_triangles;
+	update_heights(memory_manager, asset.map);
 }
 
 void TerrainRenderer::update_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map)
-{
-	set_heights(memory_manager, map, {}, {});
-}
-
-void TerrainRenderer::set_heights(vkte::MemoryManager& memory_manager, const formats::TerrainMap& map, const std::vector<bool>& replaced_cells, const std::vector<glm::vec3>& replacing_triangles)
 {
 	for (vkte::BufferHandle* const buffer : {&vertex_buffer, &index_buffer})
 	{

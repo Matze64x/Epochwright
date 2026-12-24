@@ -8,6 +8,8 @@
 #include <SDL3/SDL_surface.h>
 
 #include "app/input_script.hpp"
+#include "app/second_game.hpp"
+#include "app/second_pictures.hpp"
 #include "formats/sst.hpp"
 #include "spdlog/spdlog.h"
 
@@ -29,7 +31,9 @@ MousePointer::MousePointer(const GameData& data, render::Renderer& renderer) : r
 {
 	for (std::size_t i = 0; i < count; i++)
 	{
-		if (const formats::SsaArchive::Entry* const entry = data.archive.find("textures/" + std::string(names[i]) + " pointer.tga")) images[i] = formats::read_pointer(data.archive.read(*entry));
+		const std::string name = "textures/" + std::string(names[i]) + " pointer.tga";
+		if (data.second_game) images[i] = data.second_game->load_sprite(find_second_picture(name));
+		else if (const formats::SsaArchive::Entry* const entry = data.archive.find(name)) images[i] = formats::read_pointer(data.archive.read(*entry));
 	}
 	ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
 }

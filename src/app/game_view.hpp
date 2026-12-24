@@ -29,6 +29,7 @@
 #include "app/options_window.hpp"
 #include "app/rts_camera.hpp"
 #include "app/saved_games.hpp"
+#include "app/second_terrain.hpp"
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
 #include "app/viewer.hpp"
@@ -108,6 +109,8 @@ private:
 	Match match;
 	Start start;
 	formats::TerrainMap terrain;
+	// only in the second game
+	std::optional<SecondTerrain> second_terrain;
 	RtsCamera camera;
 	sim::Recorder game;
 	ModelLibrary models;
@@ -198,6 +201,8 @@ private:
 	// the wheat on farms
 	std::optional<uint32_t> crops_model_index;
 	void add_crops(const DrawnEntity& farm);
+	// that of the cliffs, which is always drawn
+	std::optional<uint32_t> rock_model_index;
 	std::vector<render::ModelInstance> instances;
 	// how far each plane leans forwards and sideways, which changes slowly
 	std::map<std::size_t, glm::vec2> plane_angles;

@@ -2,6 +2,9 @@
 
 #include <spdlog/spdlog.h>
 
+#include "app/second_game.hpp"
+#include "app/second_pictures.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -180,7 +183,11 @@ std::optional<UiImage> Ui::find_image(const std::string& path, std::size_t index
 	std::optional<formats::SstTexture> texture;
 	try
 	{
-		texture = formats::find_texture(data.archive, path);
+		if (data.second_game)
+		{
+			if (std::optional<formats::PixelImage> sprite = data.second_game->load_sprite(find_second_picture(path))) texture = formats::SstTexture{.levels = {{std::move(*sprite)}}};
+		}
+		if (!texture) texture = formats::find_texture(data.archive, path);
 		if (!texture && more_images) texture = formats::find_texture(*more_images, path);
 	}
 	catch (const std::exception& e)
@@ -221,6 +228,23 @@ void Ui::draw_full_picture(const UiImage& image, float ratio)
 
 void Ui::draw_background(const std::string& path)
 {
+	if (data.second_game)
+	{
+		// the only one that is large enough
+		const std::optional<UiImage> upper = find_image("spr_load_bkg_1A");
+		const std::optional<UiImage> lower = find_image("spr_load_bkg_1B");
+		if (!upper || !lower) return;
+		constexpr float ratio = 4.0f / 3.0f;
+		constexpr float upper_part = 2.0f / 3.0f;
+		const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
+		const float height = std::max(screen_size.y, screen_size.x / ratio);
+		const float left = (screen_size.x - height * ratio) / 2.0f;
+		const float top = (screen_size.y - height) / 2.0f;
+		ImDrawList* const list = ImGui::GetBackgroundDrawList();
+		list->AddImage(upper->texture, ImVec2(left, top), ImVec2(left + height * ratio, top + height * upper_part), ImVec2(0.0f, 0.002f), ImVec2(1.0f, 0.998f));
+		list->AddImage(lower->texture, ImVec2(left, top + height * upper_part), ImVec2(left + height * ratio, top + height), ImVec2(0.0f, 0.002f), ImVec2(1.0f, 0.998f));
+		return;
+	}
 	constexpr int row_count = 3;
 	constexpr int column_count = 4;
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
@@ -295,6 +319,11 @@ void Ui::draw_panel(ImDrawList* list, ImVec2 lower, ImVec2 upper)
 
 std::optional<UiImage> Ui::find_resource_icon(std::size_t index)
 {
+	if (data.second_game)
+	{
+		constexpr std::array<const char*, sim::resource_count + 1> names{"food", "wood", "stone", "gold", "iron", "tin", "saltpeter", "oil", "uranium", "popcap"};
+		return index < names.size() ? find_image(std::format("icon_resource_{}", names[index])) : std::nullopt;
+	}
 	// where they are in the picture, as columns and rows
 	constexpr std::array<std::array<int, 2>, 6> places{{{0, 1}, {2, 0}, {0, 0}, {1, 0}, {1, 1}, {2, 1}}};
 	std::optional<UiImage> image = find_image("textures/ingamebackground_01a");

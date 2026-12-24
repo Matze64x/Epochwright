@@ -37,6 +37,7 @@ public:
 	// one that no object of the game refers to; loaded each time
 	std::optional<uint32_t> load(const formats::GraphicsEntry::Look& look);
 	// the entry that find() uses, null if there is none
+	// In the second game, the animations are only known once the model was needed.
 	const formats::GraphicsEntry* find_graphics(uint32_t object, std::optional<uint32_t> epoch = std::nullopt) const;
 
 private:
@@ -44,8 +45,11 @@ private:
 	render::Renderer& renderer;
 	// by graphics entry and look
 	std::map<std::pair<uint32_t, uint32_t>, std::optional<uint32_t>> models;
+	// only for the second game, by graphics entry, with the animations of the models
+	std::map<uint32_t, formats::GraphicsEntry> second_graphics;
 
 	std::optional<uint32_t> get_entry(uint32_t object, std::optional<uint32_t> epoch) const;
 	std::optional<uint32_t> load(uint32_t entry, uint32_t look_index);
+	std::optional<uint32_t> load_second(uint32_t entry);
 };
 } // namespace app

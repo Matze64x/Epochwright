@@ -70,7 +70,7 @@ void forget_civilizations(SkirmishSettings& settings)
 }
 } // namespace
 
-MainMenu::MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, std::unique_ptr<NetGame>& net_game, NetIdentity& identity, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion) : ui(ui), options(options), rules(rules), updates(updates), net_game(net_game), identity(identity), chat(ui), has_expansion(has_expansion), saved_games(ui, std::move(save_directory)), sound_player(sound_player), campaigns(campaigns), progress(progress)
+MainMenu::MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, std::unique_ptr<NetGame>& net_game, NetIdentity& identity, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, const std::vector<SecondMapInfo>& second_maps, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion) : ui(ui), options(options), rules(rules), updates(updates), net_game(net_game), identity(identity), chat(ui), has_expansion(has_expansion), saved_games(ui, std::move(save_directory)), sound_player(sound_player), campaigns(campaigns), progress(progress), second_maps(second_maps)
 {
 	const uint32_t seed = std::random_device()();
 	if (last_settings)
@@ -79,12 +79,25 @@ MainMenu::MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, st
 		settings.map.seed = seed;
 		// the games have different epochs and civilizations
 		if (settings.version != ui.get_data().version) forget_civilizations(settings);
+		if (settings.version != ui.get_data().version) settings.map.kind = MapKind::Continental;
 		settings.version = ui.get_data().version;
 		settings.epoch = std::min(settings.epoch, uint32_t(ui.get_data().epochs.size()) - 1);
+		use_second_map();
 		return;
 	}
 	settings.map = {.seed = seed, .kind = MapKind::Continental, .side_length = 70, .player_count = 2};
 	settings.version = ui.get_data().version;
+	use_second_map();
+}
+
+void MainMenu::use_second_map()
+{
+	if (settings.version != formats::GameVersion::Second || second_maps.empty()) return;
+	auto map = std::ranges::find(second_maps, settings.second_map, &SecondMapInfo::name);
+	if (map == second_maps.end()) map = second_maps.begin();
+	settings.second_map = map->name;
+	settings.map.player_count = std::min(settings.map.player_count, map->max_players);
+	settings.has_civilizations = false;
 }
 
 std::optional<SkirmishSettings> MainMenu::get_settings_for_other_version() const
@@ -260,13 +273,14 @@ void MainMenu::draw_title()
 	begin_window("title", ImVec2(screen_size.x / 2.0f, screen_size.y * 0.65f), ImVec2(button.x + 40.0f, 7.0f * (button.y + 16.0f) + 20.0f));
 	ImGui::PushFont(ui.get_title_font());
 	if (ui.draw_button("Campaigns", button, !campaigns.empty()) && open_campaign(campaign_index)) screen = Screen::Campaigns;
-	if (ui.draw_button(data.get_text(random_map_text, "Random Map").c_str(), button)) screen = Screen::Skirmish;
+	const bool is_second = data.version == formats::GameVersion::Second;
+	if (ui.draw_button(is_second ? "Skirmish" : data.get_text(random_map_text, "Random Map").c_str(), button, !is_second || !second_maps.empty())) screen = Screen::Skirmish;
 	if (ui.draw_button("Load Game", button))
 	{
 		saved_games.open_for_loading();
 		screen = Screen::Load;
 	}
-	if (ui.draw_button("Demo", button))
+	if (ui.draw_button("Demo", button, !is_second || !second_maps.empty()))
 	{
 		start_alone(true);
 	}
@@ -707,6 +721,11 @@ bool MainMenu::update_lobby()
 		leave_lobby("The host plays The Art of Conquest, which isn't installed here");
 		return false;
 	}
+	if (const bool is_second = ui.get_data().version == formats::GameVersion::Second; is_second != (net_game->get_settings().version == formats::GameVersion::Second))
+	{
+		leave_lobby(is_second ? "The host plays the first Empire Earth. Choose it with \"Other games\" to join." : "The host plays Empire Earth II. Choose it with \"Other games\" to join.");
+		return false;
+	}
 	settings = net_game->get_settings();
 	// the other one is loaded first
 	if (settings.version != ui.get_data().version) return false;
@@ -921,6 +940,7 @@ void MainMenu::draw_skirmish()
 	if (net_game && !update_lobby()) return;
 	const bool is_host = !net_game || net_game->is_host();
 	const GameData& data = ui.get_data();
+	const bool is_second = data.version == formats::GameVersion::Second;
 	const float scale = Ui::get_scale();
 	const ImVec2 screen_size = ImGui::GetIO().DisplaySize;
 	const ImVec2 size(860.0f * scale, 975.0f * scale);
@@ -949,7 +969,7 @@ void MainMenu::draw_skirmish()
 	begin_window("skirmish", center, size);
 	ImGui::PushFont(ui.get_title_font());
 	ImGui::SetCursorPos(ImVec2(40.0f * scale, 26.0f * scale));
-	ImGui::Text("%s", net_game ? data.get_text(multiplayer_text, "Multiplayer").c_str() : data.get_text(random_map_text, "Random Map").c_str());
+	ImGui::Text("%s", net_game ? data.get_text(multiplayer_text, "Multiplayer").c_str() : is_second ? "Skirmish" : data.get_text(random_map_text, "Random Map").c_str());
 	ImGui::PopFont();
 	ImGui::PushFont(ui.get_text_font());
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f * scale, 11.0f * scale));
@@ -993,25 +1013,42 @@ void MainMenu::draw_skirmish()
 			else if (settings.last_epoch == space_epoch - 1) settings.last_epoch = space_epoch;
 		}
 	}
-	std::vector<MapKind> kinds;
-	for (uint32_t i = 0; i < map_kind_names.size(); i++)
+	uint32_t max_players = max_player_count;
+	if (is_second)
 	{
-		if (MapKind(i) != MapKind::Space || settings.version == formats::GameVersion::Expansion) kinds.push_back(MapKind(i));
+		const auto found = std::ranges::find(second_maps, settings.second_map, &SecondMapInfo::name);
+		// the host of a net game can have others
+		uint32_t map = uint32_t(found == second_maps.end() ? 0 : found - second_maps.begin());
+		draw_choice(data.get_text(map_type_text, "Map"), map, uint32_t(second_maps.size()), [&](uint32_t i) { return i < second_maps.size() ? std::format("{} (up to {} players)", second_maps[i].name, second_maps[i].max_players) : settings.second_map; });
+		if (is_host && map < second_maps.size())
+		{
+			settings.second_map = second_maps[map].name;
+			max_players = second_maps[map].max_players;
+			settings.map.player_count = std::min(settings.map.player_count, max_players);
+		}
 	}
-	uint32_t kind = uint32_t(std::ranges::find(kinds, settings.map.kind) - kinds.begin()) % uint32_t(kinds.size());
-	draw_choice(data.get_text(map_type_text, "Map Type"), kind, uint32_t(kinds.size()), [&](uint32_t i) { return data.get_text(map_kind_texts[std::size_t(kinds[i])], map_kind_names[std::size_t(kinds[i])]); });
-	settings.map.kind = kinds[kind];
-	// others can be given with --map or by a host; the closest one is shown
-	const auto get_difference = [&](const MapSize& size) { return std::max(size.side_length, settings.map.side_length) - std::min(size.side_length, settings.map.side_length); };
-	const uint32_t closest_size = uint32_t(std::ranges::min_element(map_sizes, {}, get_difference) - map_sizes.begin());
-	uint32_t map_size = closest_size;
-	draw_choice(data.get_text(map_size_text, "Map Size"), map_size, uint32_t(map_sizes.size()), [&](uint32_t i) { return data.get_text(map_sizes[i].text, map_sizes[i].fallback); });
-	if (map_size != closest_size) settings.map.side_length = map_sizes[map_size].side_length;
+	else
+	{
+		std::vector<MapKind> kinds;
+		for (uint32_t i = 0; i < map_kind_names.size(); i++)
+		{
+			if (MapKind(i) != MapKind::Space || settings.version == formats::GameVersion::Expansion) kinds.push_back(MapKind(i));
+		}
+		uint32_t kind = uint32_t(std::ranges::find(kinds, settings.map.kind) - kinds.begin()) % uint32_t(kinds.size());
+		draw_choice(data.get_text(map_type_text, "Map Type"), kind, uint32_t(kinds.size()), [&](uint32_t i) { return data.get_text(map_kind_texts[std::size_t(kinds[i])], map_kind_names[std::size_t(kinds[i])]); });
+		settings.map.kind = kinds[kind];
+		// others can be given with --map or by a host; the closest one is shown
+		const auto get_difference = [&](const MapSize& size) { return std::max(size.side_length, settings.map.side_length) - std::min(size.side_length, settings.map.side_length); };
+		const uint32_t closest_size = uint32_t(std::ranges::min_element(map_sizes, {}, get_difference) - map_sizes.begin());
+		uint32_t map_size = closest_size;
+		draw_choice(data.get_text(map_size_text, "Map Size"), map_size, uint32_t(map_sizes.size()), [&](uint32_t i) { return data.get_text(map_sizes[i].text, map_sizes[i].fallback); });
+		if (map_size != closest_size) settings.map.side_length = map_sizes[map_size].side_length;
+	}
 	uint32_t opponents = settings.map.player_count - 2;
-	draw_choice("Other players", opponents, 7, [](uint32_t i) { return std::to_string(i + 1); });
+	draw_choice("Other players", opponents, max_players - 1, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;
 	uint32_t has_civilizations = settings.has_civilizations ? 1 : 0;
-	draw_choice("Civilizations", has_civilizations, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
+	if (!is_second) draw_choice("Civilizations", has_civilizations, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });
 	settings.has_civilizations = has_civilizations == 1;
 	draw_choice(data.get_text(resources_text, "Resources"), settings.resources, uint32_t(starting_resources.size()), [&](uint32_t i) { return data.get_text(starting_resources_texts[i], starting_resources[i].name); });
 	if (settings.map.kind == MapKind::Space)
@@ -1023,7 +1060,7 @@ void MainMenu::draw_skirmish()
 	}
 	else
 	{
-		const uint32_t epoch_count = settings.version == formats::GameVersion::Expansion ? space_epoch + 1 : space_epoch;
+		const uint32_t epoch_count = settings.version == formats::GameVersion::Original ? space_epoch : space_epoch + 1;
 		const auto get_epoch_name = [&](uint32_t i) { return i < data.epochs.size() ? data.get_epoch_name(i) : std::string("Space Age"); };
 		const bool had_all_epochs = settings.last_epoch + 1 >= epoch_count;
 		draw_choice(data.get_text(epoch_text, "Starting Epoch"), settings.epoch, uint32_t(data.epochs.size()), get_epoch_name);
@@ -1038,7 +1075,8 @@ void MainMenu::draw_skirmish()
 	settings.has_fog = reveals_map == 0;
 	ImGui::SetCursorPosX(label_x);
 	ImGui::AlignTextToFramePadding();
-	ImGui::Text("Map number");
+	// it decides who starts where on the maps of the second game
+	ImGui::Text("%s", is_second ? "Number for the places" : "Map number");
 	ImGui::SameLine(field_x);
 	ImGui::SetNextItemWidth(size.x - field_x - label_x);
 	ImGui::InputScalar("##seed", ImGuiDataType_U32, &settings.map.seed);

@@ -19,6 +19,8 @@ struct GameRules
 {
 	// Missions have some things that other games don't have.
 	explicit GameRules(const GameData& data, bool is_for_missions = false);
+	// made somewhere else, for each tech its entry; see load_second_game()
+	GameRules(sim::Rules rules, std::vector<const formats::TechEntry*> techs, std::map<uint32_t, uint32_t> predecessors);
 
 	sim::Rules rules;
 	// for each tech of the rules, its entry in the game's tech tree, which belongs to the data
@@ -66,6 +68,8 @@ struct StartingResources
 
 // what the game offers in dbstartingresources, in ascending order
 extern const std::array<StartingResources, 3> starting_resources;
+// the same for Empire Earth II
+extern const std::array<StartingResources, 3> second_starting_resources;
 
 // the index in dbterrain, only in the expansion
 constexpr uint8_t space_terrain = 79;

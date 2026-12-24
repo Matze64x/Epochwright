@@ -81,7 +81,7 @@ void draw_bar(ImDrawList* list, ImVec2 position, ImVec2 size, float part, ImU32 
 }
 
 // The colors of the ground and the water, with a pixel per cell.
-formats::PixelImage make_map_image(const formats::TerrainMap& map)
+formats::PixelImage make_map_image(const formats::TerrainMap& map, std::span<const glm::vec3> ground_colors)
 {
 	formats::PixelImage image{.width = map.size, .height = map.size, .has_alpha = false, .pixels = {}};
 	image.pixels.reserve(std::size_t(map.size) * map.size * 4);
@@ -92,7 +92,8 @@ formats::PixelImage make_map_image(const formats::TerrainMap& map)
 		{
 			const float height = (map.get_corner_height(x, y) + map.get_corner_height(x + 1, y + 1)) / 2.0f;
 			glm::vec3 color(0.36f, 0.45f, 0.22f);
-			switch (map.get_terrain_index(x, y))
+			if (!ground_colors.empty()) color = map.get_terrain_index(x, y) < ground_colors.size() ? ground_colors[map.get_terrain_index(x, y)] : glm::vec3(0.0f);
+			else switch (map.get_terrain_index(x, y))
 			{
 			// the ones that differ most from grass, by their index in dbterrain
 			case 18: case 65: case 67: color = glm::vec3(0.6f, 0.6f, 0.58f); break;
@@ -120,15 +121,6 @@ formats::PixelImage make_map_image(const formats::TerrainMap& map)
 }
 } // namespace
 
-bool is_resource_used(const sim::Rules& rules, std::size_t resource, uint32_t epoch)
-{
-	if (resource >= rules.resource_count) return false;
-	// everything else is only needed for a while
-	constexpr std::size_t common_count = 4;
-	if (rules.resource_count == sim::first_resource_count || resource < common_count) return true;
-	return std::ranges::any_of(rules.techs, [&](const sim::Tech& tech) { return tech.costs[resource] > 0 && tech.first_epoch <= epoch && epoch <= tech.last_epoch; });
-}
-
 std::string describe_costs(const sim::Resources& costs)
 {
 	std::string text;
@@ -149,7 +141,8 @@ std::string describe_missing(const sim::Resources& available, const sim::Resourc
 	return "You need " + text;
 }
 
-Hud::Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, render::Renderer& renderer) : ui(ui), rules(rules), map_extent(map.width, map.height), map_size(map.size), map_image{.texture = renderer.add_ui_texture(make_map_image(map))}
+Hud::Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, std::span<const glm::vec3> ground_colors, render::Renderer& renderer) :
+	ui(ui), rules(rules), map_extent(map.width, map.height), map_size(map.size), is_map_upright(map.is_upright), map_image{.texture = renderer.add_ui_texture(make_map_image(map, ground_colors))}
 {}
 
 Hud::Actions Hud::draw(const State& state)
@@ -195,7 +188,7 @@ void Hud::draw_resources(const State& state, Actions& actions)
 	for (std::size_t i = 0; i <= sim::resource_count; i++)
 	{
 		// the last one is the population
-		if (i < sim::resource_count && !is_resource_used(state.world.get_rules(), i, player.epoch)) continue;
+		if (i < sim::resource_count && !state.world.get_rules().is_needed(i, player.epoch)) continue;
 		if (const std::optional<UiImage> icon = ui.find_resource_icon(i)) list->AddImage(icon->texture, ImVec2(x, 5.0f * scale), ImVec2(x + 48.0f * scale, height - 4.0f * scale), icon->first, icon->second);
 		const std::string text = i < sim::resource_count ? std::format("{}", player.resources[i]) : std::format("{} / {}", player.population, state.world.get_max_population(state.player));
 		const ImVec2 corner(x + 52.0f * scale, 8.0f * scale);
@@ -343,6 +336,7 @@ void Hud::draw_wonders(const State& state)
 
 glm::vec2 Hud::to_map(glm::vec2 cell) const
 {
+	if (is_map_upright) return cell / map_extent;
 	const glm::vec2 offset = cell - glm::vec2(map_extent.y, 0.0f);
 	return glm::vec2(offset.x + offset.y, offset.y - offset.x) / 2.0f / map_extent;
 }
@@ -350,6 +344,7 @@ glm::vec2 Hud::to_map(glm::vec2 cell) const
 glm::vec2 Hud::from_map(glm::vec2 position) const
 {
 	const glm::vec2 along = position * map_extent;
+	if (is_map_upright) return along;
 	return glm::vec2(map_extent.y, 0.0f) + along.x * glm::vec2(1.0f, 1.0f) + along.y * glm::vec2(-1.0f, 1.0f);
 }
 
@@ -762,11 +757,19 @@ void Hud::draw_powers(const State& state, ImVec2 position, Actions& actions)
 
 void Hud::draw_market(const State& state, float right, float y, Actions& actions)
 {
-	constexpr std::array<sim::Resource, 4> resources{sim::Resource::Food, sim::Resource::Wood, sim::Resource::Stone, sim::Resource::Iron};
+	std::vector<sim::Resource> resources;
+	for (std::size_t i = 0; i < sim::resource_count; i++)
+	{
+		if (sim::Resource(i) != sim::Resource::Gold && state.world.get_rules().is_needed(i, state.world.get_players()[state.player].epoch)) resources.push_back(sim::Resource(i));
+	}
+	// with more of them, those to buy are below the others
+	constexpr std::size_t max_resources_in_row = 4;
+	const bool has_rows = resources.size() > max_resources_in_row;
 	const float size = stance_icon_size * Ui::get_scale();
 	const float gap = 4.0f * Ui::get_scale();
 	const sim::Resources& available = state.world.get_players()[state.player].resources;
-	float x = right - 8.0f * size - 8.0f * gap;
+	const float row_width = float(resources.size()) * (size + gap);
+	float x = right - row_width * (has_rows ? 1.0f : 2.0f) - (has_rows ? 0.0f : gap);
 	for (const bool is_sale : {true, false})
 	{
 		for (const sim::Resource resource : resources)
@@ -777,9 +780,14 @@ void Hud::draw_market(const State& state, float right, float y, Actions& actions
 			ImGui::SetCursorScreenPos(ImVec2(x, y));
 			const std::string id = std::format("{}{}", is_sale ? "sell" : "buy", name);
 			if (draw_icon_button(id.c_str(), ui.find_image("textures/but_" + id), description, size, is_affordable)) actions.commands.push_back(sim::ExchangeCommand{.player = state.player, .market = state.selection[0], .resource = uint32_t(resource), .is_sale = is_sale});
+			const char* const sign = is_sale ? "-" : "+";
+			if (has_rows) ImGui::GetWindowDrawList()->AddText(ImVec2(x + size - ImGui::CalcTextSize(sign).x - 5.0f, y + 1.0f), is_sale ? missing_color : bonus_color, sign);
 			x += size + gap;
 		}
 		x += gap;
+		if (!has_rows) continue;
+		x = right - row_width;
+		y += size + gap;
 	}
 }
 
@@ -1230,6 +1238,12 @@ void Hud::draw_improvements(const State& state, ImVec2 position, ImVec2 size, Ac
 
 UiImage Hud::get_stat_picture(std::size_t stat, const sim::EntityType& type)
 {
+	if (ui.get_data().second_game)
+	{
+		// it has none for armor
+		constexpr std::array<const char*, 4> names{"spr_game_unitinfo_icon_attack", "icon_unitpwr_healGroup", "spr_game_unitinfo_icon_speed", "spr_game_unitinfo_icon_range"};
+		return stat < names.size() ? ui.find_image(names[stat]).value_or(UiImage{}) : UiImage{};
+	}
 	const bool drives = type.fires_on_the_move || type.is_plane || type.medium != sim::Medium::Land;
 	const PictureArea& area = sim::Stat(stat) == sim::Stat::Speed && drives ? vehicle_speed_area : stat_areas[stat];
 	constexpr float page_size = 256.0f;

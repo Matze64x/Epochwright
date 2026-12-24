@@ -21,8 +21,6 @@ namespace app
 {
 // by sim::Resource
 constexpr std::array<const char*, sim::resource_count> resource_names{"food", "wood", "stone", "gold", "iron", "tin", "saltpeter", "oil", "uranium"};
-// those that matter in the epoch, which are all of them in the first game
-bool is_resource_used(const sim::Rules& rules, std::size_t resource, uint32_t epoch);
 // what the player lacks, to tell them
 std::string describe_missing(const sim::Resources& available, const sim::Resources& costs);
 
@@ -93,7 +91,8 @@ public:
 		std::optional<std::string> message;
 	};
 
-	Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, render::Renderer& renderer);
+	// the colors of the ground are by terrain index, if they aren't those of the first game
+	Hud(Ui& ui, const GameRules& rules, const formats::TerrainMap& map, std::span<const glm::vec3> ground_colors, render::Renderer& renderer);
 
 	Actions draw(const State& state);
 	// where the interface at the bottom of the window begins
@@ -107,6 +106,8 @@ private:
 	const GameRules& rules;
 	glm::vec2 map_extent;
 	uint32_t map_size;
+	// see formats::TerrainMap
+	bool is_map_upright;
 	UiImage map_image;
 	float top = 0.0f;
 	// BuildingGroup, and for whom

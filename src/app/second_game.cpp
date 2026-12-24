@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <ranges>
@@ -19,6 +20,8 @@ namespace
 {
 constexpr std::array<std::string_view, 4> look_types{"UnitModel", "CompositeModel", "WallModel", "FarmPlotModel"};
 constexpr std::string_view unit_type = "UnitType";
+// what everything does as long as nothing happens
+constexpr std::array<std::string_view, 1> first_state{"Idle"};
 constexpr int epoch_count = 15;
 constexpr std::string_view state_table_type = "StateDatabase";
 // What the tables call the scale of a model. Only the program had the numbers; that of buildings follows from their footprints, the others fit to them.
@@ -81,7 +84,7 @@ formats::PixelImage separate_player_color(const formats::PixelImage& blue, const
 } // namespace
 
 SecondGameModels::SecondGameModels(const std::filesystem::path& game_directory) :
-	tables(open_archives(game_directory / "zips", "db")), graphics(open_archives(game_directory / "zips", "graphics")), textures(open_archives(game_directory / "zips", "textures"))
+	directory(game_directory), tables(open_archives(game_directory / "zips", "db")), graphics(open_archives(game_directory / "zips", "graphics")), textures(open_archives(game_directory / "zips", "textures"))
 {
 	for (const formats::ZipArchive::Entry& entry : graphics.get_entries()) graphics_paths[formats::normalize_entry_name(remove_directory(entry.name))] = entry.name;
 	for (const formats::ZipArchive::Entry& entry : tables.get_entries())
@@ -92,11 +95,14 @@ SecondGameModels::SecondGameModels(const std::filesystem::path& game_directory) 
 		{
 			const bool is_state_table = formats::is_same_name(object.type, state_table_type);
 			const bool is_type = formats::is_same_name(object.type, unit_type);
-			if (!is_state_table && !is_type && std::ranges::none_of(look_types, [&](std::string_view type) { return formats::is_same_name(object.type, type); })) continue;
 			std::string name = formats::normalize_entry_name(object.name);
-			(is_state_table ? state_tables : is_type ? types : looks)[std::move(name)] = std::move(object);
+			if (is_type) types[std::move(name)] = std::move(object);
+			else if (is_state_table) state_tables[std::move(name)] = std::move(object);
+			else if (std::ranges::any_of(look_types, [&](std::string_view type) { return formats::is_same_name(object.type, type); })) looks[std::move(name)] = std::move(object);
+			else other_objects[{formats::normalize_entry_name(object.type), std::move(name)}] = std::move(object);
 		}
 	}
+	read_sprites();
 	for (const auto& [key, look] : looks) add_entries(look);
 	std::ranges::sort(entries, {}, [](const Entry& entry) { return std::tie(entry.look, entry.file_name); });
 	for (const Entry& entry : entries) names.push_back(std::format("{} ({})", entry.look, remove_extension(entry.file_name)));
@@ -113,10 +119,10 @@ std::size_t SecondGameModels::find(std::string_view name) const
 ModelSource::Model SecondGameModels::load(std::size_t index) const
 {
 	const formats::DdfObject& look = looks.at(formats::normalize_entry_name(entries.at(index).look));
-	return load(look, entries[index].file_name, true);
+	return load(look, entries[index].file_name, std::nullopt);
 }
 
-std::optional<SecondGameModels::Look> SecondGameModels::load_look(std::string_view type) const
+std::optional<SecondGameModels::FoundLook> SecondGameModels::find_look(std::string_view type) const
 {
 	std::string name = formats::normalize_entry_name(type);
 	if (const auto it = types.find(name); it != types.end())
@@ -142,7 +148,146 @@ std::optional<SecondGameModels::Look> SecondGameModels::load_look(std::string_vi
 	if (!scale) scale = find_scale(*look);
 	const formats::DdfValue* scale_type = find_value(whole, "ScaleType");
 	if (!scale_type) scale_type = find_value(*look, "ScaleType");
-	return Look{.model = load(*look, find_model_files(*look)[0], false), .scale = scale.value_or(building_scale), .is_wall = scale_type && formats::is_same_name(scale_type->text, wall_scale_name)};
+	return FoundLook{.look = look, .scale = scale.value_or(building_scale), .is_wall = scale_type && formats::is_same_name(scale_type->text, wall_scale_name)};
+}
+
+std::optional<SecondGameModels::Look> SecondGameModels::load_look(std::string_view type) const
+{
+	return load_look(type, first_state);
+}
+
+std::optional<SecondGameModels::Look> SecondGameModels::load_look(std::string_view type, std::span<const std::string_view> states) const
+{
+	const std::optional<FoundLook> found = find_look(type);
+	if (!found) return std::nullopt;
+	return Look{.model = load(*found->look, find_model_files(*found->look)[0], states), .scale = found->scale, .is_wall = found->is_wall};
+}
+
+std::optional<float> SecondGameModels::find_look_scale(std::string_view type) const
+{
+	const std::optional<FoundLook> found = find_look(type);
+	return found ? std::optional(found->scale) : std::nullopt;
+}
+
+const formats::DdfObject* SecondGameModels::find_object(std::string_view type, std::string_view name) const
+{
+	const auto object = other_objects.find({formats::normalize_entry_name(type), formats::normalize_entry_name(name)});
+	return object == other_objects.end() ? nullptr : &object->second;
+}
+
+const formats::DdfValue* SecondGameModels::find_inherited(std::string_view type, const std::function<const formats::DdfValue*(const formats::DdfObject&)>& find) const
+{
+	auto current = types.find(formats::normalize_entry_name(type));
+	for (int i = 0; i < max_ancestor_count && current != types.end(); i++)
+	{
+		if (const formats::DdfValue* const value = find(current->second)) return value;
+		const formats::DdfValue* const parent = current->second.value.find("Parent");
+		if (!parent) return nullptr;
+		current = types.find(formats::normalize_entry_name(parent->text));
+	}
+	return nullptr;
+}
+
+const formats::DdfValue* SecondGameModels::find_property(std::string_view type, std::string_view name) const
+{
+	return find_inherited(type, [&](const formats::DdfObject& object)
+	{
+		const formats::DdfValue* const properties = object.value.find("properties");
+		return properties ? properties->find(name) : nullptr;
+	});
+}
+
+const formats::DdfValue* SecondGameModels::find_ability(std::string_view type, std::string_view name) const
+{
+	return find_inherited(type, [&](const formats::DdfObject& object) -> const formats::DdfValue*
+	{
+		const formats::DdfValue* const abilities = object.value.find("abilities");
+		if (!abilities) return nullptr;
+		const auto ability = std::ranges::find_if(abilities->items, [&](const formats::DdfValue& item) { return formats::is_same_name(item.text, name); });
+		return ability == abilities->items.end() ? nullptr : &*ability;
+	});
+}
+
+bool SecondGameModels::is_a(std::string_view type, std::string_view ancestor) const
+{
+	bool is_found = false;
+	find_inherited(type, [&](const formats::DdfObject& object) -> const formats::DdfValue*
+	{
+		is_found |= formats::is_same_name(object.name, ancestor);
+		return nullptr;
+	});
+	return is_found;
+}
+
+std::map<std::string, std::string> SecondGameModels::read_texts() const
+{
+	constexpr std::string_view quotes = "\"\"\"";
+	std::map<std::string, std::string> texts;
+	for (const formats::ZipArchive::Entry& entry : tables.get_entries())
+	{
+		if (!entry.name.contains("/Text/") || !entry.name.ends_with(".utf8")) continue;
+		const std::vector<std::byte> data = tables.read(entry);
+		const std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
+		for (const auto line_range : text | std::views::split('\n'))
+		{
+			// name,"""text"""
+			const std::string_view line(line_range.begin(), line_range.end());
+			const std::size_t comma = line.find(',');
+			if (comma == std::string_view::npos || line.starts_with("//")) continue;
+			std::string_view value = line.substr(comma + 1);
+			const std::size_t start = value.find(quotes);
+			const std::size_t end = value.rfind(quotes);
+			if (start == std::string_view::npos || end <= start) continue;
+			texts[formats::normalize_entry_name(line.substr(0, comma))] = std::string(value.substr(start + quotes.size(), end - start - quotes.size()));
+		}
+	}
+	return texts;
+}
+
+void SecondGameModels::read_sprites()
+{
+	const auto parse = [](const std::string& text)
+	{
+		uint32_t value = 0;
+		std::from_chars(text.data(), text.data() + text.size(), value);
+		return value;
+	};
+	for (const formats::ZipArchive::Entry& entry : tables.get_entries())
+	{
+		const bool is_packed = entry.name.contains("/PackedSprites/");
+		if ((!is_packed && !entry.name.contains("/UnpackedSprites/")) || !entry.name.ends_with(".csv")) continue;
+		for (const std::vector<std::string>& row : read_rows(entry.name))
+		{
+			constexpr std::size_t field_count = 6;
+			if (row.size() < field_count) continue;
+			std::string file_name = row[1];
+			std::erase(file_name, '"');
+			// some are only in one of the two
+			if (!textures.find(std::format("cache/texcache/{}.texcache", remove_extension(remove_directory(formats::normalize_entry_name(file_name)))))) continue;
+			Sprite sprite{.file_name = std::move(file_name), .x = parse(row[2]), .y = parse(row[3]), .width = parse(row[4]), .height = parse(row[5])};
+			sprites.insert_or_assign(formats::normalize_entry_name(row[0]), std::move(sprite));
+		}
+	}
+}
+
+std::optional<formats::PixelImage> SecondGameModels::load_sprite(std::string_view name) const
+{
+	// each part of the world has its own of some; one of them is enough until there are civilizations
+	constexpr std::string_view region = "_we";
+	const std::string key = formats::normalize_entry_name(name);
+	auto sprite = sprites.find(key);
+	if (sprite == sprites.end()) sprite = sprites.find(key + std::string(region));
+	if (sprite == sprites.end()) return std::nullopt;
+	const std::optional<formats::PixelImage> image = load_texture(sprite->second.file_name);
+	const auto& [file_name, x, y, width, height] = sprite->second;
+	if (!image || width == 0 || height == 0 || x >= image->width || y >= image->height) return std::nullopt;
+	formats::PixelImage part{.width = std::min(width, image->width - x), .height = std::min(height, image->height - y), .has_alpha = image->has_alpha, .pixels = {}};
+	for (uint32_t row = 0; row < part.height; row++)
+	{
+		const auto start = image->pixels.begin() + std::ptrdiff_t((std::size_t(y + row) * image->width + x) * 4);
+		part.pixels.insert(part.pixels.end(), start, start + std::ptrdiff_t(part.width * 4));
+	}
+	return part;
 }
 
 const formats::DdfObject* SecondGameModels::find_look_with_model(std::string_view name, int depth) const
@@ -169,7 +314,7 @@ std::optional<float> SecondGameModels::find_scale(const formats::DdfObject& look
 
 ModelSource::Model SecondGameModels::load_file(std::string_view file_name) const
 {
-	return load(formats::DdfObject{}, std::format("{}.nifcache", file_name), false);
+	return load(formats::DdfObject{}, std::format("{}.nifcache", file_name), first_state);
 }
 
 std::vector<std::vector<std::string>> SecondGameModels::read_rows(std::string_view table) const
@@ -202,7 +347,7 @@ std::optional<formats::PixelImage> SecondGameModels::load_texture(std::string_vi
 	return std::move(formats::read_nif_texture(textures.read(*entry)).levels[0][0]);
 }
 
-ModelSource::Model SecondGameModels::load(const formats::DdfObject& look, std::string_view file_name, bool has_all_states) const
+ModelSource::Model SecondGameModels::load(const formats::DdfObject& look, std::string_view file_name, std::optional<std::span<const std::string_view>> wanted_states) const
 {
 	const formats::NifModel nif = formats::read_nif_model(read_graphics(file_name));
 	std::vector<NifState> states;
@@ -212,20 +357,19 @@ ModelSource::Model SecondGameModels::load(const formats::DdfObject& look, std::s
 		{
 			const formats::DdfValue* const name = entry.find("StateName");
 			const formats::DdfValue* const animation = entry.find("AnimName");
-			if (!name || !animation || animation->text.empty() || !graphics_paths.contains(formats::normalize_entry_name(animation->text))) continue;
+			const auto is_wanted = [&] { return !wanted_states || std::ranges::any_of(*wanted_states, [&](std::string_view wanted) { return formats::is_same_name(name->text, wanted); }); };
+			if (!name || !is_wanted() || !animation || animation->text.empty() || !graphics_paths.contains(formats::normalize_entry_name(animation->text))) continue;
 			std::vector<formats::NifAnimation> animations = formats::read_nif_animations(read_graphics(animation->text));
 			if (animations.empty()) continue;
 			NifState& state = states.emplace_back(NifState{.name = name->text, .animation = std::move(animations[0]), .hidden_nodes = {}});
 			const formats::DdfValue* const events = entry.find("TextKeys");
-			if (!events && has_all_states) continue;
-			if (!events) break;
+			if (!events) continue;
 			for (const formats::DdfValue& event : events->items)
 			{
 				const formats::DdfValue* const event_name = event.find("Name");
 				const formats::DdfValue* const node = event.find("Data");
 				if (event_name && node && event_name->text == "HIDE_NODE") state.hidden_nodes.push_back(node->text);
 			}
-			if (!has_all_states) break;
 		}
 	}
 

@@ -2,7 +2,10 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -22,6 +25,7 @@ public:
 	// the directory that the game is installed in
 	explicit SecondGameModels(const std::filesystem::path& game_directory);
 
+	const std::filesystem::path& get_directory() const { return directory; }
 	const std::vector<std::string>& get_names() const override { return names; }
 	std::size_t find(std::string_view name) const override;
 	Model load(std::size_t index) const override;
@@ -36,8 +40,26 @@ public:
 	// How something of this type looks where nobody has a civilization or epoch yet, in its first state: in the first epoch that has
 	// it. None if it has no model.
 	std::optional<Look> load_look(std::string_view type) const;
+	// the same with what it does in some of its states; those that it doesn't have are left out
+	std::optional<Look> load_look(std::string_view type, std::span<const std::string_view> states) const;
 	// a model that no table mentions, by the name of its file
 	Model load_file(std::string_view file_name) const;
+	// The scale of that look, without loading it. None if it has no model.
+	std::optional<float> find_look_scale(std::string_view type) const;
+	// the types of units, buildings, resources and so on, by their lower case names
+	const std::map<std::string, formats::DdfObject>& get_types() const { return types; }
+	// what the tables define besides types and looks, such as an UpgradeRefSet; nullptr if there is none with this name
+	const formats::DdfObject* find_object(std::string_view type, std::string_view name) const;
+	// a property of a unit type or what it is based on; nullptr if there is none
+	const formats::DdfValue* find_property(std::string_view type, std::string_view name) const;
+	// the same for one of its abilities, such as "Attack"
+	const formats::DdfValue* find_ability(std::string_view type, std::string_view name) const;
+	// whether it is this type, or based on it
+	bool is_a(std::string_view type, std::string_view ancestor) const;
+	// what the player reads, by the names that the tables have for it
+	std::map<std::string, std::string> read_texts() const;
+	// a part of a texture, which the tables have a name for; none if it doesn't exist
+	std::optional<formats::PixelImage> load_sprite(std::string_view name) const;
 	// by the name of its file, as artists call it; none if there is no such texture
 	std::optional<formats::PixelImage> load_texture(std::string_view file_name) const;
 	// the lines of one of the game's tables that are separated by commas, without comments; empty if there is no such table
@@ -51,6 +73,7 @@ private:
 		bool has_player_mask = false;
 	};
 
+	std::filesystem::path directory;
 	formats::ZipArchive tables;
 	formats::ZipArchive graphics;
 	formats::ZipArchive textures;
@@ -59,7 +82,18 @@ private:
 	// what the tables call a UnitModel, CompositeModel and so on, by its lower case name
 	std::unordered_map<std::string, formats::DdfObject> looks;
 	// the UnitTypes, by their lower case names
-	std::unordered_map<std::string, formats::DdfObject> types;
+	std::map<std::string, formats::DdfObject> types;
+	// all others, by type and name
+	std::map<std::pair<std::string, std::string>, formats::DdfObject> other_objects;
+	struct Sprite
+	{
+		std::string file_name;
+		uint32_t x;
+		uint32_t y;
+		uint32_t width;
+		uint32_t height;
+	};
+	std::map<std::string, Sprite> sprites;
 	// the states of those that share them, by their lower case names
 	std::unordered_map<std::string, formats::DdfObject> state_tables;
 	// what can be shown: a model of a look, with the names of both
@@ -72,6 +106,17 @@ private:
 	// of the entries
 	std::vector<std::string> names;
 
+	struct FoundLook
+	{
+		// the one with the model
+		const formats::DdfObject* look;
+		float scale;
+		bool is_wall;
+	};
+	std::optional<FoundLook> find_look(std::string_view type) const;
+	void read_sprites();
+	// visits a type and what it is based on, until the function returns something else than nullptr
+	const formats::DdfValue* find_inherited(std::string_view type, const std::function<const formats::DdfValue*(const formats::DdfObject&)>& find) const;
 	// The look with this name that has a model of its own: itself, or else the first of its parts. Nullptr if there is none.
 	const formats::DdfObject* find_look_with_model(std::string_view name, int depth = 0) const;
 	// none if it doesn't say so
@@ -79,7 +124,7 @@ private:
 	void add_entries(const formats::DdfObject& look);
 	// where the model of a look can be, by region
 	std::vector<std::string> find_model_files(const formats::DdfObject& look) const;
-	Model load(const formats::DdfObject& look, std::string_view file_name, bool has_all_states) const;
+	Model load(const formats::DdfObject& look, std::string_view file_name, std::optional<std::span<const std::string_view>> wanted_states) const;
 	// nullptr if neither the look nor what it is based on has it
 	const formats::DdfValue* find_value(const formats::DdfObject& look, std::string_view name) const;
 	std::vector<std::byte> read_graphics(std::string_view file_name) const;

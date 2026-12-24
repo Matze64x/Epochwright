@@ -53,6 +53,14 @@ add_executable(engine
 	second_game.hpp
 	second_map_viewer.cpp
 	second_map_viewer.hpp
+	second_match.cpp
+	second_match.hpp
+	second_pictures.cpp
+	second_pictures.hpp
+	second_rules.cpp
+	second_rules.hpp
+	second_terrain.cpp
+	second_terrain.hpp
 	campaigns.cpp
 	campaigns.hpp
 	mission.cpp

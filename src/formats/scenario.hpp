@@ -30,6 +30,11 @@ struct TerrainMap
 	// at 0, and a height of 1 is as long as a cell.
 	std::vector<float> corner_heights;
 
+	// Only on maps of the second game: the map isn't rotated against the cells and starts in the corner of the square. Its extent is in cells.
+	bool is_upright = false;
+	// per cell, where nobody can go; empty if there are none
+	std::vector<bool> blocked_cells{};
+
 	uint8_t get_terrain_index(uint32_t x, uint32_t y) const { return terrain_indices[std::size_t(y) * size + x]; }
 	float get_corner_height(uint32_t x, uint32_t y) const { return corner_heights[std::size_t(y) * (size + 1) + x]; }
 };

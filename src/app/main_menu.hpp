@@ -13,6 +13,7 @@
 #include "app/net_game.hpp"
 #include "app/options_window.hpp"
 #include "app/saved_games.hpp"
+#include "app/second_match.hpp"
 #include "app/sound_player.hpp"
 #include "app/ui.hpp"
 #include "app/updates.hpp"
@@ -34,7 +35,7 @@ class MainMenu : public Viewer
 {
 public:
 	// The net game exists from when the player hosts or joins one, and starts with take_start(). Then where the saved games are, what was chosen for the last skirmish, if there was one, and the updates if this program gets any
-	MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, std::unique_ptr<NetGame>& net_game, NetIdentity& identity, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion);
+	MainMenu(Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, std::unique_ptr<NetGame>& net_game, NetIdentity& identity, const GameRules& rules, const std::vector<Campaign>& campaigns, const CampaignProgress& progress, const std::vector<SecondMapInfo>& second_maps, std::filesystem::path save_directory, const std::optional<SkirmishSettings>& last_settings, Updates* updates, bool has_expansion);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
@@ -107,6 +108,8 @@ private:
 	SoundPlayer& sound_player;
 	const std::vector<Campaign>& campaigns;
 	const CampaignProgress& progress;
+	// only in Empire Earth II, whose skirmishes are on these
+	const std::vector<SecondMapInfo>& second_maps;
 	std::size_t campaign_index = 0;
 	std::size_t mission_index = 0;
 	// of the campaign that is shown
@@ -130,6 +133,8 @@ private:
 	void draw_chat(ImVec2 center, ImVec2 size);
 	void draw_addresses(float x, float width);
 	void draw_skirmish();
+	// makes the settings fit to the maps of Empire Earth II
+	void use_second_map();
 	void draw_players(ImVec2 center, ImVec2 size);
 	void draw_civilization(ImVec2 center, ImVec2 size);
 	void draw_load();

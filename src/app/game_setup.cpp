@@ -250,8 +250,9 @@ std::vector<sim::Terrain> make_terrain(const formats::TerrainMap& map)
 		for (uint32_t x = 0; x < map.size; x++)
 		{
 			const sim::Fixed height = to_fixed(map.get_corner_height(x, y)) + to_fixed(map.get_corner_height(x + 1, y)) + to_fixed(map.get_corner_height(x, y + 1)) + to_fixed(map.get_corner_height(x + 1, y + 1));
-			if (map.get_terrain_index(x, y) == formats::TerrainMap::no_terrain) terrain.push_back(sim::Terrain::None);
-			else terrain.push_back(height < sim::Fixed() || map.get_terrain_index(x, y) == space_terrain ? sim::Terrain::Water : sim::Terrain::Land);
+			const bool is_blocked = !map.blocked_cells.empty() && map.blocked_cells[std::size_t(y) * map.size + x];
+			if (map.get_terrain_index(x, y) == formats::TerrainMap::no_terrain || is_blocked) terrain.push_back(sim::Terrain::None);
+			else terrain.push_back(height < sim::Fixed() || (!map.is_upright && map.get_terrain_index(x, y) == space_terrain) ? sim::Terrain::Water : sim::Terrain::Land);
 		}
 	}
 	return terrain;
@@ -263,6 +264,18 @@ const std::array<StartingResources, 3> starting_resources{{
 	{"Standard - High", {800, 750, 100, 800, 100}},
 	{"Deathmatch", {15000, 15000, 10000, 5000, 10000}}
 }};
+
+const std::array<StartingResources, 3> second_starting_resources{{
+	{"Low", {400, 400, 400, 400, 200, 200, 200, 200, 200}},
+	{"High", {800, 800, 800, 800, 400, 400, 400, 400, 400}},
+	{"Deathmatch", {15000, 15000, 10000, 10000, 7500, 7500, 7500, 7500, 7500}}
+}};
+
+GameRules::GameRules(sim::Rules rules, std::vector<const formats::TechEntry*> techs, std::map<uint32_t, uint32_t> predecessors) : rules(std::move(rules)), techs(std::move(techs)), predecessors(std::move(predecessors))
+{
+	// their objects are numbered in order
+	for (uint32_t i = 0; i < this->rules.types.size(); i++) types_by_object_id.emplace(i, i);
+}
 
 GameRules::GameRules(const GameData& data, bool is_for_missions)
 {
@@ -851,7 +864,7 @@ std::optional<uint32_t> GameRules::find_epoch(uint32_t tech_number) const
 
 bool is_in_space(const formats::TerrainMap& map)
 {
-	return std::ranges::contains(map.terrain_indices, space_terrain);
+	return !map.is_upright && std::ranges::contains(map.terrain_indices, space_terrain);
 }
 
 sim::Setup make_setup(const formats::Scenario& scenario, const GameRules& game_rules, std::vector<sim::Setup::Player> players)

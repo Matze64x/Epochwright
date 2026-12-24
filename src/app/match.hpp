@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,12 +14,15 @@
 #include "app/game_setup.hpp"
 #include "app/random_map.hpp"
 #include "formats/scenario.hpp"
+#include "formats/second_map.hpp"
 #include "sim/world.hpp"
 
 namespace app
 {
 // what the names of matches on random maps start with
 inline constexpr std::string_view skirmish_prefix = "skirmish:";
+// Those in Empire Earth II, followed by the name of the map, another colon and the numbers of a skirmish.
+inline constexpr std::string_view second_skirmish_prefix = "second:";
 // and those of missions, followed by the version of the game, the name of the campaign's file and that of the scenario
 inline constexpr std::string_view mission_prefix = "mission:";
 
@@ -74,6 +78,8 @@ struct SkirmishSettings
 {
 	formats::GameVersion version = formats::GameVersion::Original;
 	RandomMapSettings map;
+	// instead of a random one, only for Empire Earth II
+	std::string second_map;
 	// in starting_resources
 	uint32_t resources = 0;
 	uint32_t epoch = 0;
@@ -115,6 +121,8 @@ struct Match
 	std::vector<uint32_t> colors;
 	// only for missions
 	std::optional<sim::Script> script;
+	// what the scenario is made from in Empire Earth II, for the look of its ground
+	std::shared_ptr<const formats::SecondMap> second_map{};
 };
 
 // what the name of a skirmish stands for; none if it is another name, a std::runtime_error if it is invalid
@@ -125,8 +133,12 @@ std::string write_skirmish(const SkirmishSettings& settings);
 SkirmishSettings read_unfinished_skirmish(std::string_view name);
 // whose data a match with this name needs; throws like parse_skirmish()
 formats::GameVersion get_version(std::string_view name);
-// on a random map; the human is the one at this machine
-Match make_skirmish(const SkirmishSettings& settings, const GameRules& rules, sim::PlayerId human = 1);
+// in Empire Earth II
+bool is_second_skirmish(std::string_view name);
+// whether it isn't a mission, in any of the games
+bool is_skirmish(std::string_view name);
+// The human is the one at this machine. Throws a std::runtime_error if the map isn't there or doesn't have enough places.
+Match make_skirmish(const SkirmishSettings& settings, const GameData& data, const GameRules& rules, sim::PlayerId human = 1);
 // one that plays, or that replaces a person who has left
 ai::ComputerPlayer make_computer(uint32_t seed, sim::PlayerId player, ai::Difficulty difficulty);
 // a computer goes on for a person

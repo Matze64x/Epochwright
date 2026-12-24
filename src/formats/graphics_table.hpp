@@ -68,6 +68,8 @@ struct GraphicsEntry
 	std::optional<uint32_t> walking_sound;
 	// by Action
 	std::array<Animation, action_count> animations;
+	// the model looks against its second axis instead of along it, only in the second game
+	bool is_turned = false;
 };
 
 std::vector<GraphicsEntry> read_graphics_table(std::span<const std::byte> data);

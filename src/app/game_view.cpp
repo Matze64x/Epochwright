@@ -82,6 +82,23 @@ sim::Vec2 to_sim(glm::vec2 value)
 	return {convert(value.x), convert(value.y)};
 }
 
+// the average of each texture, for the small map
+std::vector<glm::vec3> get_ground_colors(const render::TerrainAsset& ground)
+{
+	std::vector<glm::vec3> colors;
+	for (const std::optional<render::TerrainTexture>& texture : ground.textures)
+	{
+		glm::vec3 sum(0.0f);
+		std::size_t count = 1;
+		for (std::size_t i = 0; texture && i + 3 < texture->image.pixels.size(); i += 4, count++)
+		{
+			for (std::size_t channel = 0; channel < 3; channel++) sum[glm::length_t(channel)] += float(std::to_integer<int>(texture->image.pixels[i + channel])) / 255.0f;
+		}
+		colors.push_back(sum / float(count));
+	}
+	return colors;
+}
+
 // a flat ring with a radius of 1 that takes on the player's color
 render::ModelAsset make_ring()
 {
@@ -188,11 +205,12 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	match(std::move(new_match)),
 	start(std::move(new_start)),
 	terrain(match.scenario.terrain),
-	camera(glm::vec2(float(terrain.height), 0.0f), glm::vec2(terrain.width, terrain.height)),
+	second_terrain(match.second_map ? std::optional(make_second_terrain(*ui.get_data().second_game, *match.second_map)) : std::nullopt),
+	camera(glm::vec2(terrain.is_upright ? 0.0f : float(terrain.height), 0.0f), glm::vec2(terrain.width, terrain.height), terrain.is_upright ? glm::vec2(1.0f, 0.0f) : glm::vec2(1.0f, 1.0f)),
 	game(make_setup(match, rules), match.name),
 	models(ui.get_data(), renderer),
 	effects(ui.get_data(), rules, models, renderer, game.get_world()),
-	hud(ui, rules, terrain, renderer),
+	hud(ui, rules, terrain, second_terrain ? get_ground_colors(second_terrain->ground) : std::vector<glm::vec3>(), renderer),
 	cheats(ui, rules),
 	diplomacy(ui),
 	statistics(ui),
@@ -228,7 +246,8 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	{
 		if (player_names[i].empty()) player_names[i] = std::format("Player {}", i);
 	}
-	renderer.set_terrain(load_terrain(ui.get_data(), terrain));
+	if (second_terrain && second_terrain->rock) rock_model_index = renderer.add_model(*second_terrain->rock);
+	renderer.set_terrain(second_terrain ? second_terrain->ground : load_terrain(ui.get_data(), terrain));
 	camera.show_all();
 	const std::span<const sim::Entity> entities = get_world().get_entities();
 	if (match.human)
@@ -1241,7 +1260,7 @@ void GameView::animate(const sim::Entity& entity, std::size_t id, const formats:
 void GameView::level_ground()
 {
 	// the scenarios have it already
-	const std::size_t first = match.name.starts_with(skirmish_prefix) ? 0 : match.scenario.objects.size();
+	const std::size_t first = is_skirmish(match.name) ? 0 : match.scenario.objects.size();
 	const std::span<const sim::Entity> entities = get_world().get_entities();
 	const std::size_t corners_per_side = std::size_t(terrain.size) + 1;
 	leveled_entities.resize(entities.size());
@@ -1348,6 +1367,7 @@ void GameView::add_crops(const DrawnEntity& farm)
 void GameView::update_instances(float seconds)
 {
 	instances.clear();
+	if (rock_model_index) instances.push_back({.model_index = *rock_model_index, .transform = glm::mat4(1.0f)});
 	drawn_entities.assign(get_world().get_entities().size(), std::nullopt);
 	remembered_entities.resize(drawn_entities.size());
 	const sim::World& world = get_world();
@@ -1355,7 +1375,7 @@ void GameView::update_instances(float seconds)
 	const float blend = tick_seconds / seconds_per_tick;
 	find_walls();
 	level_ground();
-	const bool is_random_map = match.name.starts_with(skirmish_prefix);
+	const bool is_random_map = is_skirmish(match.name);
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];

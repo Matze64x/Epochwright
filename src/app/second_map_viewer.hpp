@@ -72,8 +72,6 @@ private:
 
 	void show(std::size_t new_index);
 	void find_visible_instances();
-	// puts the pieces of the cliffs into the ground, and their rock among the instances
-	void add_cliffs(render::TerrainAsset& terrain);
 	void add(const std::string& type, glm::vec2 position, float angle, uint32_t player);
 	float get_height(glm::vec2 position) const;
 };

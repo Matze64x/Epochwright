@@ -8,6 +8,8 @@ namespace formats
 enum class GameVersion : uint8_t
 {
 	Original,
-	Expansion
+	Expansion,
+	// Empire Earth II, whose tables are completely different ones
+	Second
 };
 } // namespace formats

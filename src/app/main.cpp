@@ -38,6 +38,7 @@
 #include "app/model_viewer.hpp"
 #include "app/second_game.hpp"
 #include "app/second_map_viewer.hpp"
+#include "app/second_rules.hpp"
 #include "app/music_box.hpp"
 #include "app/net_game.hpp"
 #include "app/options.hpp"
@@ -129,12 +130,30 @@ std::optional<std::filesystem::path> find_second_game(const app::Options& option
 }
 
 // for what runs without a player who could be asked
-std::filesystem::path get_game_directory(const app::Options& options)
+std::filesystem::path get_game_directory(const app::Options& options, formats::GameVersion version = formats::GameVersion::Original)
 {
+	if (version == formats::GameVersion::Second)
+	{
+		const std::optional<std::filesystem::path> second = options.second_game_directory ? options.second_game_directory : find_second_game(options);
+		if (!second) throw std::runtime_error("Empire Earth II was not found. Tell where it is installed with --second-game <directory>.");
+		return *second;
+	}
 	const std::expected<std::filesystem::path, std::string> game = find_game(options);
 	if (!game) throw std::runtime_error("Empire Earth was not found. " + (game.error().empty() ? "Tell where it is installed with --game <directory>." : game.error()));
 	return *game;
 }
+
+// what a game is played with
+struct LoadedGame
+{
+	std::unique_ptr<const app::GameData> first_data;
+	std::unique_ptr<const app::GameRules> first_rules;
+	// instead of the others
+	std::unique_ptr<const app::SecondGame> second;
+
+	const app::GameData& get_data() const { return second ? second->data : *first_data; }
+	const app::GameRules& get_rules() const { return second ? second->rules : *first_rules; }
+};
 
 app::GameData load_data(const std::filesystem::path& game_directory, formats::GameVersion version)
 {
@@ -142,6 +161,20 @@ app::GameData load_data(const std::filesystem::path& game_directory, formats::Ga
 	const std::optional<std::filesystem::path> expansion = app::find_expansion(game_directory);
 	if (!expansion) throw std::runtime_error("The Art of Conquest was not found. It has to be installed next to Empire Earth.");
 	return app::GameData(game_directory, *expansion);
+}
+
+// throws if the version isn't there or can't be read
+LoadedGame load_game(const std::filesystem::path& game_directory, formats::GameVersion version, bool is_for_missions = false)
+{
+	LoadedGame game;
+	if (version == formats::GameVersion::Second)
+	{
+		game.second = app::load_second_game(std::make_shared<const app::SecondGameModels>(game_directory));
+		return game;
+	}
+	game.first_data = std::make_unique<const app::GameData>(load_data(game_directory, version));
+	game.first_rules = std::make_unique<const app::GameRules>(*game.first_data, is_for_missions);
+	return game;
 }
 
 std::filesystem::path get_save_directory(const app::Options& options)
@@ -337,6 +370,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 
 	const std::filesystem::path save_directory = get_save_directory(options);
 	const std::vector<app::Campaign> campaigns = app::find_campaigns(data.game_directory, app::find_expansion(data.game_directory));
+	const std::vector<app::SecondMapInfo> second_maps = data.second_game ? app::find_second_maps(data.game_directory) : std::vector<app::SecondMapInfo>();
 	app::CampaignProgress progress(get_user_directory(options) / "campaigns.txt");
 	// made when they are first needed; the viewer uses them
 	std::optional<app::GameRules> mission_rules;
@@ -381,7 +415,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	if (has_expansion) ui.show_expansion_title(settings.shows_expansion_title);
 	const auto show_menu = [&]
 	{
-		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, sound_player, net_game, identity, rules, campaigns, progress, save_directory, skirmish_settings, updates, has_expansion);
+		std::unique_ptr<app::MainMenu> new_menu = std::make_unique<app::MainMenu>(ui, options_window, sound_player, net_game, identity, rules, campaigns, progress, second_maps, save_directory, skirmish_settings, updates, has_expansion);
 		menu = new_menu.get();
 		game_view = nullptr;
 		viewer = std::move(new_menu);
@@ -495,7 +529,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 			}
 			const std::string match_name = saved_game ? start.saved_game->map_name : mission.value_or(std::string(app::skirmish_prefix));
 			const app::GameRules& match_rules = get_rules(match_name);
-			app::Match match = skirmish ? app::make_skirmish(*skirmish, match_rules, net_game ? net_game->get_player() : sim::PlayerId(1)) : app::make_match(data, match_rules, match_name);
+			app::Match match = skirmish ? app::make_skirmish(*skirmish, data, match_rules, net_game ? net_game->get_player() : sim::PlayerId(1)) : app::make_match(data, match_rules, match_name);
 			start.campaign_files = find_files(match.name);
 			start.has_fog = match.has_fog;
 			start.net = net_game.get();
@@ -533,18 +567,11 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	return result;
 }
 
-enum class ShowResult
-{
-	// the window was closed
-	Quit,
-	Back
-};
-
 constexpr const char* first_shown_model = "CitizenM";
 constexpr const char* first_shown_map = "Three Crowns";
 
-// Empire Earth II, of which only the maps and models can be seen yet, starting with one of them; throws if it can't be read
-ShowResult show_second_game(const std::filesystem::path& directory, const app::Options& options, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
+// the maps and models of Empire Earth II, starting with one of them; throws if it can't be read
+void show_second_game(const std::filesystem::path& directory, const app::Options& options, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
 {
 	const auto game = std::make_shared<app::SecondGameModels>(directory);
 	spdlog::info("Empire Earth II is in {}", directory.string());
@@ -565,34 +592,32 @@ ShowResult show_second_game(const std::filesystem::path& directory, const app::O
 		shell.restart_time();
 		while (!viewer.is_done())
 		{
-			if (!shell.show(viewer)) return ShowResult::Quit;
+			if (!shell.show(viewer)) return;
 		}
 		renderer.clear_models();
 		renderer.remove_terrain();
-		if (shows_maps ? !map_viewer->wants_models() : !model_viewer->wants_maps()) return ShowResult::Back;
+		if (shows_maps ? !map_viewer->wants_models() : !model_viewer->wants_maps()) return;
 		shows_maps = !shows_maps;
 	}
 }
 
-// Lets the player choose between the games until it is the first one, which is told by returning true. Returns false to quit.
-bool choose_game(const app::Options& options, const std::optional<std::filesystem::path>& first_directory, std::optional<std::filesystem::path>& second_directory, render::Renderer& renderer, const app::UiFonts& fonts, Shell& shell)
+// Lets the player choose between the games, and asks where the second one is if it is needed. None to quit. The message is what went wrong before.
+std::optional<app::Game> choose_game(const app::Options& options, const std::optional<std::filesystem::path>& first_directory, std::optional<std::filesystem::path>& second_directory, const app::UiFonts& fonts, Shell& shell, std::string message)
 {
-	std::string message;
 	while (true)
 	{
 		app::GameChooser chooser(fonts, first_directory.has_value(), first_directory && app::find_expansion(*first_directory), second_directory.has_value(), std::exchange(message, {}));
 		while (!chooser.is_done())
 		{
-			if (!shell.show(chooser)) return false;
+			if (!shell.show(chooser)) return std::nullopt;
 		}
-		if (!chooser.get_result()) return false;
-		if (*chooser.get_result() == app::Game::First) return true;
+		if (!chooser.get_result() || *chooser.get_result() == app::Game::First) return chooser.get_result();
 		if (!second_directory)
 		{
 			app::SetupScreen setup(fonts, app::Game::Second, std::nullopt, "");
 			while (!setup.is_done())
 			{
-				if (!shell.show(setup)) return false;
+				if (!shell.show(setup)) return std::nullopt;
 			}
 			if (!setup.get_result()) continue;
 			second_directory = setup.get_result();
@@ -600,16 +625,7 @@ bool choose_game(const app::Options& options, const std::optional<std::filesyste
 			settings.second_game_directory = second_directory;
 			save_settings(settings, options);
 		}
-		try
-		{
-			if (show_second_game(*second_directory, options, renderer, fonts, shell) == ShowResult::Quit) return false;
-		}
-		catch (const std::exception& e)
-		{
-			spdlog::error("{}: {}", second_directory->string(), e.what());
-			message = std::string("This copy of Empire Earth II can't be read: ") + e.what();
-			second_directory.reset();
-		}
+		return app::Game::Second;
 	}
 }
 
@@ -624,14 +640,15 @@ void run(const app::Options& options, app::Updates* updates)
 	const app::UiFonts fonts = app::UiFonts::load();
 
 	// it doesn't need the first game
-	if (options.second_game_directory)
+	const bool plays_second = app::is_second_skirmish(options.map_name);
+	if (options.second_game_directory && (!options.model_name.empty() || (!options.map_name.empty() && !plays_second)))
 	{
 		show_second_game(*options.second_game_directory, options, *renderer, fonts, shell);
 		return;
 	}
 
 	// whoever gives these wants no questions
-	const bool can_ask = !options.game_directory && options.map_name.empty() && options.model_name.empty();
+	const bool can_ask = !options.game_directory && !options.second_game_directory && options.map_name.empty() && options.model_name.empty();
 	std::optional<std::filesystem::path> directory;
 	std::string message;
 	if (can_ask)
@@ -640,22 +657,32 @@ void run(const app::Options& options, app::Updates* updates)
 		if (game) directory = *game;
 		else message = game.error();
 	}
-	else directory = get_game_directory(options);
+	else if (!options.second_game_directory && !plays_second) directory = get_game_directory(options);
 
 	// from when the player hosts or joins one until it ends, whichever version is loaded
 	std::unique_ptr<app::NetGame> net_game;
-	std::optional<std::filesystem::path> second_directory = find_second_game(options);
+	std::optional<std::filesystem::path> second_directory = options.second_game_directory ? options.second_game_directory : find_second_game(options);
 	// with a single game, there is nothing to choose
 	const bool is_for_player = can_ask && !options.input_path && !options.frame_limit && !options.host_address;
 	bool chooses = options.chooses_game || (is_for_player && second_directory);
 	bool is_first = true;
-	bool asks = !directory;
-	Continuation continuation{.version = app::get_version(options.map_name)};
+	Continuation continuation{.version = options.second_game_directory ? formats::GameVersion::Second : app::get_version(options.map_name)};
+	bool asks = !directory && continuation.version != formats::GameVersion::Second;
+	// about the second game, for the choice between them
+	std::string second_message;
 	while (true)
 	{
-		if (std::exchange(chooses, false) && !choose_game(options, directory, second_directory, *renderer, fonts, shell)) return;
+		if (std::exchange(chooses, false))
+		{
+			const std::optional<app::Game> game = choose_game(options, directory, second_directory, fonts, shell, std::exchange(second_message, {}));
+			if (!game) return;
+			if (*game == app::Game::Second) continuation = Continuation{.version = formats::GameVersion::Second};
+			// the other one doesn't need it
+			asks = *game == app::Game::First && !directory;
+		}
+		const bool is_second = continuation.version == formats::GameVersion::Second;
 		bool is_new = false;
-		if (asks)
+		if (asks && !is_second)
 		{
 			app::SetupScreen setup(fonts, app::Game::First, directory, message);
 			while (!setup.is_done())
@@ -667,15 +694,24 @@ void run(const app::Options& options, app::Updates* updates)
 			if (!directory) return;
 			message.clear();
 		}
-		std::optional<app::GameData> data;
-		std::optional<app::GameRules> rules;
+		LoadedGame loaded;
 		try
 		{
-			data.emplace(load_data(*directory, continuation.version));
-			rules.emplace(*data);
+			if (is_second && !second_directory) throw std::runtime_error("It was not found");
+			loaded = load_game(is_second ? *second_directory : *directory, continuation.version);
 		}
 		catch (const std::exception& e)
 		{
+			if (is_second)
+			{
+				if (!can_ask) throw;
+				spdlog::error("Empire Earth II: {}", e.what());
+				second_message = std::string("This copy of Empire Earth II can't be read: ") + e.what();
+				second_directory.reset();
+				chooses = true;
+				continuation = Continuation();
+				continue;
+			}
 			if (continuation.version == formats::GameVersion::Expansion && options.map_name.empty())
 			{
 				// the game itself may still be fine
@@ -691,19 +727,22 @@ void run(const app::Options& options, app::Updates* updates)
 			asks = true;
 			continue;
 		}
-		spdlog::info("Empire Earth is in {}", directory->string());
+		spdlog::info("{} is in {}", is_second ? "Empire Earth II" : "Empire Earth", loaded.get_data().game_directory.string());
 		if (is_new)
 		{
 			app::Settings settings = app::load_settings(get_settings_path(options));
 			settings.game_directory = directory;
 			save_settings(settings, options);
 		}
-		PlayResult result = play(options, *data, *rules, *renderer, display, keys, fonts, shell, updates, net_game, std::exchange(is_first, false), continuation);
+		PlayResult result = play(options, loaded.get_data(), loaded.get_rules(), *renderer, display, keys, fonts, shell, updates, net_game, std::exchange(is_first, false), continuation);
 		if (!result.wants_other_game && !result.wants_game_choice && !result.continuation) return;
 		renderer->clear_models();
+		renderer->remove_terrain();
 		renderer->clear_ui_textures();
-		asks = result.wants_other_game;
-		chooses = result.wants_game_choice;
+		asks = result.wants_other_game && !is_second;
+		chooses = result.wants_game_choice || (result.wants_other_game && is_second);
+		// the choice asks where it is
+		if (result.wants_other_game && is_second) second_directory.reset();
 		continuation = result.continuation ? *std::move(result.continuation) : Continuation();
 	}
 }
@@ -732,8 +771,10 @@ void show(const app::Options& options)
 int check_replay(const app::Options& options)
 {
 	const sim::Replay replay = app::load_replay(*options.check_replay_path);
-	const app::GameData data = load_data(get_game_directory(options), app::get_version(replay.map_name));
-	const app::GameRules rules(data, app::is_mission(replay.map_name));
+	const formats::GameVersion version = app::get_version(replay.map_name);
+	const LoadedGame loaded = load_game(get_game_directory(options, version), version, app::is_mission(replay.map_name));
+	const app::GameData& data = loaded.get_data();
+	const app::GameRules& rules = loaded.get_rules();
 	const std::optional<sim::Replay::Checkpoint> difference = sim::find_difference(app::make_setup(app::make_match(data, rules, replay.map_name), rules), replay);
 	if (difference)
 	{
@@ -765,7 +806,7 @@ void print_players(const sim::World& world)
 			else if (type.is_worker) workers++;
 			else if (type.damage > 0) soldiers++;
 		}
-		std::printf("  player %zu: epoch %u, %d workers, %d soldiers, %d ships, %d aircraft, %d buildings, food %u, wood %u, stone %u, gold %u, iron %u%s\n", i, player.epoch + 1, workers, soldiers, ships, aircraft, buildings, player.resources[0], player.resources[1], player.resources[2], player.resources[3], player.resources[4], player.is_defeated ? ", defeated" : "");
+		std::printf("  player %zu: epoch %u, %d workers, %d soldiers, %d ships, %d aircraft, %d buildings, food %u, wood %u, stone %u, gold %u, iron %u, tin %u, saltpeter %u, oil %u, uranium %u%s\n", i, player.epoch + 1, workers, soldiers, ships, aircraft, buildings, player.resources[0], player.resources[1], player.resources[2], player.resources[3], player.resources[4], player.resources[5], player.resources[6], player.resources[7], player.resources[8], player.is_defeated ? ", defeated" : "");
 	}
 }
 
@@ -816,8 +857,10 @@ void print_script(const app::Match& match, const app::GameRules& rules, const si
 
 void simulate(const app::Options& options)
 {
-	const app::GameData data = load_data(get_game_directory(options), app::get_version(options.map_name));
-	const app::GameRules rules(data, app::is_mission(options.map_name));
+	const formats::GameVersion version = app::get_version(options.map_name);
+	const LoadedGame loaded = load_game(get_game_directory(options, version), version, app::is_mission(options.map_name));
+	const app::GameData& data = loaded.get_data();
+	const app::GameRules& rules = loaded.get_rules();
 	app::Match match = app::make_match(data, rules, options.map_name);
 	sim::Recorder game(app::make_setup(match, rules), match.name);
 	const uint64_t tick_count = uint64_t(*options.simulated_seconds) * uint64_t(sim::ticks_per_second);
@@ -857,7 +900,6 @@ void simulate(const app::Options& options)
 // Plays a net game without a window; the computer plays for whoever is at this machine as well.
 void simulate_net(const app::Options& options)
 {
-	const std::filesystem::path directory = get_game_directory(options);
 	std::unique_ptr<app::NetGame> net = options.hosts ? std::make_unique<app::NetGame>("Host", app::read_unfinished_skirmish(options.map_name), options.is_local) : std::make_unique<app::NetGame>("Guest", *options.host_address);
 	const auto check = [&]
 	{
@@ -871,9 +913,10 @@ void simulate_net(const app::Options& options)
 		net->start();
 	}
 	const app::SkirmishSettings settings = net->get_settings();
-	const app::GameData data = load_data(directory, settings.version);
-	const app::GameRules rules(data);
-	app::Match match = app::make_skirmish(settings, rules, net->get_player());
+	const LoadedGame loaded = load_game(get_game_directory(options, settings.version), settings.version);
+	const app::GameData& data = loaded.get_data();
+	const app::GameRules& rules = loaded.get_rules();
+	app::Match match = app::make_skirmish(settings, data, rules, net->get_player());
 	if (!net->is_host()) match.computers.clear();
 	app::replace_person(match, net->get_player(), 1);
 	sim::Recorder game(app::make_setup(match, rules), match.name);

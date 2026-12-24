@@ -33,7 +33,9 @@
 #include "app/key_bindings.hpp"
 #include "app/main_menu.hpp"
 #include "app/match.hpp"
+#include "app/model_browser.hpp"
 #include "app/model_viewer.hpp"
+#include "app/second_game.hpp"
 #include "app/music_box.hpp"
 #include "app/net_game.hpp"
 #include "app/options.hpp"
@@ -381,7 +383,13 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		game_view = game.get();
 		viewer = std::move(game);
 	}
-	else if (!options.model_name.empty()) viewer = std::make_unique<app::ModelViewer>(renderer, data.game_directory.string(), options.model_name);
+	else if (!options.model_name.empty())
+	{
+		std::unique_ptr<const app::ModelSource> source;
+		if (options.second_game_directory) source = std::make_unique<app::SecondGameModels>(*options.second_game_directory);
+		else source = std::make_unique<app::ModelBrowser>(data.game_directory);
+		viewer = std::make_unique<app::ModelViewer>(renderer, std::move(source), options.model_name);
+	}
 	else
 	{
 		show_menu();

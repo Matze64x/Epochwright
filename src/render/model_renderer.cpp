@@ -17,8 +17,6 @@ namespace render
 {
 namespace
 {
-constexpr std::string_view player_color_material = "player color";
-
 // laid out like in model_common.slang
 struct PushConstants
 {
@@ -32,7 +30,7 @@ struct PushConstants
 	uint32_t first_vertex;
 	uint32_t vertex_count;
 	uint32_t frame_count;
-	// 1 for the player's color, 2 for coverage, 4 for being under water, 8 for being hidden
+	// 1 for the player's color, 2 for coverage, 4 for being under water, 8 for being hidden, 16 for the player's color in the alpha channel
 	uint32_t flags;
 	glm::vec3 player_color;
 	uint32_t shadow_map_id;
@@ -293,7 +291,7 @@ void ModelRenderer::draw_models(const vkte::Engine& engine, vkte::MemoryManager&
 				.first_vertex = draw.first_vertex,
 				.vertex_count = draw.vertex_count,
 				.frame_count = draw.frame_count,
-				.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u) | (pass == Pass::Submerged ? 4u : 0u) | (pass == Pass::HiddenUnits ? 8u : 0u),
+				.flags = (draw.has_player_color ? 1u : 0u) | (has_coverage ? 2u : 0u) | (pass == Pass::Submerged ? 4u : 0u) | (pass == Pass::HiddenUnits ? 8u : 0u) | (draw.has_player_mask ? 16u : 0u),
 				.player_color = view.player_color,
 				.shadow_map_id = shadow_map.id,
 				.shadow_map_generation = shadow_map.generation,
@@ -355,7 +353,8 @@ void ModelRenderer::add_draws(const formats::CemModel& part, std::span<const glm
 				.vertex_count = uint32_t(part.frames[0].vertices.size()),
 				.frame_count = uint32_t(part.frames.size()),
 				.texture = model.textures.empty() ? fallback_texture : model.textures[material.texture_index % model.textures.size()], // some refer to more than there are
-				.has_player_color = material.name == player_color_material
+				.has_player_color = material.name == player_color_material,
+				.has_player_mask = material.name == player_mask_material
 			});
 		}
 	}

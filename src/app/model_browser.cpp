@@ -57,13 +57,15 @@ std::size_t ModelBrowser::find(std::string_view name) const
 	return std::size_t(it - names.begin());
 }
 
-render::ModelAsset ModelBrowser::load(std::size_t index) const
+ModelSource::Model ModelBrowser::load(std::size_t index) const
 {
 	const std::string& name = names.at(index);
-	render::ModelAsset asset;
+	Model loaded;
+	render::ModelAsset& asset = loaded.asset;
 	asset.model = formats::read_cem(archive.read(*archive.find(std::format("{}{}{}", model_directory, name, model_extension))));
 	asset.texture = load_texture(name, asset.model);
-	return asset;
+	loaded.animations.push_back({.name = "all frames", .first_frame = 0, .frame_count = uint32_t(asset.model.frames.size())});
+	return loaded;
 }
 
 void ModelBrowser::add_look(const formats::GraphicsEntry::Look& look)

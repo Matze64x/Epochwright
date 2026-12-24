@@ -16,6 +16,8 @@ struct Options
 	std::string gpu_name;
 	// where the game is installed
 	std::optional<std::string> game_directory;
+	// where Empire Earth II is installed, whose models are shown then
+	std::optional<std::string> second_game_directory;
 	// the model to start with
 	std::string model_name;
 	// part of the name of a scenario

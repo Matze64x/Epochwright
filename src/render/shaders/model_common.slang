@@ -51,6 +51,14 @@ namespace model
 	public static const uint is_submerged = 4;
 	// something is in front of it
 	public static const uint is_hidden = 8;
+	// the texture's alpha has how much of the player's color is added, from 1 for nothing to 0.5 for all of it
+	public static const uint has_player_mask = 16;
+
+	// how opaque a pixel is
+	public float get_opacity(uint flags, float alpha)
+	{
+		return (flags & has_player_mask) != 0 ? saturate(alpha * 2.0) : alpha;
+	}
 
 	float3 turn(float3 v, float3 axis, float angle)
 	{

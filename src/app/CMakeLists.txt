@@ -42,8 +42,13 @@ add_executable(engine
 	match.hpp
 	model_browser.cpp
 	model_browser.hpp
+	model_source.hpp
 	model_viewer.cpp
 	model_viewer.hpp
+	nif_converter.cpp
+	nif_converter.hpp
+	second_game.cpp
+	second_game.hpp
 	campaigns.cpp
 	campaigns.hpp
 	mission.cpp

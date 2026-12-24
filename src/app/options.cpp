@@ -10,6 +10,7 @@ const char* const usage =
 	"Without options, the program shows the main menu. Options:\n"
 	"  --game <directory>   where the game is installed, instead of the one that the program found or was told\n"
 	"  --model <name>       browse the game's models instead, starting with this one\n"
+	"  --second-game <directory>  where Empire Earth II is installed, to browse its models instead; needs --model\n"
 	"  --map <name>         start on the map of the scenario whose name contains <name>, or a skirmish as it is called in replays:\n"
 	"                       skirmish:<number>,<kind>,<size>,<players>,<resources>,<epoch>,<difficulty>,<1 for a demo>\n"
 	"  --simulate <seconds> let the game run that long without a window and tell how it went; needs --map\n"
@@ -59,11 +60,12 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else if (name == "--mute") options.is_muted = true;
 		else if (name == "--host") options.hosts = true;
 		else if (name == "--local") options.is_local = true;
-		else if (name == "--game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--join" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--second-game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--check-replay" || name == "--gpu" || name == "--join" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
 			if (name == "--game") options.game_directory = value;
+			else if (name == "--second-game") options.second_game_directory = value;
 			else if (name == "--model") options.model_name = value;
 			else if (name == "--map") options.map_name = value;
 			else if (name == "--record") options.record_path = value;
@@ -115,6 +117,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 	if (options.map_distance && options.map_name.empty()) return std::unexpected("--distance needs --map");
 	if ((options.record_path || options.replay_path) && options.map_name.empty() && !options.host_address) return std::unexpected("--record and --replay need --map or --join");
 	if (options.map_target && !options.map_distance) return std::unexpected("--look-at needs --distance");
+	if (options.second_game_directory && options.model_name.empty()) return std::unexpected("--second-game needs --model");
 	if (!options.map_name.empty() && !options.model_name.empty()) return std::unexpected("--map and --model exclude each other");
 	return options;
 }

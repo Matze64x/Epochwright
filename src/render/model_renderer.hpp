@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -23,6 +24,12 @@ class Engine;
 
 namespace render
 {
+// The names of materials that have the player's color. The texture of the first is gray and gets multiplied with it.
+constexpr std::string_view player_color_material = "player color";
+// That of the second has how much of the color is added to each pixel in its alpha channel: none for 255, all of it for 128, and
+// below that the pixel is transparent.
+constexpr std::string_view player_mask_material = "player mask";
+
 // a model with its texture
 struct ModelAsset
 {
@@ -134,6 +141,7 @@ private:
 		uint32_t frame_count;
 		vkte::ImageHandle texture;
 		bool has_player_color;
+		bool has_player_mask;
 	};
 
 	struct Model

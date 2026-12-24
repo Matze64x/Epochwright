@@ -825,19 +825,31 @@ bool World::can_reach(const Entity& entity, const Entity& target) const
 
 bool World::can_reach(const Entity& entity, Vec2 position, uint32_t target_size) const
 {
+	return can_reach_from(entity, find_reachable_area(entity), position, target_size);
+}
+
+std::optional<uint32_t> World::find_reachable_area(const Entity& entity) const
+{
+	const EntityType& type = get_type(entity);
+	const NavGrid& nav = get_grid(type);
+	if (type.medium == Medium::Air) return std::nullopt;
+	const std::optional<CellIndex> start = nav.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
+	return start ? std::optional(nav.get_area(*start)) : std::nullopt;
+}
+
+bool World::can_reach_from(const Entity& entity, std::optional<uint32_t> area, Vec2 position, uint32_t target_size) const
+{
 	const EntityType& type = get_type(entity);
 	const NavGrid& nav = get_grid(type);
 	if (type.medium == Medium::Air) return true;
-	const std::optional<CellIndex> start = nav.find_closest_of_kind(entity.position, type.medium == Medium::Water ? Terrain::Water : Terrain::Land);
-	if (!start) return false;
-	const uint32_t area = nav.get_area(*start);
+	if (!area) return false;
 	const uint32_t size = std::max(target_size, 1u);
 	const Vec2 first = get_first_cell(position, size);
 	for (int64_t y = first.y.floor() - 1; y <= first.y.floor() + size; y++)
 	{
 		for (int64_t x = first.x.floor() - 1; x <= first.x.floor() + size; x++)
 		{
-			if (nav.is_inside(x, y) && nav.get_area(nav.get_index(uint32_t(x), uint32_t(y))) == area) return true;
+			if (nav.is_inside(x, y) && nav.get_area(nav.get_index(uint32_t(x), uint32_t(y))) == *area) return true;
 		}
 	}
 	return false;
@@ -910,7 +922,15 @@ uint64_t World::get_hash() const
 		if (mission)
 		{
 			hash.add(mission->get_hash());
-			for (const ScriptState::Player& player : script_state.players) hash.add(player.is_peaceful);
+			for (const ScriptState::Player& player : script_state.players)
+			{
+				hash.add(player.is_peaceful);
+				for (const ScriptState::Player::Goal& goal : player.goals)
+				{
+					hash.add(goal.position);
+					hash.add(goal.bonus);
+				}
+			}
 			for (const Player& player : players)
 			{
 				hash.add(player.max_population.value_or(UINT32_MAX));

@@ -337,6 +337,13 @@ struct ScriptState
 		bool is_active = false;
 		// in a mission of its own: the computer doesn't attack anybody
 		bool is_peaceful = false;
+		// where the computer attacks rather than somewhere else, as if it were so many cells closer
+		struct Goal
+		{
+			Vec2 position;
+			Fixed bonus;
+		};
+		std::vector<Goal> goals{};
 		std::vector<EntityId> selection;
 	};
 

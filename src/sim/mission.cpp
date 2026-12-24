@@ -260,6 +260,16 @@ void MissionControl::set_peaceful(PlayerId player, bool is_peaceful)
 	if (player < world.script_state.players.size()) world.script_state.players[player].is_peaceful = is_peaceful;
 }
 
+void MissionControl::add_goal(PlayerId player, Vec2 position, Fixed bonus)
+{
+	if (player >= world.script_state.players.size()) return;
+	std::vector<ScriptState::Player::Goal>& goals = world.script_state.players[player].goals;
+	const auto known = std::ranges::find(goals, position, &ScriptState::Player::Goal::position);
+	constexpr std::size_t max_goal_count = 100;
+	if (known != goals.end()) known->bonus = bonus;
+	else if (goals.size() < max_goal_count) goals.push_back({.position = position, .bonus = bonus});
+}
+
 void MissionControl::win(PlayerId player)
 {
 	if (player < world.script_state.players.size()) world.script_state.players[player].has_won = true;

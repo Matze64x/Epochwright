@@ -590,7 +590,8 @@ private:
 		type.damage = tower_attack ? uint32_t(get("damage")) : version.damage.value_or(uint32_t(get("damage")));
 		// buildings that only defend themselves after some research would shoot from the start
 		const formats::DdfValue* const latent = attack ? attack->find("latent") : nullptr;
-		if (latent || tables.is_a(version.type, "LandAnimal")) type.damage = 0;
+		// nobody wants nuclear missiles that start on their own
+		if (latent || tables.is_a(version.type, "LandAnimal") || tables.is_a(version.type, "Missile_Silo")) type.damage = 0;
 		if (type.damage == 0) return;
 		const float range = std::max(has_row ? parse_number(version.get(VersionColumn::Range)) : get("range"), 0.3f);
 		const float reload = std::max(has_row ? parse_number(version.get(VersionColumn::Reload)) : get("reloadTime"), 0.1f);

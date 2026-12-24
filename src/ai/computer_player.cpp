@@ -204,7 +204,8 @@ ComputerPlayer::Overview ComputerPlayer::look_around(const World& world) const
 	const auto at_home = std::ranges::find_if(overview.workers, [&](EntityId id) { return get_land_area(world, entities[id].position) == overview.home_area; });
 	if (at_home != overview.workers.end()) resident = *at_home;
 	const auto is_target = [&](const Entity& entity) { return entity.is_on_map() && world.are_enemies(player, entity.player) && types[entity.type].medium == sim::Medium::Land; };
-	overview.needs_transports = std::ranges::any_of(entities, is_target) && std::ranges::none_of(entities, [&](const Entity& entity) { return is_target(entity) && world.can_reach(entities[*resident], entity); });
+	const std::optional<uint32_t> area = world.find_reachable_area(entities[*resident]);
+	overview.needs_transports = std::ranges::any_of(entities, is_target) && std::ranges::none_of(entities, [&](const Entity& entity) { return is_target(entity) && world.can_reach_from(entities[*resident], area, entity.position, world.get_type(entity).size); });
 	return overview;
 }
 
@@ -1078,6 +1079,7 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 	Fixed goal_distance;
 	bool has_wonder = false;
 	const auto resident = std::ranges::find_if(overview.soldiers, [&](EntityId id) { return is_at_home(entities[id].position); });
+	const std::optional<uint32_t> area = resident == overview.soldiers.end() ? std::nullopt : world.find_reachable_area(entities[*resident]);
 	for (EntityId id = 0; id < entities.size(); id++)
 	{
 		const Entity& entity = entities[id];
@@ -1099,10 +1101,18 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 			weighted = distance - Fixed::from_int(1000);
 			has_wonder = true;
 		}
+		if (world.get_script())
+		{
+			constexpr Fixed goal_radius = Fixed::from_int(20);
+			for (const sim::ScriptState::Player::Goal& other : world.get_script_state().players[player].goals)
+			{
+				if (sim::get_length(entity.position - other.position) <= goal_radius) weighted -= other.bonus;
+			}
+		}
 		// docks can be reached from the land
 		if (type.medium == sim::Medium::Water) weighted += Fixed::from_int(500);
 		// only if there is nobody else, and then ships are needed
-		if (!overview.needs_transports && resident != overview.soldiers.end() && !world.can_reach(entities[*resident], entity)) weighted += Fixed::from_int(5000);
+		if (!overview.needs_transports && resident != overview.soldiers.end() && !world.can_reach_from(entities[*resident], area, entity.position, world.get_type(entity).size)) weighted += Fixed::from_int(5000);
 		if ((type.medium == sim::Medium::Land || (type.medium == sim::Medium::Water && type.is_building)) && (!goal || weighted < goal_distance))
 		{
 			goal = id;
@@ -1117,7 +1127,7 @@ void ComputerPlayer::fight(const World& world, const Overview& overview, std::ve
 		if (is_at_home(entities[id].position)) available.push_back(id);
 		else landed[get_land_area(world, entities[id].position)].push_back(id);
 	}
-	for (const auto& [area, soldiers] : landed)
+	for (const auto& [island, soldiers] : landed)
 	{
 		// whatever is left on that island, the closest first
 		std::optional<EntityId> target;

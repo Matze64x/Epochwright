@@ -419,6 +419,14 @@ struct MissionFunctions
 		}));
 	}
 
+	static double prefer(Mission& mission, const Arguments& arguments, std::optional<Vec2> place)
+	{
+		// they are added to priorities of about 10
+		constexpr float cells_per_point = 10.0f;
+		if (place) mission.control->add_goal(get_player(mission, arguments, 0), *place, to_fixed(arguments.get_float(2) * cells_per_point));
+		return 0.0;
+	}
+
 	static double unite(Mission& mission, const Arguments& arguments)
 	{
 		mission.make_alliance(get_player(mission, arguments, 0), get_player(mission, arguments, 1));
@@ -698,6 +706,7 @@ const std::unordered_map<std::string_view, MissionFunctions::Function> MissionFu
 		attack(mission, mission.take_selection(), targets);
 		return 0.0;
 	}},
+	{"AttackAreaWithSelection", [](Mission& mission, const Arguments& arguments) { return move(mission, mission.find_area_center(arguments.get_text(0)), true); }},
 	{"SearchAndDestroyWithSelection", [](Mission& mission, const Arguments&)
 	{
 		const std::vector<EntityId> ids = mission.take_selection();
@@ -816,6 +825,8 @@ const std::unordered_map<std::string_view, MissionFunctions::Function> MissionFu
 		return 0.0;
 	}},
 	{"AI_CreateBattalion", create_battalion},
+	{"GiveAttackBasePreference", [](Mission& mission, const Arguments& arguments) { return prefer(mission, arguments, mission.find_area_center(arguments.get_text(1))); }},
+	{"GiveCaptureTerritoryPreference", [](Mission& mission, const Arguments& arguments) { return prefer(mission, arguments, mission.find_territory_center(arguments.get_text(1))); }},
 	{"AI_SetAttackFactor", [](Mission& mission, const Arguments& arguments) { return set_factor(mission, arguments, &Mission::Factors::damage); }},
 	{"AI_SetBuildTimeFactor", [](Mission& mission, const Arguments& arguments) { return set_factor(mission, arguments, &Mission::Factors::time); }},
 	{"AI_SetBuildCostFactor", [](Mission& mission, const Arguments& arguments) { return set_factor(mission, arguments, &Mission::Factors::costs); }},
@@ -891,6 +902,7 @@ const std::unordered_map<std::string_view, MissionFunctions::Function> MissionFu
 	{"GetNumProducedUnitsByAttribute", count_trained<true>},
 	{"GetNumKilledUnitsFromPlayerOfType", count_lost_to<&Mission::killed, false>},
 	{"GetNumKilledUnitsFromPlayerByAttribute", count_lost_to<&Mission::killed, true>},
+	{"GetNumDeadUnits", [](Mission& mission, const Arguments& arguments) { return count_losses(mission.killed, get_player(mission, arguments, 0), std::nullopt, std::vector<bool>(mission.get_world().get_rules().types.size(), true)); }},
 	{"GetNumDeadUnitsOfType", count_lost<&Mission::killed, false>},
 	{"GetNumDeadUnitsByAttribute", count_lost<&Mission::killed, true>},
 	{"GetNumConvertedUnitsFromPlayerOfType", count_lost_to<&Mission::converted, false>},
@@ -973,6 +985,11 @@ const std::unordered_map<std::string_view, MissionFunctions::Function> MissionFu
 	}},
 	{"ObjectiveSetTargetUnit", [](Mission& mission, const Arguments& arguments) { return add_target(mission, arguments, &MissionObjective::units, true); }},
 	{"ObjectiveAddTargetUnit", [](Mission& mission, const Arguments& arguments) { return add_target(mission, arguments, &MissionObjective::units, false); }},
+	{"ObjectiveRemoveTargetUnit", [](Mission& mission, const Arguments& arguments)
+	{
+		if (MissionObjective* const objective = mission.find_objective(arguments.get_text(0))) std::erase(objective->units, to_lower(arguments.get_text(1)));
+		return 1.0;
+	}},
 	{"ObjectiveSetTargetArea", [](Mission& mission, const Arguments& arguments) { return add_target(mission, arguments, &MissionObjective::areas, true); }},
 	{"ObjectiveAddTargetArea", [](Mission& mission, const Arguments& arguments) { return add_target(mission, arguments, &MissionObjective::areas, false); }},
 	{"ObjectiveSetTargetTerritory", [](Mission& mission, const Arguments& arguments) { return add_target(mission, arguments, &MissionObjective::territories, true); }},
@@ -1019,7 +1036,8 @@ const std::unordered_map<std::string_view, MissionFunctions::Function> MissionFu
 	{"IsMissionTimerExpired", [](Mission& mission, const Arguments& arguments)
 	{
 		const Mission::Timer* const timer = find_timer(mission, arguments);
-		return double(timer && timer->seconds <= 0.0f);
+		// one that was stopped isn't
+		return double(timer && timer->is_running && timer->seconds <= 0.0f);
 	}},
 	{"GetMissionTimer", [](Mission& mission, const Arguments& arguments)
 	{
@@ -1149,7 +1167,7 @@ const std::set<std::string_view> MissionFunctions::ignored{
 	"SetAllianceProposalBorderPermission", "SetAllianceProposalResourceRight", "SetAIInstantRallying", "GenerateAIBuildManagers", "ResetFogOfWar", "FlushFlares", "ShowMonthWidget", "SuppressTerritoryMessages", "SetDontPauseDuringEncyclopedia",
 	"SetDontPauseDuringDiplomacy", "SetDontPauseDuringScenarioBriefing", "SetAllowObjectiveDialogInEncyclopedia", "IsObjectiveDialogBoxOpen", "ToggleStreamingMusic", "SetWarPlanDeleteEnabled", "SetWarPlanCopyEnabled",
 	"SetWarPlanSendToAlliesEnabled", "SetInflationRate", "SetDeflationRate", "SetMaxBuyPrice", "SetMinSellPrice", "SetBuyPrice", "SetSellPrice",
-	"SetPopCapPerCityCenterForPlayer", "ChangeTerritoryCityName", "GetCurrentMonth", "IsUnitSabotaged"
+	"GiveDefendBasePreference", "GiveAttackArmyPreference", "ReloadSelection", "StartLightningBoltAtLocation", "AttachEffectToPlayerAtLocation", "SetPopCapPerCityCenterForPlayer", "ChangeTerritoryCityName", "GetCurrentMonth", "IsUnitSabotaged"
 };
 
 CampaignMission::CampaignMission(std::shared_ptr<const MissionData> new_data) : data(std::move(new_data)), program(data->library, *this), random_state(data->seed * 2 + 1), objectives(data->objectives)

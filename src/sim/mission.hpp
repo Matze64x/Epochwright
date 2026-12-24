@@ -64,6 +64,8 @@ public:
 	// whether a computer plays for it, and whether it attacks others
 	void set_active(PlayerId player, bool is_active);
 	void set_peaceful(PlayerId player, bool is_peaceful);
+	// in cells
+	void add_goal(PlayerId player, Vec2 position, Fixed bonus);
 	void win(PlayerId player);
 	void lose(PlayerId player);
 

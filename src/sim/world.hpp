@@ -490,6 +490,9 @@ public:
 	// a plane that gets its orders there and leaves for them
 	bool is_in_hangar(const Entity& entity) const { return entity.is_alive && entity.carrier && get_type(entity).is_plane; }
 	bool can_reach(const Entity& entity, Vec2 position, uint32_t size) const;
+	// The same in two steps, for many targets: which part of the map it can walk or swim in, and whether a target is next to that. None for those that fly.
+	std::optional<uint32_t> find_reachable_area(const Entity& entity) const;
+	bool can_reach_from(const Entity& entity, std::optional<uint32_t> area, Vec2 position, uint32_t size) const;
 	// how many of the player's workers gather each of them
 	std::array<uint32_t, resource_count> count_gatherers(PlayerId player) const;
 	// that it can be sent to guard something, to scout or to patrol

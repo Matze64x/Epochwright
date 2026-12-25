@@ -44,7 +44,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/net`: multiplayer over TCP, without SDL. The `Host` orders the commands of everybody and sends them out tick by tick; each `Client` only simulates
   what it gets. Computer players run on the host. `net::protocol_version` has to be raised when the messages change. What arrives is never trusted.
   A client that loses the connection during a game gets it back with its token (`Resume`) and then the ticks it missed; the host keeps its place for a minute, then the computer
-  takes over. `Pacer` decides how far a client stays behind the host, so that ticks that arrive unevenly are run evenly.
+  takes over. Who starts the program again joins as usual and gets the old place by the key of the player's settings (`Hello::key`, `Host::take_back`), with all ticks since the start; nobody waits meanwhile. `Pacer` decides how far a client stays behind the host, so that ticks that arrive unevenly are run evenly.
 - `src/update`: how an installed program updates itself (Windows only): reads the newest release's signed manifest, loads the installer
   and starts it when the program ends. `src/app/updates` decides when. `cmake/installer.iss.in` is the installer's part of it.
 - `src/tools`: `asset_tool` lists, unpacks and verifies archives, also the ZIP files of the second game. `asset_tool music` writes a piece of music as a WAV file.

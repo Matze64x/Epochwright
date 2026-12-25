@@ -157,6 +157,8 @@ Match make_skirmish(const SkirmishSettings& settings, const GameData& data, cons
 ai::ComputerPlayer make_computer(uint32_t seed, sim::PlayerId player, ai::Difficulty difficulty);
 // a computer goes on for a person
 void replace_person(Match& match, sim::PlayerId player, uint32_t seed);
+// a person who is back plays instead of the computer again
+void return_person(Match& match, sim::PlayerId player);
 // Which mission a name stands for; those that are too short to tell mean the first one that has them in its name, in the original's campaigns.
 struct MissionName
 {

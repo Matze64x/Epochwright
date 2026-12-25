@@ -78,6 +78,7 @@ void write(Writer& writer, const Hello& message)
 	writer.add(message.protocol);
 	writer.add(message.rules_version);
 	writer.add(message.name);
+	writer.add(message.key);
 }
 void write(Writer& writer, const Refusal& message) { writer.add(message.reason); }
 void write(Writer& writer, const Lobby& message)
@@ -138,6 +139,7 @@ void read(Reader& reader, Hello& message)
 	}
 	message.rules_version = reader.read_u32();
 	message.name = clean_text(reader.read_text(max_settings_size), max_name_size);
+	message.key = reader.read_u64();
 }
 void read(Reader& reader, Refusal& message) { message.reason = clean_text(reader.read_text(max_settings_size), max_reason_size); }
 void read(Reader& reader, Lobby& message)

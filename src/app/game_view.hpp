@@ -172,6 +172,8 @@ private:
 	// the host waits for somebody, or a client for the host
 	bool is_starved = false;
 	float waiting_seconds = 0.0f;
+	// in a net game that has gone on without this player
+	bool is_catching_up = false;
 	bool is_menu_open = false;
 	// under the mouse
 	FoundOrder hovered_order;
@@ -384,6 +386,8 @@ private:
 	static std::pair<uint32_t, float> get_gate_look(sim::Vec2 facing, bool is_tower);
 	void run_ticks(float seconds);
 	void run_net_ticks(float seconds);
+	// Runs what has happened meanwhile as fast as possible, without showing it. Returns whether there is something left.
+	bool catch_up();
 	void run_tick(std::vector<sim::Command> commands);
 	std::vector<sim::Command> take_computer_commands();
 	bool is_stopped() const { return is_paused || (is_menu_open && !net) || (mission && !start.replay && mission->is_waiting()); }

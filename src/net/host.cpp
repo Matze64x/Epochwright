@@ -5,6 +5,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "sim/rules.hpp"
+
 namespace net
 {
 namespace
@@ -17,12 +19,18 @@ constexpr float max_silence = 20.0f;
 constexpr float max_away = 60.0f;
 // for the last message, or until somebody says who it is
 constexpr float max_visit = 5.0f;
+// what is on its way to somebody who catches up
+constexpr std::size_t max_history_on_way = std::size_t(256) << 10;
+// from when on they are part of the game again
+constexpr uint64_t caught_up_ticks = 2 * uint64_t(sim::ticks_per_second);
 constexpr std::size_t max_peer_count = 16;
 // of one player; those of everybody together still fit into a message
 constexpr std::size_t max_waiting_commands = 256;
 constexpr std::size_t max_waiting_bytes = max_message_size / 16;
 // if this machine itself did something else, it isn't the others' fault
 constexpr float max_update_seconds = 0.25f;
+
+constexpr const char* other_data_reason = "Your copy of Empire Earth has other data than the host's";
 
 sim::PlayerId get_player(const sim::Command& command)
 {
@@ -70,6 +78,7 @@ void Host::update()
 	{
 		Peer& peer = peers[i];
 		peer.connection.update();
+		send_ticks(peer);
 		peer.silence += seconds;
 		while (!peer.is_leaving && !peer.is_gone)
 		{
@@ -183,6 +192,11 @@ void Host::handle(Peer& peer, const Message& message, std::size_t size)
 	else if (const Loaded* const loaded = std::get_if<Loaded>(&message))
 	{
 		if (!is_started) throw std::runtime_error("Somebody has started too early");
+		if (start_hash && loaded->hash != *start_hash)
+		{
+			refuse(peer, other_data_reason);
+			return;
+		}
 		peer.is_loaded = true;
 		peer.loaded_hash = loaded->hash;
 	}
@@ -190,6 +204,8 @@ void Host::handle(Peer& peer, const Message& message, std::size_t size)
 	{
 		if (!is_started) return;
 		peer.command_count++;
+		// the computer may still play for it
+		if (peer.is_catching_up) return;
 		// the rest is ignored, as during a long pause
 		if (peer.waiting_commands + wanted->commands.size() > max_waiting_commands || peer.waiting_bytes + size > max_waiting_bytes) return;
 		peer.waiting_commands += wanted->commands.size();
@@ -214,7 +230,7 @@ void Host::welcome(Peer& peer, const Hello& hello)
 	}
 	if (is_started)
 	{
-		refuse(peer, "The game has already started");
+		if (!take_back(peer, hello)) refuse(peer, "The game has already started. Only those who were in it can come back.");
 		return;
 	}
 	for (std::size_t i = 1; i < max_player_count; i++)
@@ -222,6 +238,7 @@ void Host::welcome(Peer& peer, const Hello& hello)
 		if (!is_for_person[i] || is_person(sim::PlayerId(i + 1))) continue;
 		peer.player = sim::PlayerId(i + 1);
 		peer.name = hello.name.empty() ? "Player " + std::to_string(i + 1) : hello.name;
+		peer.key = hello.key;
 		events.push_back(Joined{.player = peer.player});
 		send_lobby();
 		return;
@@ -229,11 +246,49 @@ void Host::welcome(Peer& peer, const Hello& hello)
 	refuse(peer, "There is no room for another player");
 }
 
+bool Host::take_back(Peer& peer, const Hello& hello)
+{
+	const auto key = std::ranges::find(keys, hello.key);
+	if (hello.key == 0 || key == keys.end()) return false;
+	const sim::PlayerId player = sim::PlayerId(key - keys.begin() + 1);
+	if (const auto old = std::ranges::find(peers, player, &Peer::player); old != peers.end())
+	{
+		// that one doesn't exist anymore, even if nobody has noticed it yet
+		old->connection.close();
+		old->player = 0;
+		old->is_leaving = true;
+		old->is_gone = true;
+	}
+	peer.player = player;
+	peer.name = hello.name.empty() ? "Player " + std::to_string(player) : hello.name;
+	peer.key = hello.key;
+	peer.is_catching_up = true;
+	send(peer, Lobby{.settings = settings, .names = get_names(), .player = player});
+	send_start(peer);
+	send(peer, Speed{.speed = speed});
+	send(peer, Pause{.is_paused = paused});
+	events.push_back(Returning{.player = player});
+	return true;
+}
+
+void Host::send_start(Peer& peer)
+{
+	std::random_device random;
+	peer.token = uint64_t(random()) << 32 | random();
+	send(peer, Start{.settings = settings, .token = peer.token});
+}
+
+void Host::send_ticks(Peer& peer)
+{
+	if (peer.player == 0 || peer.is_leaving) return;
+	while (peer.next_tick < history.size() && peer.connection.is_open() && peer.connection.get_waiting_size() < max_history_on_way) peer.connection.send(history[peer.next_tick++]);
+}
+
 void Host::resume(Peer& peer, const Resume& wanted)
 {
 	const auto seat = std::ranges::find_if(peers, [&](const Peer& other) { return other.player != 0 && other.token == wanted.token; });
 	const bool is_same = wanted.protocol == protocol_version && wanted.rules_version == rules_version;
-	if (!is_same || !is_started || seat == peers.end() || wanted.tick_count > sent_ticks || sent_ticks - wanted.tick_count > history.size())
+	if (!is_same || !is_started || seat == peers.end() || wanted.tick_count > history.size())
 	{
 		refuse(peer, "The computer has already taken your place");
 		return;
@@ -242,17 +297,23 @@ void Host::resume(Peer& peer, const Resume& wanted)
 	seat->connection = std::move(peer.connection);
 	seat->silence = 0.0f;
 	peer.is_gone = true;
-	if (std::exchange(seat->away_seconds, std::nullopt)) events.push_back(Returned{.player = seat->player});
+	if (std::exchange(seat->away_seconds, std::nullopt) && !seat->is_catching_up) events.push_back(Returned{.player = seat->player});
 	send(*seat, Resumed{.command_count = seat->command_count});
-	for (std::size_t i = history.size() - std::size_t(sent_ticks - wanted.tick_count); i < history.size(); i++) seat->connection.send(history[i]);
+	seat->next_tick = std::size_t(wanted.tick_count);
+	send_ticks(*seat);
 	send(*seat, Speed{.speed = speed});
 	send(*seat, Pause{.is_paused = paused});
 }
 
 void Host::check(Peer& peer, const Progress& progress)
 {
-	if (progress.tick_count > sent_ticks || progress.tick_count < peer.tick_count) throw std::runtime_error("Somebody is somewhere else");
+	if (progress.tick_count > history.size() || progress.tick_count < peer.tick_count) throw std::runtime_error("Somebody is somewhere else");
 	peer.tick_count = progress.tick_count;
+	if (peer.is_catching_up && peer.is_loaded && peer.tick_count + caught_up_ticks * speed >= history.size())
+	{
+		peer.is_catching_up = false;
+		events.push_back(Returned{.player = peer.player});
+	}
 	if (!progress.hash) return;
 	const auto own = hashes.find(progress.tick_count);
 	if (own == hashes.end() || own->second == *progress.hash) return;
@@ -309,22 +370,22 @@ void Host::start()
 {
 	if (is_started) return;
 	is_started = true;
-	std::random_device random;
 	for (Peer& peer : peers)
 	{
 		if (peer.player == 0 || peer.is_leaving) continue;
-		peer.token = uint64_t(random()) << 32 | random();
-		send(peer, Start{.settings = settings, .token = peer.token});
+		keys[peer.player - 1u] = peer.key;
+		send_start(peer);
 	}
 }
 
 bool Host::are_all_loaded(uint64_t hash)
 {
+	start_hash = hash;
 	for (Peer& peer : peers)
 	{
 		if (peer.player == 0 || !peer.is_loaded || peer.loaded_hash == hash) continue;
 		// such as another edition of the game
-		refuse(peer, "Your copy of Empire Earth has other data than the host's");
+		refuse(peer, other_data_reason);
 	}
 	return std::ranges::all_of(peers, [](const Peer& peer) { return peer.player == 0 || peer.is_loaded; });
 }
@@ -347,17 +408,8 @@ std::vector<std::string> Host::get_loading_names() const
 
 void Host::send_tick(const std::vector<sim::Command>& tick_commands)
 {
-	sent_ticks++;
 	history.push_back(write_message(Commands{.commands = tick_commands}));
-	uint64_t needed = 0;
-	for (Peer& peer : peers)
-	{
-		if (peer.player == 0) continue;
-		peer.connection.send(history.back());
-		// whoever comes back has at least those that it has told about
-		needed = std::max(needed, sent_ticks - peer.tick_count);
-	}
-	while (history.size() > needed) history.pop_front();
+	for (Peer& peer : peers) send_ticks(peer);
 }
 
 void Host::add_hash(uint64_t tick_count, uint64_t hash)
@@ -377,7 +429,7 @@ Host::Lag Host::get_lag() const
 	Lag lag;
 	for (const Peer& peer : peers)
 	{
-		if (peer.player != 0 && sent_ticks - peer.tick_count > lag.ticks) lag = {.ticks = sent_ticks - peer.tick_count, .player = peer.player, .name = peer.name, .is_away = peer.away_seconds.has_value()};
+		if (peer.player != 0 && !peer.is_catching_up && history.size() - peer.tick_count > lag.ticks) lag = {.ticks = history.size() - peer.tick_count, .player = peer.player, .name = peer.name, .is_away = peer.away_seconds.has_value()};
 	}
 	return lag;
 }

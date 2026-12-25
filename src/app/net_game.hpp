@@ -35,8 +35,8 @@ public:
 	// Hosts one, where whoever isn't a computer has to join; only_here is for trying it out on one machine. Throws a std::runtime_error if the
 	// port can't be used.
 	NetGame(const std::string& name, SkirmishSettings settings, bool only_here);
-	// joins one
-	NetGame(const std::string& name, const std::string& address);
+	// joins one, also one that has already started if it is one's own, for which the key has to be the same (net::Hello::key)
+	NetGame(const std::string& name, const std::string& address, uint64_t key);
 
 	// has to be called in every frame
 	void update();
@@ -111,6 +111,8 @@ public:
 		if (client && tick_count % ticks_between_reports == 0) client->send_progress(tick_count, has_hash ? std::optional<uint64_t>(get_hash()) : std::nullopt);
 	}
 	// for the host: who has left since the last time and has to be replaced
+	// and who is back and plays instead of the computer again
+	std::vector<sim::PlayerId> take_returners() { return std::exchange(returners, {}); }
 	std::vector<sim::PlayerId> take_leavers() { return std::exchange(leavers, {}); }
 	// whether somebody's world was another one, since the last time
 	bool take_difference() { return std::exchange(has_difference, false); }
@@ -124,6 +126,7 @@ private:
 	std::vector<ChatLine> chat;
 	uint64_t chat_count = 0;
 	std::vector<sim::PlayerId> leavers;
+	std::vector<sim::PlayerId> returners;
 	bool is_starting = false;
 	bool has_started = false;
 	bool has_difference = false;

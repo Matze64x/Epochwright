@@ -42,7 +42,7 @@ struct Session
 
 	Session() { host.set_lobby("settings", three_people); }
 
-	void add_client(const std::string& name, uint32_t version = rules_version) { clients.push_back(std::make_unique<net::Client>("127.0.0.1:" + std::to_string(host.get_port()), version, name)); }
+	void add_client(const std::string& name, uint32_t version = rules_version, uint64_t key = 0) { clients.push_back(std::make_unique<net::Client>("127.0.0.1:" + std::to_string(host.get_port()), version, name, key)); }
 	void update()
 	{
 		host.update();
@@ -78,7 +78,7 @@ sim::MoveCommand make_move(sim::PlayerId player, sim::EntityId entity, int64_t y
 TEST_CASE("messages can be read again, and damaged ones are rejected")
 {
 	const std::vector<net::Message> messages{
-		net::Hello{.rules_version = 3, .name = "Anna"}, net::Refusal{.reason = "full"}, net::Lobby{.settings = "skirmish:1,2", .names = {"Anna", "", "Ben"}, .player = 3}, net::Wish{.color = 1, .team = 2, .civilization = 3},
+		net::Hello{.rules_version = 3, .name = "Anna", .key = 5}, net::Refusal{.reason = "full"}, net::Lobby{.settings = "skirmish:1,2", .names = {"Anna", "", "Ben"}, .player = 3}, net::Wish{.color = 1, .team = 2, .civilization = 3},
 		net::Chat{.player = 2, .text = "hello"}, net::Start{.settings = "skirmish:1,2", .token = 0xfedcba9876543210}, net::Loaded{.hash = 0x123456789abcdef0}, net::Commands{.commands = {make_move(2, 1, 5), sim::StopCommand{.player = 1, .entities = {3}}}},
 		net::Progress{.tick_count = 400, .hash = 77}, net::Progress{.tick_count = 400, .hash = std::nullopt}, net::Pause{.is_paused = true}, net::Speed{.speed = 4}, net::Ping{.command_count = 12}, net::Resume{.rules_version = 3, .token = 99, .tick_count = 1200}, net::Resumed{.command_count = 7}, net::Leave()
 	};
@@ -195,7 +195,7 @@ TEST_CASE("another version can't join, and neither can anybody once the game has
 	session.host.start();
 	session.add_client("Carl");
 	REQUIRE(session.wait_for([&] { return session.clients[1]->get_state() == net::Client::State::Closed; }));
-	CHECK(session.clients[1]->get_error() == "The game has already started");
+	CHECK(session.clients[1]->get_error().contains("already started"));
 }
 
 TEST_CASE("nobody answers where no game is")
@@ -465,6 +465,70 @@ TEST_CASE("nobody else gets the place of somebody who is away")
 	CHECK(std::holds_alternative<net::Refusal>(net::read_message(*answer)));
 	CHECK(session.host.is_person(2));
 	CHECK(session.clients[0]->get_state() == net::Client::State::Game);
+}
+
+TEST_CASE("whoever starts the program again gets the old place back")
+{
+	constexpr uint64_t bens_key = 77;
+	Session session;
+	session.add_client("Ben", rules_version, bens_key);
+	REQUIRE(session.are_in_lobby());
+	session.host.start();
+	REQUIRE(session.wait_for([&] { return session.clients[0]->take_start().has_value(); }));
+	const sim::Setup setup = make_setup();
+	sim::World host_world(setup);
+	session.clients[0]->send_loaded(host_world.get_hash());
+	REQUIRE(session.wait_for([&] { return session.host.are_all_loaded(host_world.get_hash()); }));
+	const auto play = [&](int tick_count)
+	{
+		for (int i = 0; i < tick_count; i++)
+		{
+			std::vector<sim::Command> commands = session.host.take_commands();
+			if (i % 50 == 0) commands.push_back(make_move(1, 0, 5 + i % 30));
+			session.host.send_tick(commands);
+			host_world.tick(commands);
+			if (host_world.get_tick_count() % 20 == 0) session.host.add_hash(host_world.get_tick_count(), host_world.get_hash());
+		}
+	};
+	play(1000);
+	SECTION("after leaving") { session.clients[0]->close(""); }
+	SECTION("although the host hasn't noticed anything yet") {}
+	session.clients.erase(session.clients.begin());
+	play(500);
+
+	// not somebody else
+	session.add_client("Ben", rules_version, 78);
+	REQUIRE(session.wait_for([&] { return session.clients[0]->get_state() == net::Client::State::Closed; }));
+	session.clients.clear();
+
+	session.add_client("Ben", rules_version, bens_key);
+	net::Client& client = *session.clients[0];
+	REQUIRE(session.wait_for([&] { return client.take_start() == "settings"; }));
+	CHECK(client.get_lobby().player == 2);
+	sim::World world(setup);
+	client.send_loaded(world.get_hash());
+	// nobody waits for it
+	CHECK(session.host.get_lag().ticks == 0);
+	client.send_commands({make_move(2, 1, 20)});
+	REQUIRE(session.wait_for([&]
+	{
+		play(1);
+		while (const std::optional<std::vector<sim::Command>> tick = client.take_tick())
+		{
+			world.tick(*tick);
+			if (world.get_tick_count() % 5 == 0) client.send_progress(world.get_tick_count(), world.get_tick_count() % 20 == 0 ? std::optional(world.get_hash()) : std::nullopt);
+		}
+		return session.count<net::Host::Returned>() == 1;
+	}));
+	CHECK(session.count<net::Host::Returning>() == 1);
+	CHECK(session.count<net::Host::Differed>() == 0);
+	CHECK(session.host.is_person(2));
+	// from now on it plays again
+	CHECK(session.host.take_commands().empty());
+	client.send_commands({make_move(2, 1, 21)});
+	std::vector<sim::Command> commands;
+	REQUIRE(session.wait_for([&] { commands = session.host.take_commands(); return !commands.empty(); }));
+	CHECK(commands == std::vector<sim::Command>{make_move(2, 1, 21)});
 }
 
 TEST_CASE("ticks that arrive unevenly are run evenly")

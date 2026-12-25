@@ -70,6 +70,8 @@ struct Settings
 	// in multiplayer games: what others see, and where the last game was
 	std::string player_name = "Player";
 	std::string host_address;
+	// by which a host knows who comes back into a game; chosen at random once, 0 until then
+	uint64_t player_key = 0;
 	GraphicsSettings graphics;
 	// whether they were ever saved, or are only our defaults
 	bool has_own_graphics = false;

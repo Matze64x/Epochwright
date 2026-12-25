@@ -527,7 +527,7 @@ void MainMenu::host(const SkirmishSettings& new_settings)
 
 void MainMenu::join()
 {
-	net_game = std::make_unique<NetGame>(identity.name, identity.host_address);
+	net_game = std::make_unique<NetGame>(identity.name, identity.host_address, identity.key);
 	message.clear();
 	screen = Screen::Skirmish;
 }
@@ -594,7 +594,7 @@ void MainMenu::draw_multiplayer()
 	ImGui::PushFont(ui.get_text_font());
 	ImGui::SetCursorPos(ImVec2(margin, 400.0f * scale));
 	ImGui::PushTextWrapPos(size.x - margin);
-	ImGui::TextUnformatted("One player hosts the game, and the others connect to that address. In the same network this works right away; over the internet, a virtual network such as Tailscale connects you. If Windows asks the host whether others may connect, allow it.");
+	ImGui::TextUnformatted("One player hosts the game, and the others connect to that address. In the same network this works right away; over the internet, a virtual network such as Tailscale connects you. If Windows asks the host whether others may connect, allow it. Whoever drops out of a game can join it again here, even after restarting the program.");
 	ImGui::PopTextWrapPos();
 	ImGui::PopFont();
 	ImGui::End();

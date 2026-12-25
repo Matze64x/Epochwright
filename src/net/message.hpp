@@ -14,7 +14,7 @@
 namespace net
 {
 // raise it whenever the messages change
-constexpr uint32_t protocol_version = 3;
+constexpr uint32_t protocol_version = 4;
 constexpr std::size_t max_player_count = 8;
 constexpr std::size_t max_name_size = 24;
 constexpr std::size_t max_chat_size = 200;
@@ -29,6 +29,8 @@ struct Hello
 	// has to be the same, as everybody runs the same simulation
 	uint32_t rules_version = 0;
 	std::string name;
+	// Of the player's computer, always the same one. Who shows it gets the old place in a game that has already started; 0 for none.
+	uint64_t key = 0;
 	bool operator==(const Hello&) const = default;
 };
 

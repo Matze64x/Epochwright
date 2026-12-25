@@ -1,6 +1,7 @@
 #include "app/game_view.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -1536,12 +1537,14 @@ void GameView::run_net_ticks(float seconds)
 	// what has already arrived still counts
 	const bool is_closed = net->is_closed();
 	if (is_closed && net->get_waiting_tick_count() == 0) return;
+	if (!net->is_host() && catch_up()) return;
 	net->send_commands(net->is_host() ? std::vector<sim::Command>() : std::exchange(pending_commands, {}));
 	const std::string waiting_text = net->get_waiting_text();
 	waiting_seconds = waiting_text.empty() ? 0.0f : waiting_seconds + seconds;
 	if (net->is_host())
 	{
 		for (const sim::PlayerId player : net->take_leavers()) replace_person(match, player, uint32_t(get_world().get_tick_count()));
+		for (const sim::PlayerId player : net->take_returners()) return_person(match, player);
 		if (net->take_difference())
 		{
 			// everybody has had the same commands, so this one is enough to look for the reason
@@ -1589,6 +1592,31 @@ void GameView::run_net_ticks(float seconds)
 		run_tick(std::move(*commands));
 		net->report(get_world().get_tick_count(), [&] { return game.get_hash(); });
 	}
+}
+
+bool GameView::catch_up()
+{
+	// what comes after a short time without a connection is only run faster
+	constexpr std::size_t min_ticks = 15 * std::size_t(sim::ticks_per_second);
+	constexpr std::size_t ticks_left = std::size_t(sim::ticks_per_second);
+	if (!is_catching_up && net->get_waiting_tick_count() < min_ticks) return false;
+	is_catching_up = true;
+	// nobody would know what they are about
+	pending_commands.clear();
+	const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::milliseconds(80);
+	while (net->get_waiting_tick_count() > ticks_left * std::size_t(speed) && std::chrono::steady_clock::now() < end)
+	{
+		game.tick(*net->take_tick());
+		net->report(get_world().get_tick_count(), [&] { return game.get_hash(); });
+		if (get_world().get_tick_count() % ticks_between_fog_updates == 0) fog.update(get_world());
+	}
+	fog.update(get_world());
+	sounds.skip_to(get_world());
+	effects.skip_to(get_world());
+	healths.clear();
+	is_starved = true;
+	is_catching_up = net->get_waiting_tick_count() > ticks_left * std::size_t(speed);
+	return true;
 }
 
 void GameView::run_ticks(float seconds)
@@ -2840,7 +2868,8 @@ void GameView::draw_waiting()
 {
 	// not for every delay
 	constexpr float min_seconds = 1.0f;
-	const std::string text = is_paused ? "The game is paused" : waiting_seconds >= min_seconds ? net->get_waiting_text() : "";
+	const uint64_t seconds = get_world().get_tick_count() / uint64_t(sim::ticks_per_second);
+	const std::string text = is_catching_up ? std::format("Catching up with the game: {}:{:02}", seconds / 60, seconds % 60) : is_paused ? "The game is paused" : waiting_seconds >= min_seconds ? net->get_waiting_text() : "";
 	if (text.empty()) return;
 	const float scale = Ui::get_scale();
 	ImGui::PushFont(ui.get_title_font());

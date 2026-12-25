@@ -26,6 +26,8 @@ struct NetIdentity
 	std::string host_address;
 	// only for trying it out on one machine
 	bool is_local = false;
+	// net::Hello::key
+	uint64_t key = 0;
 };
 
 // The title screen, and the settings for a game against the computer or with other people.

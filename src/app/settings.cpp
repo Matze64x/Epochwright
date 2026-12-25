@@ -19,6 +19,7 @@ constexpr std::string_view third_game_directory_prefix = "third_game_directory="
 constexpr std::string_view sound_volume_prefix = "sound_volume=";
 constexpr std::string_view music_volume_prefix = "music_volume=";
 constexpr std::string_view player_name_prefix = "player_name=";
+constexpr std::string_view player_key_prefix = "player_key=";
 constexpr std::string_view host_address_prefix = "host_address=";
 constexpr std::string_view updates_prefix = "updates=";
 constexpr std::string_view fullscreen_prefix = "fullscreen=";
@@ -110,6 +111,7 @@ Settings load_settings(const std::filesystem::path& path)
 		else if (line.starts_with(sound_volume_prefix)) read_volume(std::string_view(line).substr(sound_volume_prefix.size()), settings.preferences.sound_volume);
 		else if (line.starts_with(music_volume_prefix)) read_volume(std::string_view(line).substr(music_volume_prefix.size()), settings.preferences.music_volume);
 		else if (line.starts_with(player_name_prefix)) settings.player_name = line.substr(player_name_prefix.size());
+		else if (line.starts_with(player_key_prefix)) std::from_chars(line.data() + player_key_prefix.size(), line.data() + line.size(), settings.player_key);
 		else if (line.starts_with(host_address_prefix)) settings.host_address = line.substr(host_address_prefix.size());
 		else if (line.starts_with(updates_prefix)) settings.updates_automatically = line.substr(updates_prefix.size()) != "off";
 		else if (line.starts_with(title_prefix)) settings.preferences.shows_expansion_title = line.substr(title_prefix.size()) != "original";
@@ -152,6 +154,7 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	file << title_prefix << (settings.preferences.shows_expansion_title ? "expansion" : "original") << '\n';
 	file << edges_prefix << (settings.preferences.moves_at_edges ? "on" : "off") << '\n';
 	file << player_name_prefix << settings.player_name << '\n' << host_address_prefix << settings.host_address << '\n';
+	if (settings.player_key != 0) file << player_key_prefix << settings.player_key << '\n';
 	const GraphicsSettings& graphics = settings.graphics;
 	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';
 	if (graphics.fullscreen_size) file << fullscreen_size_prefix << graphics.fullscreen_size->width << 'x' << graphics.fullscreen_size->height << '\n';

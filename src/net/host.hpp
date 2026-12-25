@@ -3,7 +3,6 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <deque>
 #include <map>
 #include <optional>
 #include <string>
@@ -40,6 +39,11 @@ public:
 	{
 		sim::PlayerId player;
 	};
+	// Somebody who had left is there again and catches up with the game, until Returned.
+	struct Returning
+	{
+		sim::PlayerId player;
+	};
 	struct Returned
 	{
 		sim::PlayerId player;
@@ -56,7 +60,7 @@ public:
 		sim::PlayerId player;
 		uint64_t tick_count;
 	};
-	using Event = std::variant<Joined, Left, Lost, Returned, Wished, PauseWished, Differed, Chat>;
+	using Event = std::variant<Joined, Left, Lost, Returning, Returned, Wished, PauseWished, Differed, Chat>;
 
 	// see Listener
 	Host(uint16_t port, uint32_t rules_version, std::string name, bool only_here = false);
@@ -75,7 +79,7 @@ public:
 	std::array<std::string, max_player_count> get_names() const;
 	bool is_person(sim::PlayerId player) const;
 	void remove(sim::PlayerId player, const std::string& reason);
-	// nobody can join anymore; what set_lobby() got is the game
+	// Only those who are there now can join from then on, if they leave and come back. What set_lobby() got is the game.
 	void start();
 	bool has_started() const { return is_started; }
 	// the hash is that of the own world before the first tick
@@ -130,6 +134,11 @@ private:
 		// how long the connection has been lost, in seconds
 		std::optional<float> away_seconds;
 		uint64_t token = 0;
+		uint64_t key = 0;
+		// the first tick that it hasn't been sent
+		std::size_t next_tick = 0;
+		// It runs all ticks since the start of the game. Nobody waits for it meanwhile.
+		bool is_catching_up = false;
 		// how many messages with commands have arrived
 		uint64_t command_count = 0;
 	};
@@ -141,9 +150,12 @@ private:
 	std::string settings;
 	std::array<bool, max_player_count> is_for_person{};
 	bool is_started = false;
-	uint64_t sent_ticks = 0;
-	// the messages of the last ones, as far as somebody may still need them
-	std::deque<std::vector<std::byte>> history;
+	// the messages of all ticks, for whoever comes back
+	std::vector<std::vector<std::byte>> history;
+	// by player - 1: whose places they were when the game started
+	std::array<uint64_t, max_player_count> keys{};
+	// of the own world before the first tick
+	std::optional<uint64_t> start_hash;
 	bool paused = false;
 	uint32_t speed = 1;
 	// by the number of ticks, those that not everybody has confirmed yet
@@ -160,6 +172,11 @@ private:
 	void drop(Peer& peer);
 	void handle(Peer& peer, const Message& message, std::size_t size);
 	void welcome(Peer& peer, const Hello& hello);
+	// into a game that has started; returns whether that is possible
+	bool take_back(Peer& peer, const Hello& hello);
+	void send_start(Peer& peer);
+	// as many ticks as the connection takes right now
+	void send_ticks(Peer& peer);
 	void resume(Peer& peer, const Resume& wanted);
 	void wait_for(Peer& peer, float seconds);
 	void check(Peer& peer, const Progress& progress);

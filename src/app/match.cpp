@@ -294,7 +294,14 @@ ai::ComputerPlayer make_computer(uint32_t seed, sim::PlayerId player, ai::Diffic
 
 void replace_person(Match& match, sim::PlayerId player, uint32_t seed)
 {
+	// somebody who wanted to come back has left again
+	if (std::ranges::contains(match.computers, player, &ai::ComputerPlayer::get_player)) return;
 	match.computers.push_back(make_computer(seed, player, match.difficulties.at(player)));
+}
+
+void return_person(Match& match, sim::PlayerId player)
+{
+	std::erase_if(match.computers, [&](const ai::ComputerPlayer& computer) { return computer.get_player() == player; });
 }
 
 Match make_match(const GameData& data, const GameRules& rules, std::string_view name)

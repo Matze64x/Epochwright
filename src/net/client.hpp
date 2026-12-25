@@ -30,7 +30,8 @@ public:
 		Closed
 	};
 
-	Client(std::string_view address, uint32_t rules_version, std::string name);
+	// the key is Hello::key
+	Client(std::string_view address, uint32_t rules_version, std::string name, uint64_t key = 0);
 	~Client();
 	Client(const Client&) = delete;
 	Client& operator=(const Client&) = delete;
@@ -73,6 +74,7 @@ private:
 	std::optional<Connection> connection;
 	uint32_t rules_version;
 	std::string name;
+	uint64_t key;
 	State state = State::Connecting;
 	std::string error;
 	Lobby lobby;

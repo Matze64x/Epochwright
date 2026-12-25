@@ -28,6 +28,7 @@ class ComputerPlayer
 {
 public:
 	ComputerPlayer(sim::PlayerId player, Difficulty difficulty, uint32_t seed);
+	sim::PlayerId get_player() const { return player; }
 
 	// Has to be called before every tick; it only thinks now and then.
 	std::vector<sim::Command> play(const sim::World& world);

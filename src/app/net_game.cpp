@@ -31,9 +31,9 @@ NetGame::NetGame(const std::string& name, SkirmishSettings new_settings, bool on
 	send_settings();
 }
 
-NetGame::NetGame(const std::string& name, const std::string& address)
+NetGame::NetGame(const std::string& name, const std::string& address, uint64_t key)
 {
-	client.emplace(address, rules_version, name);
+	client.emplace(address, rules_version, name, key);
 }
 
 std::string NetGame::get_name(sim::PlayerId player) const
@@ -109,6 +109,7 @@ void NetGame::handle(const net::Host::Event& event)
 		if (has_started)
 		{
 			leavers.push_back(left->player);
+			std::erase(returners, left->player);
 			host->send_chat(0, left->name + " has left. The computer goes on.");
 			return;
 		}
@@ -118,7 +119,14 @@ void NetGame::handle(const net::Host::Event& event)
 		host->send_chat(0, left->name + " has left");
 	}
 	else if (const net::Host::Lost* const lost = std::get_if<net::Host::Lost>(&event)) host->send_chat(0, get_name(lost->player) + " has lost the connection");
-	else if (const net::Host::Returned* const returned = std::get_if<net::Host::Returned>(&event)) host->send_chat(0, get_name(returned->player) + " is back");
+	else if (const net::Host::Returning* const returning = std::get_if<net::Host::Returning>(&event)) host->send_chat(0, get_name(returning->player) + " is coming back");
+	else if (const net::Host::Returned* const returned = std::get_if<net::Host::Returned>(&event))
+	{
+		returners.push_back(returned->player);
+		// in case both have happened since the last time
+		std::erase(leavers, returned->player);
+		host->send_chat(0, get_name(returned->player) + " is back");
+	}
 	else if (const net::Host::Wished* const wished = std::get_if<net::Host::Wished>(&event)) grant(wished->player, wished->wish);
 	else if (const net::Host::PauseWished* const wanted = std::get_if<net::Host::PauseWished>(&event))
 	{

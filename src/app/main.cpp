@@ -9,6 +9,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -237,6 +238,17 @@ app::GameView::Start make_start(const app::Options& options)
 	if (options.replay_path) start.replay = app::load_replay(*options.replay_path);
 	if (options.continue_path) start.saved_game = app::load_replay(*options.continue_path);
 	return start;
+}
+
+// It has to be the same after a crash, so it is saved right away.
+uint64_t get_player_key(const app::Options& options)
+{
+	app::Settings settings = app::load_settings(get_settings_path(options));
+	if (settings.player_key != 0) return settings.player_key;
+	std::random_device random;
+	while (settings.player_key == 0) settings.player_key = uint64_t(random()) << 32 | random();
+	if (!is_automated(options) || options.user_directory) save_settings(settings, options);
+	return settings.player_key;
 }
 
 // automated checks don't depend on the user's, only on those of their own directory
@@ -478,6 +490,8 @@ void take_settings(app::Settings& settings, const app::Options& options, const a
 PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, app::Preferences& preferences, const app::UiFonts& fonts, Shell& shell, const app::Updates* updates, std::unique_ptr<app::NetGame>& net_game, bool is_first, const Continuation& continuation)
 {
 	app::Ui ui(data, renderer, fonts, keys);
+	// before the settings are read, which are saved again at the end
+	get_player_key(options);
 	const app::Settings settings = app::load_settings(get_settings_path(options));
 	app::SoundPlayer sound_player(data);
 	app::MusicBox music_box(data, options.is_muted ? 0.0f : preferences.music_volume);
@@ -506,7 +520,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		return std::nullopt;
 	};
 	ui.get_formation() = settings.formation;
-	app::NetIdentity identity{.name = settings.player_name, .host_address = options.host_address.value_or(settings.host_address), .is_local = options.is_local};
+	app::NetIdentity identity{.name = settings.player_name, .host_address = options.host_address.value_or(settings.host_address), .is_local = options.is_local, .key = get_player_key(options)};
 	std::unique_ptr<app::Viewer> viewer;
 	// what the viewer is as well while it is shown
 	app::MainMenu* menu = nullptr;
@@ -577,6 +591,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	{
 		if (game_view && game_view->is_worth_saving() && uses_graphics_settings(options)) app::write_autosave(game_view->get_replay(), save_directory);
 	};
+	std::string saved_address = settings.host_address;
 	PlayResult result;
 	while (show_frame(options, shell, *viewer, game_view))
 	{
@@ -587,6 +602,15 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		}
 		else app::set_crash_context("Game", "");
 		if (net_game) net_game->update();
+		if (net_game && !net_game->is_host() && !is_automated(options) && saved_address != identity.host_address)
+		{
+			// for whoever has to come back after a crash
+			saved_address = identity.host_address;
+			app::Settings current_settings = app::load_settings(get_settings_path(options));
+			current_settings.player_name = identity.name;
+			current_settings.host_address = identity.host_address;
+			save_settings(current_settings, options);
+		}
 		apply_preferences();
 		music_box.set_in_game(!menu);
 		music_box.update();
@@ -1034,7 +1058,7 @@ void simulate(const app::Options& options)
 // Plays a net game without a window; the computer plays for whoever is at this machine as well.
 void simulate_net(const app::Options& options)
 {
-	std::unique_ptr<app::NetGame> net = options.hosts ? std::make_unique<app::NetGame>("Host", app::read_unfinished_skirmish(options.map_name), options.is_local) : std::make_unique<app::NetGame>("Guest", *options.host_address);
+	std::unique_ptr<app::NetGame> net = options.hosts ? std::make_unique<app::NetGame>("Host", app::read_unfinished_skirmish(options.map_name), options.is_local) : std::make_unique<app::NetGame>("Guest", *options.host_address, get_player_key(options));
 	const auto check = [&]
 	{
 		net->update();
@@ -1069,6 +1093,7 @@ void simulate_net(const app::Options& options)
 		if (net->is_host())
 		{
 			for (const sim::PlayerId player : net->take_leavers()) app::replace_person(match, player, uint32_t(game.get_world().get_tick_count()));
+			for (const sim::PlayerId player : net->take_returners()) app::return_person(match, player);
 			if (net->is_blocked())
 			{
 				wait();

@@ -51,6 +51,8 @@ public:
 	// what has arrived can still be taken after it was closed
 	std::optional<std::vector<std::byte>> take_message();
 	bool is_open() const { return socket.is_valid(); }
+	// how much couldn't be sent yet
+	std::size_t get_waiting_size() const { return outgoing.size(); }
 	// tries to send the rest first
 	// The other side may lose the last message if it sends something itself in the meantime.
 	void close();

@@ -18,7 +18,7 @@ constexpr float seconds_between_attempts = 1.0f;
 constexpr float max_lost_seconds = 65.0f;
 } // namespace
 
-Client::Client(std::string_view address, uint32_t rules_version, std::string new_name) : address(address), connector(std::in_place, address), rules_version(rules_version), name(clean_text(std::move(new_name), max_name_size)) {}
+Client::Client(std::string_view address, uint32_t rules_version, std::string new_name, uint64_t key) : address(address), connector(std::in_place, address), rules_version(rules_version), name(clean_text(std::move(new_name), max_name_size)), key(key) {}
 
 Client::~Client()
 {
@@ -81,7 +81,7 @@ bool Client::connect(float seconds)
 		return false;
 	}
 	if (lost_seconds) send(Resume{.rules_version = rules_version, .token = token, .tick_count = received_ticks});
-	else send(Hello{.rules_version = rules_version, .name = name});
+	else send(Hello{.rules_version = rules_version, .name = name, .key = key});
 	return true;
 }
 

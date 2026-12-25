@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -15,8 +16,8 @@ namespace app
 void start_crash_reports(const std::filesystem::path& directory, const std::filesystem::path& log_path);
 // something that every report tells, such as what is played; an empty value removes it
 void set_crash_context(const std::string& name, const std::string& value);
-// For errors that the program can still tell about. Returns the directory, or none if it couldn't be written or nothing was started.
-std::optional<std::filesystem::path> write_crash_report(std::string_view reason, std::string_view details, const sim::Replay* game);
+// For errors that the program can still tell about; only while the error is being caught, as the functions that led to it are still known then. Returns the directory, or none if it couldn't be written or nothing was started.
+std::optional<std::filesystem::path> write_crash_report(const std::exception& error, std::string_view details, const sim::Replay* game);
 // in the system's program for files
 void open_directory(const std::filesystem::path& directory);
 // the report of a program that couldn't tell the player about it anymore, only once

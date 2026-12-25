@@ -28,14 +28,15 @@ void FrameMarkers::destruct(vkte::Engine& engine)
 void FrameMarkers::begin_frame(vkte::Engine& engine)
 {
 	const Notes notes{};
-	engine.get_storage().get_buffer(buffer).update_data_bytes(notes.data(), sizeof(notes), engine.get_current_frame() * sizeof(Notes));
+	newest_frame = engine.get_current_frame();
+	engine.get_storage().get_buffer(buffer).update_data_bytes(notes.data(), sizeof(notes), newest_frame * sizeof(Notes));
 	current.reset();
 }
 
 void FrameMarkers::mark(vkte::Engine& engine, vk::CommandBuffer cb, FrameStep step)
 {
 	const vk::Buffer notes = engine.get_storage().get_buffer(buffer).get();
-	const vk::DeviceSize first = engine.get_current_frame() * sizeof(Notes);
+	const vk::DeviceSize first = newest_frame * sizeof(Notes);
 	if (current) engine.write_marker(cb, vk::PipelineStageFlagBits::eBottomOfPipe, notes, first + (frame_step_count + std::size_t(*current)) * sizeof(uint32_t), 1);
 	// the last one is only there when everything is finished
 	has_notes = engine.write_marker(cb, step == FrameStep::End ? vk::PipelineStageFlagBits::eBottomOfPipe : vk::PipelineStageFlagBits::eTopOfPipe, notes, first + std::size_t(step) * sizeof(uint32_t), 1);
@@ -46,12 +47,12 @@ std::string FrameMarkers::describe(vkte::Engine& engine) const
 {
 	if (!has_notes) return "";
 	std::string text;
-	for (uint32_t frame = 0; frame < vkte::frames_in_flight; frame++)
+	for (uint32_t age = 0; age < vkte::frames_in_flight; age++)
 	{
+		const uint32_t frame = (newest_frame + vkte::frames_in_flight - age) % vkte::frames_in_flight;
 		Notes notes{};
 		engine.get_storage().get_buffer(buffer).obtain_data_bytes(notes.data(), sizeof(notes), frame * sizeof(Notes));
-		// the current one was sent last, or not at all
-		text += frame == engine.get_current_frame() ? "GPU, latest frame:" : "GPU, frame before:";
+		text += age == 0 ? "GPU, latest frame:" : "GPU, frame before:";
 		if (notes[std::size_t(FrameStep::End)] != 0) text += " done";
 		else
 		{

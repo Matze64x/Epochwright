@@ -136,7 +136,8 @@ for as long as the window isn't visible, which freezes the whole process.
 
 A crash leaves a directory in `crashes` of the user's data (`crash_report`): a text, the log, a minidump and the game. When the graphics driver gives up,
 `Renderer::draw_frame` throws `GraphicsLost` with what the driver tells and how far the GPU got (`FrameMarkers`, only on AMD). `--crash error|graphics|memory|abort` tries it out.
-The names of functions for a released version are in the artifact `symbols-<version>` of its workflow run, for 90 days.
+The names of functions for a released version are in the artifact `symbols-<version>` of its workflow run, for 90 days;
+`scripts/read_crash.ps1 <directory of the report>` downloads them and shows the report with functions and lines.
 
 ## Releases
 

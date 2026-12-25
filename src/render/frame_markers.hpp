@@ -41,6 +41,8 @@ private:
 	using Notes = std::array<uint32_t, 2 * frame_step_count>;
 
 	vkte::ResourceHandle buffer;
+	// whose notes are the newest ones
+	uint32_t newest_frame = 0;
 	std::optional<FrameStep> current;
 	bool has_notes = false;
 };

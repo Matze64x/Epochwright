@@ -430,7 +430,7 @@ bool show_frame(const app::Options& options, Shell& shell, app::Viewer& viewer, 
 			app::write_autosave(*replay, get_save_directory(options));
 			message += "\n\nThe game is kept as \"Autosave\".";
 		}
-		const std::optional<std::filesystem::path> report = app::write_crash_report(e.what(), details, replay ? &*replay : nullptr);
+		const std::optional<std::filesystem::path> report = app::write_crash_report(e, details, replay ? &*replay : nullptr);
 		if (report) message += "\n\nA report that helps to find the cause is in " + report->string();
 		throw Crash(message, report);
 	}

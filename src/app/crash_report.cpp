@@ -5,11 +5,14 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -100,8 +103,74 @@ void remove_old_reports()
 }
 
 #ifdef _WIN32
-std::string describe_address(HANDLE process, DWORD64 address)
+// Errors that were thrown, also those that somebody has caught. While one is caught, the stack still has what was there when it was thrown.
+struct Throw
 {
+	DWORD thread = 0;
+	// what was thrown; null if it was thrown again
+	const void* object = nullptr;
+	EXCEPTION_RECORD record{};
+	CONTEXT context{};
+	std::array<void*, 48> functions{};
+	USHORT function_count = 0;
+};
+
+struct Throws
+{
+	SRWLOCK lock = SRWLOCK_INIT;
+	// guarded by the lock; the newest one is before next
+	std::array<Throw, 6> entries;
+	std::size_t next = 0;
+};
+Throws throws;
+
+// what a C++ exception is for Windows
+constexpr DWORD thrown_error_code = 0xe06d7363;
+
+// Called for every error before anybody can catch it, so it has to be fast and to leave everything else alone.
+LONG WINAPI note_throw(EXCEPTION_POINTERS* exception)
+{
+	const EXCEPTION_RECORD& record = *exception->ExceptionRecord;
+	if (record.ExceptionCode != thrown_error_code || !TryAcquireSRWLockExclusive(&throws.lock)) return EXCEPTION_CONTINUE_SEARCH;
+	Throw& entry = throws.entries[throws.next++ % throws.entries.size()];
+	entry.thread = GetCurrentThreadId();
+	entry.object = record.NumberParameters >= 2 ? reinterpret_cast<const void*>(record.ExceptionInformation[1]) : nullptr;
+	entry.record = record;
+	entry.context = *exception->ContextRecord;
+	entry.function_count = RtlCaptureStackBackTrace(0, DWORD(entry.functions.size()), entry.functions.data(), nullptr);
+	ReleaseSRWLockExclusive(&throws.lock);
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// from the newest to the oldest one; empty if somebody is just changing them
+std::vector<Throw> get_throws()
+{
+	std::vector<Throw> found;
+	if (!TryAcquireSRWLockShared(&throws.lock)) return found;
+	const std::size_t count = std::min(throws.next, throws.entries.size());
+	for (std::size_t i = 1; i <= count; i++) found.push_back(throws.entries[(throws.next - i) % throws.entries.size()]);
+	ReleaseSRWLockShared(&throws.lock);
+	return found;
+}
+
+void load_symbols()
+{
+	static bool is_loaded = false;
+	if (std::exchange(is_loaded, true)) return;
+	SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_LOAD_LINES);
+	// only what is next to the program; the usual places may be on a server
+	std::array<char, MAX_PATH> path{};
+	GetModuleFileNameA(nullptr, path.data(), DWORD(path.size()) - 1);
+	const std::string directory = std::filesystem::path(path.data()).parent_path().string();
+	SymInitialize(GetCurrentProcess(), directory.c_str(), TRUE);
+}
+
+// scripts/read_crash.ps1 relies on "<file>+0x<offset>"
+std::string describe_address(DWORD64 address, bool is_return_address)
+{
+	const HANDLE process = GetCurrentProcess();
+	// where the call was, and not what comes after it
+	if (is_return_address && address != 0) address--;
 	std::string text;
 	HMODULE module = nullptr;
 	std::array<char, MAX_PATH> path{};
@@ -117,15 +186,21 @@ std::string describe_address(HANDLE process, DWORD64 address)
 	symbol.MaxNameLen = 511;
 	DWORD64 offset = 0;
 	if (SymFromAddr(process, address, &offset, &symbol)) text += std::format(" {}", symbol.Name);
+	IMAGEHLP_LINE64 line{.SizeOfStruct = sizeof(IMAGEHLP_LINE64)};
+	DWORD column = 0;
+	if (SymGetLineFromAddr64(process, address, &column, &line))
+	{
+		const std::string_view name(line.FileName);
+		text += std::format(" ({}:{})", name.substr(name.find_last_of("\\/") + 1), line.LineNumber);
+	}
 	return text;
 }
 
-// where the program was, from the innermost function on
+// where this thread was, from the innermost function on
 std::string describe_stack(CONTEXT context)
 {
+	load_symbols();
 	const HANDLE process = GetCurrentProcess();
-	SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS);
-	SymInitialize(process, nullptr, TRUE);
 	// a function that isn't there was called; go on where that was
 	if (context.Rip == 0 && context.Rsp != 0)
 	{
@@ -136,9 +211,23 @@ std::string describe_stack(CONTEXT context)
 	frame.AddrPC = {.Offset = context.Rip, .Segment = 0, .Mode = AddrModeFlat};
 	frame.AddrFrame = {.Offset = context.Rbp, .Segment = 0, .Mode = AddrModeFlat};
 	frame.AddrStack = {.Offset = context.Rsp, .Segment = 0, .Mode = AddrModeFlat};
-	std::string text = "Functions:\n";
+	std::string text = "\nFunctions:\n";
 	constexpr int max_frame_count = 60;
-	for (int i = 0; i < max_frame_count && StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && frame.AddrPC.Offset != 0; i++) text += "  " + describe_address(process, frame.AddrPC.Offset) + '\n';
+	for (int i = 0; i < max_frame_count && StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && frame.AddrPC.Offset != 0; i++) text += "  " + describe_address(frame.AddrPC.Offset, i > 0) + '\n';
+	return text;
+}
+
+// The errors of other threads are among them, which may have been handed on to this one.
+std::string describe_throws(const std::vector<Throw>& all, const Throw* known)
+{
+	load_symbols();
+	std::string text;
+	for (const Throw& entry : all)
+	{
+		if (&entry == known) continue;
+		text += std::format("\nAn earlier error, which may have been caught{}:\n", entry.thread == GetCurrentThreadId() ? "" : ", in another thread");
+		for (USHORT i = 0; i < entry.function_count; i++) text += "  " + describe_address(reinterpret_cast<DWORD64>(entry.functions[i]), true) + '\n';
+	}
 	return text;
 }
 
@@ -164,7 +253,9 @@ void report_end(std::string_view reason, EXCEPTION_POINTERS* exception, const CO
 		std::ofstream(state->directory / untold_name) << directory.filename().string();
 		copy_log(directory);
 		write_text(directory, reason, "");
-		write_text(directory, reason, describe_stack(context));
+		const std::string functions = describe_stack(context);
+		write_text(directory, reason, functions);
+		write_text(directory, reason, functions + describe_throws(get_throws(), nullptr));
 	}
 	catch (...)
 	{
@@ -185,7 +276,19 @@ void handle_abort(int)
 {
 	CONTEXT context{};
 	RtlCaptureContext(&context);
-	report_end("The program has given up", nullptr, context);
+	std::string reason = "The program has given up";
+	try
+	{
+		if (const std::exception_ptr error = std::current_exception()) std::rethrow_exception(error);
+	}
+	catch (const std::exception& e)
+	{
+		reason += std::string(": ") + e.what();
+	}
+	catch (...)
+	{
+	}
+	report_end(reason, nullptr, context);
 	std::_Exit(EXIT_FAILURE);
 }
 #endif
@@ -198,6 +301,10 @@ void start_crash_reports(const std::filesystem::path& directory, const std::file
 	remove_old_reports();
 #ifdef _WIN32
 	SetUnhandledExceptionFilter(handle_exception);
+	AddVectoredExceptionHandler(0, note_throw);
+	// these would end the program without a word
+	_set_purecall_handler([] { std::abort(); });
+	_set_invalid_parameter_handler([](const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) { std::abort(); });
 	std::signal(SIGABRT, handle_abort);
 	// so that there is some room left to report that the stack is full
 	ULONG reserved_size = 65536;
@@ -213,19 +320,32 @@ void set_crash_context(const std::string& name, const std::string& value)
 	else state->context[name] = value;
 }
 
-std::optional<std::filesystem::path> write_crash_report(std::string_view reason, std::string_view details, const sim::Replay* game)
+std::optional<std::filesystem::path> write_crash_report(const std::exception& error, std::string_view details, const sim::Replay* game)
 {
 	if (!state) return std::nullopt;
+#ifdef _WIN32
+	// before anything else is thrown
+	std::vector<Throw> all = get_throws();
+	const auto known = std::ranges::find_if(all, [object = dynamic_cast<const void*>(&error)](const Throw& entry) { return entry.object == object && entry.thread == GetCurrentThreadId(); });
+#endif
 	try
 	{
 		const std::filesystem::path directory = make_directory();
-		write_text(directory, reason, details);
+		std::string text(details);
+#ifdef _WIN32
+		if (known != all.end())
+		{
+			EXCEPTION_POINTERS pointers{.ExceptionRecord = &known->record, .ContextRecord = &known->context};
+			write_dump(directory, &pointers);
+			text += describe_stack(known->context);
+		}
+		else write_dump(directory, nullptr);
+		text += describe_throws(all, known == all.end() ? nullptr : &*known);
+#endif
+		write_text(directory, error.what(), text);
 		spdlog::default_logger()->flush();
 		copy_log(directory);
 		if (game) save_replay(*game, directory / "game.save");
-#ifdef _WIN32
-		write_dump(directory, nullptr);
-#endif
 		return directory;
 	}
 	catch (const std::exception& e)

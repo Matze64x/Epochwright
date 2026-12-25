@@ -845,7 +845,9 @@ void MainMenu::draw_players(ImVec2 center, ImVec2 size)
 		{
 			for (uint32_t j = random_civilization; j < first_civilization + rules.civilizations.size(); j++)
 			{
+				ImGui::PushID(int(j));
 				if (ImGui::Selectable(get_civilization(j).c_str(), j == player.civilization)) player.civilization = j;
+				ImGui::PopID();
 			}
 			ImGui::EndCombo();
 		}
@@ -930,7 +932,10 @@ void MainMenu::draw_skirmish()
 		if (!ImGui::BeginCombo(("##" + label).c_str(), get_name(value).c_str())) return;
 		for (uint32_t i = 0; i < count; i++)
 		{
+			// names can be the same
+			ImGui::PushID(int(i));
 			if (ImGui::Selectable(get_name(i).c_str(), i == value)) value = i;
+			ImGui::PopID();
 		}
 		ImGui::EndCombo();
 	};

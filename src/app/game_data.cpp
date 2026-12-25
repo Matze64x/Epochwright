@@ -105,7 +105,8 @@ const GameData::EpochChanges* GameData::find_changes(const formats::ObjectEntry&
 
 std::string GameData::get_text(uint32_t string_id, std::string_view fallback) const
 {
-	const auto string = strings.find(string_id);
+	// 0 is for what the game has no text for; its table has something else there
+	const auto string = string_id == 0 ? strings.end() : strings.find(string_id);
 	return string == strings.end() ? std::string(fallback) : string->second;
 }
 

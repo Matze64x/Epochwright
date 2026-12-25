@@ -38,7 +38,11 @@ bool draw_choice(const char* label, std::size_t& value, const std::vector<std::s
 	bool has_changed = false;
 	for (std::size_t i = 0; i < names.size(); i++)
 	{
-		if (!ImGui::Selectable(names[i].c_str(), i == value) || i == value) continue;
+		// such as two graphics cards of the same kind
+		ImGui::PushID(int(i));
+		const bool is_chosen = ImGui::Selectable(names[i].c_str(), i == value);
+		ImGui::PopID();
+		if (!is_chosen || i == value) continue;
 		value = i;
 		has_changed = true;
 	}

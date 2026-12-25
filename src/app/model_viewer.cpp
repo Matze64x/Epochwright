@@ -102,7 +102,9 @@ void ModelViewer::draw_overlay()
 	{
 		const std::string& name = source->get_names()[i];
 		if (!text_filter.PassFilter(name.c_str())) continue;
+		ImGui::PushID(int(i));
 		if (ImGui::Selectable(name.c_str(), i == index)) chosen = i;
+		ImGui::PopID();
 		if (i == index && scrolls_to_model) ImGui::SetScrollHereY();
 	}
 	scrolls_to_model = false;

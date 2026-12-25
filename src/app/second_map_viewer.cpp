@@ -156,7 +156,9 @@ void SecondMapViewer::draw_overlay()
 	std::optional<std::size_t> chosen;
 	for (std::size_t i = 0; i < paths.size(); i++)
 	{
+		ImGui::PushID(int(i));
 		if (ImGui::Selectable(paths[i].stem().string().c_str(), i == index)) chosen = i;
+		ImGui::PopID();
 	}
 	ImGui::EndChild();
 	if (!missing.empty())

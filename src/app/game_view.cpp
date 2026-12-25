@@ -14,6 +14,7 @@
 #include <set>
 #include <utility>
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
@@ -21,6 +22,7 @@
 #include "app/citizen_assignment.hpp"
 #include "app/input_script.hpp"
 #include "app/replay_file.hpp"
+#include "sim/formation.hpp"
 
 namespace app
 {
@@ -418,6 +420,105 @@ void GameView::keep_mouse(bool is_kept)
 	mouse_window = window && SDL_SetWindowMouseGrab(window, true) ? window : nullptr;
 }
 
+void GameView::set_formation(sim::Formation new_formation)
+{
+	const bool has_new_places = new_formation.keeps_pace == formation.keeps_pace;
+	formation = new_formation;
+	if (!can_command()) return;
+	const sim::World& world = get_world();
+	// ships and helicopters have places of their own, and so has who does something else
+	std::map<std::pair<sim::Medium, sim::Order>, std::vector<sim::EntityId>> groups;
+	for (const sim::EntityId id : selection)
+	{
+		const sim::Entity& entity = world.get_entities()[id];
+		const sim::EntityType& type = world.get_type(entity);
+		if (entity.player != get_player() || type.speed == sim::Fixed() || type.is_plane || entity.guarded || !entity.orders.empty()) continue;
+		const bool is_on_way = entity.is_moving && (entity.order == sim::Order::Move || entity.order == sim::Order::AttackMove);
+		if (is_on_way || (entity.order == sim::Order::Idle && has_new_places)) groups[{type.medium, entity.order}].push_back(id);
+	}
+	for (const auto& [kind, group] : groups)
+	{
+		if (group.size() < 2) continue;
+		const bool is_idle = kind.second == sim::Order::Idle;
+		const float count = float(group.size());
+		glm::vec2 position(0.0f);
+		glm::vec2 goal(0.0f);
+		glm::vec2 facing(0.0f);
+		std::vector<sim::Fixed> radii;
+		for (const sim::EntityId id : group)
+		{
+			const sim::Entity& entity = world.get_entities()[id];
+			position += to_vec2(entity.position) / count;
+			goal += to_vec2(is_idle ? entity.position : entity.destination) / count;
+			const auto direction = formation_directions.find(id);
+			facing += direction == formation_directions.end() ? to_vec2(entity.facing) : direction->second;
+			radii.push_back(world.get_type(entity).radius);
+		}
+		glm::vec2 forward = is_idle ? facing : goal - position;
+		// they look in all directions, or have almost arrived
+		if (glm::length(forward) < 0.1f) forward = to_vec2(world.get_entities()[group[0]].facing);
+		forward = glm::normalize(forward + glm::vec2(1e-6f, 0.0f));
+		for (const sim::EntityId id : group) formation_directions[id] = forward;
+		// The target is where the middle of the first row goes, so it is ahead of the middle of all.
+		glm::vec2 middle(0.0f);
+		float extent = 0.0f;
+		for (const std::vector<sim::Vec2>& row : sim::make_formation(nullptr, {.goal = {}, .forward = to_sim(forward), .formation = formation, .kind = sim::Terrain::Land}, radii))
+		{
+			for (const sim::Vec2 place : row)
+			{
+				middle += to_vec2(place) / count;
+				extent = std::max(extent, glm::length(to_vec2(place)));
+			}
+		}
+		// Those who stand in different places of the map aren't called together.
+		constexpr float max_distance = 10.0f;
+		if (is_idle && std::ranges::any_of(group, [&](sim::EntityId id) { return glm::distance(to_vec2(world.get_entities()[id].position), position) > max_distance + extent; })) continue;
+		// never quite where they are, as the direction to it is where they look
+		constexpr float min_step = 0.05f;
+		const glm::vec2 target = goal + forward * std::max(-glm::dot(middle, forward), min_step);
+		give_command(sim::MoveCommand{.player = get_player(), .entities = group, .target = to_sim(target), .attacks = kind.second == sim::Order::AttackMove, .formation = formation});
+	}
+}
+
+void GameView::remember_direction(std::span<const sim::EntityId> group, glm::vec2 target)
+{
+	if (group.empty()) return;
+	glm::vec2 position(0.0f);
+	for (const sim::EntityId id : group) position += to_vec2(get_world().get_entities()[id].position) / float(group.size());
+	if (glm::distance(target, position) < 0.1f) return;
+	for (const sim::EntityId id : group) formation_directions[id] = glm::normalize(target - position);
+}
+
+void GameView::find_healed()
+{
+	const sim::World& world = get_world();
+	const std::span<const sim::Entity> entities = world.get_entities();
+	const std::size_t known_count = healths.size();
+	healths.resize(entities.size());
+	for (std::size_t i = 0; i < entities.size(); i++)
+	{
+		const uint32_t full_hit_points = world.get_type(entities[i]).hit_points;
+		Health& health = healths[i];
+		if (i < known_count && entities[i].hit_points > health.hit_points && full_hit_points == health.full_hit_points) health.last_healed_tick = world.get_tick_count();
+		health.hit_points = entities[i].hit_points;
+		health.full_hit_points = full_hit_points;
+	}
+}
+
+glm::vec3 GameView::get_healing_tint(std::size_t entity) const
+{
+	constexpr glm::vec3 healing_tint(0.7f, 1.7f, 0.75f);
+	// they are healed once per second
+	constexpr float seconds_per_pulse = 1.0f;
+	constexpr float seconds_shown = 1.5f;
+	constexpr float seconds_to_fade = 0.5f;
+	if (entity >= healths.size() || !healths[entity].last_healed_tick) return glm::vec3(1.0f);
+	const float seconds = float(get_world().get_tick_count() - *healths[entity].last_healed_tick) / float(sim::ticks_per_second) + tick_seconds;
+	if (seconds >= seconds_shown) return glm::vec3(1.0f);
+	const float pulse = 0.5f - 0.5f * std::cos(elapsed_seconds / seconds_per_pulse * glm::two_pi<float>());
+	return glm::mix(glm::vec3(1.0f), healing_tint, pulse * std::min((seconds_shown - seconds) / seconds_to_fade, 1.0f));
+}
+
 void GameView::give_commands(const vkte::EventHandler& event_handler)
 {
 	if (keys.was_pressed(KeyAction::Pause)) toggle_pause();
@@ -641,6 +742,7 @@ void GameView::give_target_order(glm::vec2 ground, std::optional<sim::EntityId> 
 		break;
 	default: break;
 	}
+	remember_direction(selection, ground);
 	give_command(sim::MoveCommand{.player = get_player(), .entities = selection, .target = to_sim(ground), .attacks = order == TargetOrder::AttackMove, .patrols = order == TargetOrder::Patrol, .is_queued = is_queued, .formation = formation});
 	confirm(ground, order == TargetOrder::Move ? Pointer::Normal : Pointer::AttackMove);
 }
@@ -769,6 +871,7 @@ void GameView::give_ground_order(glm::vec2 ground, bool is_queued, std::optional
 		return;
 	}
 	if (is_landing(ground) && unload(to_sim(ground), is_queued)) return;
+	remember_direction(selection, ground);
 	give_command(sim::MoveCommand{.player = get_player(), .entities = selection, .target = to_sim(ground), .is_queued = is_queued, .formation = formation});
 	confirm(ground, Pointer::Normal);
 }
@@ -1536,6 +1639,7 @@ void GameView::run_tick(std::vector<sim::Command> commands)
 	if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
 	effects.update(get_world(), fog, drawn_entities, [&](glm::vec2 position) { return std::max(get_height(position), 0.0f); });
 	sounds.update(get_world(), get_listener(), fog.get_visible_entities());
+	find_healed();
 }
 
 void GameView::update_mission(bool is_watched)
@@ -1910,6 +2014,7 @@ void GameView::update_instances(float seconds)
 			const float built = 1.0f - float(entity.ticks_to_build) / float(entity.total_ticks_to_build);
 			instance.transform = glm::scale(instance.transform, glm::vec3(1.0f, 1.0f, glm::mix(min_built_height, 1.0f, built)));
 		}
+		if (type.speed > sim::Fixed()) instance.tint = get_healing_tint(i);
 		animate(entity, i, *graphics, activity.action, seconds, instance);
 		instances.push_back(instance);
 		drawn_entities[i] = DrawnEntity{.instance = instance, .graphics = graphics, .height = type.medium == sim::Medium::Air ? get_elevation(entity.type) * to_float(entity.altitude) : 0.0f, .usual_model = look == activity.look && look != UINT32_MAX && type.is_worker ? models.find(entity.type, UINT32_MAX, epoch).value_or(*model) : *model, .has_crops = type.is_building && type.resource && entity.ticks_to_build == 0};
@@ -2602,7 +2707,7 @@ void GameView::draw_overlay()
 		stop_placing();
 		target_order = actions.target_order;
 	}
-	if (actions.formation) formation = *actions.formation;
+	if (actions.formation) set_formation(*actions.formation);
 	if (actions.group) select_group(*actions.group);
 	if (actions.camera_target && target_order && can_command())
 	{

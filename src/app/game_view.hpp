@@ -261,6 +261,17 @@ private:
 	bool was_order_on_map = false;
 	// how each one was drawn last, if it was
 	std::vector<std::optional<DrawnEntity>> drawn_entities;
+	// What the formation of each unit faces, as they look somewhere else after they have found their places.
+	std::map<sim::EntityId, glm::vec2> formation_directions;
+	struct Health
+	{
+		uint32_t hit_points = 0;
+		// of its type, which upgrades raise
+		uint32_t full_hit_points = 0;
+		std::optional<uint64_t> last_healed_tick;
+	};
+	// by entity, as of the last tick
+	std::vector<Health> healths;
 	// the same for what doesn't move, from when it was seen last
 	std::vector<std::optional<DrawnEntity>> remembered_entities;
 	// by entity, and by corner of the map's square
@@ -274,6 +285,14 @@ private:
 	// adds a command that the selected ones confirm
 	void give_command(sim::Command command);
 	void move_camera(const vkte::EventHandler& event_handler, float seconds);
+	// from now on; who has nothing else to do takes it up right where they are, and who is on the way does at the destination
+	void set_formation(sim::Formation new_formation);
+	// a group is sent there, so this is what its formation faces
+	void remember_direction(std::span<const sim::EntityId> group, glm::vec2 target);
+	// after every tick
+	void find_healed();
+	// the light of a unit that is being healed, which comes and goes
+	glm::vec3 get_healing_tint(std::size_t entity) const;
 	// at the edges, the mouse moves the view instead of leaving the window
 	void keep_mouse(bool is_kept);
 	void give_commands(const vkte::EventHandler& event_handler);

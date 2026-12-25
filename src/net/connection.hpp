@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -12,6 +13,8 @@
 
 namespace net
 {
+// for whoever leaves, until the others know
+constexpr std::chrono::milliseconds max_goodbye(200);
 constexpr uint16_t default_port = 27750;
 // a message that is longer closes the connection
 constexpr std::size_t max_message_size = std::size_t(1) << 20;
@@ -49,7 +52,11 @@ public:
 	std::optional<std::vector<std::byte>> take_message();
 	bool is_open() const { return socket.is_valid(); }
 	// tries to send the rest first
+	// The other side may lose the last message if it sends something itself in the meantime.
 	void close();
+	// The same in two steps without that: nothing is sent after the first one, and the second one waits until the other side has closed its end as well.
+	void finish();
+	void wait_for_end(std::chrono::steady_clock::time_point end);
 
 private:
 	Socket socket;

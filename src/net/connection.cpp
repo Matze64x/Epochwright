@@ -200,8 +200,9 @@ void Connection::split()
 
 void Connection::update()
 {
-	flush();
+	// first what may be the last thing that arrives, as sending to somebody who has left can lose it
 	receive();
+	flush();
 	split();
 }
 
@@ -213,7 +214,7 @@ std::optional<std::vector<std::byte>> Connection::take_message()
 	return message;
 }
 
-void Connection::close()
+void Connection::finish()
 {
 	flush();
 	// if something is left there, the other side may not get the last message
@@ -224,6 +225,24 @@ void Connection::close()
 #else
 	if (is_open()) shutdown(to_native(socket), SHUT_WR);
 #endif
+}
+
+void Connection::wait_for_end(std::chrono::steady_clock::time_point end)
+{
+	while (is_open() && std::chrono::steady_clock::now() < end)
+	{
+		pollfd entry{.fd = to_native(socket), .events = POLLIN, .revents = 0};
+		poll_socket(entry, 10);
+		// closes it when the other side has
+		receive();
+		incoming.clear();
+	}
+	socket.close();
+}
+
+void Connection::close()
+{
+	finish();
 	socket.close();
 }
 

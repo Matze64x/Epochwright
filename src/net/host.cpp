@@ -37,8 +37,10 @@ Host::~Host()
 	for (Peer& peer : peers)
 	{
 		if (peer.player != 0) send(peer, Refusal{.reason = "The host has left"});
-		peer.connection.close();
+		peer.connection.finish();
 	}
+	const Clock::time_point end = Clock::now() + max_goodbye;
+	for (Peer& peer : peers) peer.connection.wait_for_end(end);
 }
 
 void Host::send(Peer& peer, const Message& message)
@@ -63,15 +65,6 @@ void Host::update()
 	while (std::optional<Connection> connection = listener.accept())
 	{
 		if (peers.size() < max_peer_count) peers.push_back(Peer{.connection = std::move(*connection)});
-	}
-	seconds_until_ping -= seconds;
-	if (seconds_until_ping <= 0.0f)
-	{
-		seconds_until_ping = ping_interval;
-		for (Peer& peer : peers)
-		{
-			if (peer.player != 0) send(peer, Ping{.command_count = peer.command_count});
-		}
 	}
 	for (std::size_t i = 0; i < peers.size(); i++)
 	{
@@ -101,6 +94,16 @@ void Host::update()
 		else drop(peer);
 	}
 	std::erase_if(peers, [](const Peer& peer) { return peer.is_gone; });
+	// after reading, as they may have left
+	seconds_until_ping -= seconds;
+	if (seconds_until_ping <= 0.0f)
+	{
+		seconds_until_ping = ping_interval;
+		for (Peer& peer : peers)
+		{
+			if (peer.player != 0) send(peer, Ping{.command_count = peer.command_count});
+		}
+	}
 }
 
 void Host::wait_for(Peer& peer, float seconds)

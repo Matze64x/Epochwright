@@ -39,7 +39,8 @@ void Client::close(std::string reason)
 	connector.reset();
 	if (!connection) return;
 	send(Leave());
-	connection->close();
+	connection->finish();
+	connection->wait_for_end(std::chrono::steady_clock::now() + max_goodbye);
 }
 
 void Client::lose_connection()

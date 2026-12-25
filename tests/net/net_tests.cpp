@@ -421,6 +421,28 @@ TEST_CASE("whoever loses the connection comes back and misses nothing")
 	}
 }
 
+TEST_CASE("the host knows that somebody has left although it was just sending something")
+{
+	Session session;
+	session.add_client("Ben");
+	REQUIRE(session.are_in_lobby());
+	session.host.start();
+	REQUIRE(session.wait_for([&] { return session.clients[0]->take_start().has_value(); }));
+	const std::unique_ptr<net::Client> client = std::move(session.clients[0]);
+	session.clients.clear();
+	{
+		// it waits for the host
+		const std::jthread leaving([&] { client->close(""); });
+		for (int i = 0; i < 3; i++)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			session.host.send_tick({});
+		}
+		CHECK(session.wait_for([&] { return session.count<net::Host::Left>() == 1; }));
+	}
+	CHECK(session.count<net::Host::Lost>() == 0);
+}
+
 TEST_CASE("nobody else gets the place of somebody who is away")
 {
 	Session session;

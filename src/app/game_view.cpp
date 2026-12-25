@@ -410,6 +410,11 @@ void GameView::move_camera(const vkte::EventHandler& event_handler, float second
 	}
 	camera.zoom(event_handler.get_mouse_wheel_motion().y);
 	if (keys.was_pressed(KeyAction::ShowAll)) camera.show_all();
+	if (keys.was_pressed(KeyAction::LastAttack))
+	{
+		if (const std::optional<glm::vec2> attack = sounds.get_last_attack()) camera.look_at(*attack);
+		else show_message("Nobody has attacked you yet");
+	}
 }
 
 void GameView::keep_mouse(bool is_kept)

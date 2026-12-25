@@ -61,8 +61,13 @@ void GameSounds::remember(const sim::World& world)
 void GameSounds::add_attack(glm::vec2 position, uint64_t tick)
 {
 	const auto known_attack = std::ranges::find_if(attacks, [&](const Attack& attack) { return glm::distance(attack.position, position) < attack_radius; });
-	if (known_attack == attacks.end()) attacks.push_back({.position = position, .last_tick = tick});
-	else known_attack->last_tick = tick;
+	if (known_attack != attacks.end())
+	{
+		known_attack->last_tick = tick;
+		return;
+	}
+	attacks.push_back({.position = position, .last_tick = tick});
+	last_attack = position;
 }
 
 void GameSounds::update(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities)
@@ -71,7 +76,11 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 	bool is_attacked = false;
 	fighting *= fighting_kept_per_tick;
 	std::erase_if(attacks, [&](const Attack& attack) { return world.get_tick_count() > attack.last_tick + ticks_of_attack; });
-	if (known_player != listener.player) attacks.clear();
+	if (known_player != listener.player)
+	{
+		attacks.clear();
+		last_attack.reset();
+	}
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];

@@ -41,6 +41,8 @@ public:
 	};
 	// where the player's units and buildings have been hit within the last seconds
 	const std::vector<Attack>& get_attacks() const { return attacks; }
+	// where the newest attack has begun, also when it is over; none if there hasn't been any
+	std::optional<glm::vec2> get_last_attack() const { return last_attack; }
 	// without the sounds of what happened meanwhile
 	void skip_to(const sim::World& world);
 	// from how much the player's own units and buildings fight
@@ -64,6 +66,7 @@ private:
 	std::optional<sim::PlayerId> known_player;
 	uint64_t next_alarm_tick = 0;
 	std::vector<Attack> attacks;
+	std::optional<glm::vec2> last_attack;
 	uint32_t variant = 0;
 	// rises with every blow and falls over time
 	float fighting = 0.0f;

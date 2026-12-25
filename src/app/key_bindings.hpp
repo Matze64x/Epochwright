@@ -30,6 +30,7 @@ enum class KeyAction : uint8_t
 	MoveLeft,
 	MoveRight,
 	DragCamera,
+	LastAttack,
 	ShowAll,
 	IdleCitizen,
 	// also queues orders and goes on building

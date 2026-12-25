@@ -50,6 +50,8 @@ struct Preferences
 	float music_volume = 0.6f;
 	// whether the first game's main menu looks like that of the expansion, if there is one
 	bool shows_expansion_title = true;
+	// whether the view moves when the mouse is at the edge of the screen, which it can't leave then during a game
+	bool moves_at_edges = true;
 
 	bool operator==(const Preferences&) const = default;
 };

@@ -26,6 +26,7 @@ constexpr std::string_view window_size_prefix = "window_size=";
 constexpr std::string_view fullscreen_size_prefix = "fullscreen_size=";
 constexpr std::string_view shadows_prefix = "shadows=";
 constexpr std::string_view title_prefix = "title=";
+constexpr std::string_view edges_prefix = "move_at_edges=";
 constexpr std::string_view antialiasing_prefix = "antialiasing=";
 constexpr std::string_view frame_limit_prefix = "frame_limit=";
 // spacing, shape and whether they stay together, as numbers
@@ -112,6 +113,7 @@ Settings load_settings(const std::filesystem::path& path)
 		else if (line.starts_with(host_address_prefix)) settings.host_address = line.substr(host_address_prefix.size());
 		else if (line.starts_with(updates_prefix)) settings.updates_automatically = line.substr(updates_prefix.size()) != "off";
 		else if (line.starts_with(title_prefix)) settings.preferences.shows_expansion_title = line.substr(title_prefix.size()) != "original";
+		else if (line.starts_with(edges_prefix)) settings.preferences.moves_at_edges = line.substr(edges_prefix.size()) != "off";
 		else if (line.starts_with(fullscreen_prefix)) settings.graphics.is_fullscreen = line.substr(fullscreen_prefix.size()) == "on";
 		else if (line.starts_with(window_size_prefix)) settings.graphics.window_size = read_size(std::string_view(line).substr(window_size_prefix.size())).value_or(settings.graphics.window_size);
 		else if (line.starts_with(fullscreen_size_prefix)) settings.graphics.fullscreen_size = read_size(std::string_view(line).substr(fullscreen_size_prefix.size()));
@@ -148,6 +150,7 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	if (settings.third_game_directory) file << third_game_directory_prefix << settings.third_game_directory->string() << '\n';
 	file << sound_volume_prefix << settings.preferences.sound_volume << '\n' << music_volume_prefix << settings.preferences.music_volume << '\n' << updates_prefix << (settings.updates_automatically ? "automatic" : "off") << '\n';
 	file << title_prefix << (settings.preferences.shows_expansion_title ? "expansion" : "original") << '\n';
+	file << edges_prefix << (settings.preferences.moves_at_edges ? "on" : "off") << '\n';
 	file << player_name_prefix << settings.player_name << '\n' << host_address_prefix << settings.host_address << '\n';
 	const GraphicsSettings& graphics = settings.graphics;
 	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';

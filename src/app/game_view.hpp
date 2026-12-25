@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <SDL3/SDL_video.h>
 #include <glm/glm.hpp>
 
 #include "app/chat_box.hpp"
@@ -144,6 +145,8 @@ private:
 	glm::vec2 mouse_position{0.0f};
 	// not before it moves for the first time
 	bool is_mouse_known = false;
+	// which the mouse can't leave now
+	SDL_Window* mouse_window = nullptr;
 	// the building whose place is being chosen, in Rules::techs
 	std::optional<uint32_t> building_tech;
 	bool is_choosing_ability_target = false;
@@ -270,6 +273,8 @@ private:
 	// adds a command that the selected ones confirm
 	void give_command(sim::Command command);
 	void move_camera(const vkte::EventHandler& event_handler, float seconds);
+	// at the edges, the mouse moves the view instead of leaving the window
+	void keep_mouse(bool is_kept);
 	void give_commands(const vkte::EventHandler& event_handler);
 	// what a right click there would do
 	FoundOrder find_order(glm::vec2 window_position) const;

@@ -19,6 +19,7 @@
 #include <spdlog/spdlog.h>
 
 #include "app/citizen_assignment.hpp"
+#include "app/input_script.hpp"
 #include "app/replay_file.hpp"
 
 namespace app
@@ -312,6 +313,7 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 
 GameView::~GameView()
 {
+	keep_mouse(false);
 	music_box.set_mood(music::Mood::Calm);
 	// for whoever wonders about a game that stuttered
 	if (is_net_game) spdlog::info("Multiplayer: {} ticks, {} gaps, {:.2f} s at most", get_world().get_tick_count(), pacer.get_gap_count(), pacer.get_longest_gap());
@@ -347,6 +349,8 @@ void GameView::handle_input(const vkte::EventHandler& event_handler, float secon
 	}
 	if (mission && keys.was_pressed(KeyAction::Objectives) && !is_menu_open) mission->toggle_objectives();
 	if (keys.was_pressed(KeyAction::Diplomacy) && !is_menu_open) diplomacy.toggle();
+	// it is free whenever something else than the game itself is shown
+	keep_mouse(options.moves_at_edges() && !is_menu_open && !is_watching() && !options.is_open() && !statistics.is_open() && (!get_world().get_winner() || is_result_hidden));
 	if (is_watching())
 	{
 		stop_placing();
@@ -395,8 +399,7 @@ void GameView::move_camera(const vkte::EventHandler& event_handler, float second
 		const vkte::MouseVector motion = event_handler.get_mouse_motion();
 		camera.move(glm::vec2(-motion.x, motion.y) * move_per_pixel);
 	}
-	// at the edges as well if the mouse can't be on its way to another window
-	if (SDL_Window* const window = SDL_GetMouseFocus(); window && is_mouse_known && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0)
+	if (options.moves_at_edges() && is_mouse_known && (mouse_window || InputScript::is_prepared()))
 	{
 		const glm::vec2 size = get_window_size();
 		const glm::vec2 edge(float(mouse_position.x >= size.x - edge_width) - float(mouse_position.x < edge_width), float(mouse_position.y < edge_width) - float(mouse_position.y >= size.y - edge_width));
@@ -404,6 +407,15 @@ void GameView::move_camera(const vkte::EventHandler& event_handler, float second
 	}
 	camera.zoom(event_handler.get_mouse_wheel_motion().y);
 	if (keys.was_pressed(KeyAction::ShowAll)) camera.show_all();
+}
+
+void GameView::keep_mouse(bool is_kept)
+{
+	// not in a window behind others, and a script has a mouse of its own
+	SDL_Window* const window = is_kept && !InputScript::is_prepared() ? SDL_GetKeyboardFocus() : nullptr;
+	if (window == mouse_window) return;
+	if (mouse_window) SDL_SetWindowMouseGrab(mouse_window, false);
+	mouse_window = window && SDL_SetWindowMouseGrab(window, true) ? window : nullptr;
 }
 
 void GameView::give_commands(const vkte::EventHandler& event_handler)

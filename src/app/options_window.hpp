@@ -25,6 +25,7 @@ public:
 	// from the keys to the rest, and from there out
 	void go_back();
 	bool is_open() const { return is_shown; }
+	bool moves_at_edges() const { return preferences.moves_at_edges; }
 	void draw();
 
 private:
@@ -56,6 +57,7 @@ private:
 	void draw_main_page(ImVec2 size);
 	void draw_graphics(float field_x, float field_width);
 	void draw_sound(float field_x, float field_width);
+	void draw_mouse(float field_x, float field_width);
 	void draw_trial(ImVec2 size);
 	void draw_keys(ImVec2 size);
 	void bind(KeyAction action, std::size_t index, KeyCode key);

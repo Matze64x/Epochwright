@@ -428,16 +428,16 @@ void GameView::set_formation(sim::Formation new_formation)
 	if (!can_command()) return;
 	const sim::World& world = get_world();
 	// ships and helicopters have places of their own, and so has who does something else
-	std::map<std::pair<sim::Medium, sim::Order>, std::vector<sim::EntityId>> groups;
+	std::map<std::pair<sim::Medium, sim::Order>, std::vector<sim::EntityId>> parts;
 	for (const sim::EntityId id : selection)
 	{
 		const sim::Entity& entity = world.get_entities()[id];
 		const sim::EntityType& type = world.get_type(entity);
 		if (entity.player != get_player() || type.speed == sim::Fixed() || type.is_plane || entity.guarded || !entity.orders.empty()) continue;
 		const bool is_on_way = entity.is_moving && (entity.order == sim::Order::Move || entity.order == sim::Order::AttackMove);
-		if (is_on_way || (entity.order == sim::Order::Idle && has_new_places)) groups[{type.medium, entity.order}].push_back(id);
+		if (is_on_way || (entity.order == sim::Order::Idle && has_new_places)) parts[{type.medium, entity.order}].push_back(id);
 	}
-	for (const auto& [kind, group] : groups)
+	for (const auto& [kind, group] : parts)
 	{
 		if (group.size() < 2) continue;
 		const bool is_idle = kind.second == sim::Order::Idle;

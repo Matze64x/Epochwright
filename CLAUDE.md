@@ -52,7 +52,7 @@ Claude commits here on its own: one self-contained, working change per commit. P
 - `src/render`: owns the window and draws the frames. The sun's direction is in both `light_common.slang` and `shadow_map.cpp`. Only this and `src/app` may use vkte.
 - `src/app`: the executable. Without options it shows the main menu, from which a skirmish on a random map starts (`main_menu`,
   `random_map`, `match`, `game_view`, `hud`). `--map <part of a scenario's name>` starts on a campaign's map, `--map
-  skirmish:<numbers>` with a certain skirmish (the 12th number is 1 for the expansion; the 13th is the last epoch, five more per player are difficulty, color, team, kind (computer, person, open) and civilization), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
+  skirmish:<numbers>` with a certain skirmish (the 9th number is 3 if teams start close together (`team_places`), the 12th is 1 for the expansion; the 13th is the last epoch, five more per player are difficulty, color, team, kind (computer, person, open) and civilization), `--map "mission:1,AOCRoman,crossing the rubicon"` with a
   mission of the expansion (0 for the first game). `mission` turns a scenario's script into one for the simulation,
   `mission_view` shows what it says (camera, dialogues, objectives; `mission_screen` is what it shares with `second_mission_view`), and `campaigns` finds the campaigns and keeps which missions are won. Missions need
   `GameRules` of their own, which have what only scenarios use. `--simulate` with a mission lists what of its script isn't supported, and its effects in order, `--model <name>` in a viewer for models, with `--second-game <directory>`

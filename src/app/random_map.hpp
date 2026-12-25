@@ -41,6 +41,8 @@ struct RandomMapSettings
 	uint32_t player_count = 2;
 	// by player - 1; some maps place those of a team together. Without any, everybody is on their own.
 	std::vector<uint32_t> teams{};
+	// on all maps
+	bool keeps_teams_together = false;
 
 	bool operator==(const RandomMapSettings&) const = default;
 };

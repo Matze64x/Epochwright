@@ -17,6 +17,7 @@
 
 #include "app/second_game.hpp"
 #include "app/second_terrain.hpp"
+#include "app/team_places.hpp"
 #include "app/third_rules.hpp"
 #include "formats/archive_helpers.hpp"
 
@@ -424,7 +425,7 @@ formats::SecondMap load_second_map(const std::filesystem::path& game_directory, 
 	throw std::runtime_error(std::format("There is no map named \"{}\"", name));
 }
 
-formats::Scenario make_second_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, std::span<const uint32_t> regions, uint32_t epoch, uint32_t seed, bool has_territories)
+formats::Scenario make_second_scenario(const GameData& data, const GameRules& rules, const formats::SecondMap& map, std::span<const uint32_t> regions, uint32_t epoch, uint32_t seed, bool has_territories, std::span<const uint32_t> teams)
 {
 	const uint32_t player_count = uint32_t(regions.size());
 	if (map.start_positions.size() < player_count) throw std::runtime_error(std::format("The map only has room for {} players", map.start_positions.size()));
@@ -452,6 +453,14 @@ formats::Scenario make_second_scenario(const GameData& data, const GameRules& ru
 	std::vector<std::array<float, 2>> places;
 	for (const formats::SecondMap::StartPosition& start : map.start_positions) places.push_back(start.position);
 	for (std::size_t i = places.size() - 1; i > 0; i--) std::swap(places[i], places[random.get(uint32_t(i + 1))]);
+	if (has_allies(teams))
+	{
+		std::vector<std::array<int64_t, 2>> cells;
+		for (const std::array<float, 2>& place : places) cells.push_back({int64_t(place[0]), int64_t(place[1])});
+		std::vector<std::array<float, 2>> chosen;
+		for (const std::size_t index : find_team_places(cells, teams, seed)) chosen.push_back(places[index]);
+		places = std::move(chosen);
+	}
 	// some maps have no deposits, or only near a few of the places
 	std::vector<std::array<float, 2>> taken;
 	for (const formats::SecondMap::Unit& unit : map.units) taken.push_back(unit.position);

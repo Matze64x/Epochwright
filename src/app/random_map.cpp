@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "app/game_setup.hpp"
+#include "app/team_places.hpp"
 #include "sim/fixed.hpp"
 
 namespace app
@@ -295,6 +296,12 @@ private:
 			const Vec2 town = get_center() + offset;
 			towns.push_back({Fixed::from_int(town.x.floor()), Fixed::from_int(town.y.floor())});
 		}
+		if (!settings.keeps_teams_together || !has_allies(settings.teams)) return;
+		std::vector<std::array<int64_t, 2>> places;
+		for (const Vec2 town : towns) places.push_back({town.x.floor(), town.y.floor()});
+		const std::vector<std::size_t> chosen = find_team_places(places, settings.teams, settings.seed);
+		const std::vector<Vec2> old_towns = towns;
+		for (std::size_t i = 0; i < chosen.size(); i++) towns[i] = old_towns[chosen[i]];
 	}
 
 	Fixed get_town_distance(Vec2 position) const

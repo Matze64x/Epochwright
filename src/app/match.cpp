@@ -20,6 +20,8 @@ namespace
 {
 // where the names of skirmishes on random maps have the kind of the map
 constexpr uint32_t second_kind_with_territories = 1;
+// what is added to the number of the teams if they start together
+constexpr uint32_t together_offset = uint32_t(teams_names.size());
 
 // that of a sequel, or else the original one, whose skirmishes tell their version themselves
 formats::GameVersion find_prefix_version(std::string_view name)
@@ -132,13 +134,14 @@ SkirmishSettings read_unfinished_skirmish(std::string_view name)
 	const auto [seed, kind, side_length, player_count, resources, epoch, difficulty, is_demo, teams, has_fog, civilization, version] = std::to_array({values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11]});
 	check(version <= uint32_t(formats::GameVersion::Third) && (is_second ? version == uint32_t(prefix_version) : !is_sequel(formats::GameVersion(version))));
 	const uint32_t last_known_epoch = get_last_epoch(formats::GameVersion(version));
-	check( kind < map_kind_names.size() && side_length >= 30 && side_length <= 200 && player_count >= 2 && player_count <= max_player_count && resources < starting_resources.size() && epoch <= last_known_epoch && difficulty <= 2 && teams < teams_names.size() && (is_second ? kind <= second_kind_with_territories : MapKind(kind) != MapKind::Space || epoch == space_epoch));
+	check( kind < map_kind_names.size() && side_length >= 30 && side_length <= 200 && player_count >= 2 && player_count <= max_player_count && resources < starting_resources.size() && epoch <= last_known_epoch && difficulty <= 2 && teams < 2 * together_offset && (is_second ? kind <= second_kind_with_territories : MapKind(kind) != MapKind::Space || epoch == space_epoch));
 	SkirmishSettings settings{
 		.version = formats::GameVersion(version),
 		.map = {.seed = seed, .kind = is_second ? MapKind::Continental : MapKind(kind), .side_length = side_length, .player_count = player_count},
 		.second_map = std::move(second_map),
 		// these maps have no kind
 		.has_territories = kind == second_kind_with_territories,
+		.keeps_teams_together = teams >= together_offset,
 		.resources = resources,
 		.epoch = epoch,
 		.last_epoch = last_known_epoch,
@@ -147,7 +150,7 @@ SkirmishSettings read_unfinished_skirmish(std::string_view name)
 		.has_fog = has_fog != 0,
 		.has_civilizations = civilization != 0
 	};
-	set_teams(settings.players, Teams(teams));
+	set_teams(settings.players, Teams(teams % together_offset));
 	// that of the first one, once
 	if (civilization > random_civilization) settings.players[0].civilization = civilization;
 	const bool has_players = count > common_count;
@@ -194,7 +197,7 @@ std::string write_skirmish(const SkirmishSettings& settings)
 	// what follows the epoch and whether it is a demo was once the same for everyone
 	const std::string prefix = is_sequel(settings.version) ? std::format("{}{}:", settings.version == formats::GameVersion::Third ? third_skirmish_prefix : second_skirmish_prefix, settings.second_map) : std::string(skirmish_prefix);
 	const uint32_t kind = !is_sequel(settings.version) ? uint32_t(settings.map.kind) : settings.has_territories ? second_kind_with_territories : 0;
-	std::string name = std::format("{}{},{},{},{},{},{},0,{},0,{},{},{},{}", prefix, settings.map.seed, kind, settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.is_demo), uint32_t(settings.has_fog), uint32_t(settings.has_civilizations), uint32_t(settings.version), std::clamp(settings.last_epoch, settings.epoch, std::max(get_last_epoch(settings.version), settings.epoch)));
+	std::string name = std::format("{}{},{},{},{},{},{},0,{},{},{},{},{},{}", prefix, settings.map.seed, kind, settings.map.side_length, settings.map.player_count, settings.resources, settings.epoch, uint32_t(settings.is_demo), settings.keeps_teams_together ? together_offset : 0, uint32_t(settings.has_fog), uint32_t(settings.has_civilizations), uint32_t(settings.version), std::clamp(settings.last_epoch, settings.epoch, std::max(get_last_epoch(settings.version), settings.epoch)));
 	for (const PlayerSettings& player : settings.get_active()) name += std::format(",{},{},{},{},{}", uint32_t(player.difficulty), player.color, player.team, uint32_t(player.kind), player.civilization);
 	return name;
 }
@@ -241,17 +244,20 @@ Match make_skirmish(const SkirmishSettings& settings, const GameData& data, cons
 		for (const PlayerSettings& player : players) wishes.push_back(player.civilization < first_civilization ? std::nullopt : std::optional(player.civilization - first_civilization));
 		civilizations = choose_civilizations(rules.civilizations, wishes, settings.epoch, settings.map.seed);
 	}
+	std::vector<uint32_t> teams;
+	for (const PlayerSettings& player : players) teams.push_back(player.team);
 	if (is_second)
 	{
 		std::vector<uint32_t> regions(players.size(), 0);
 		std::ranges::transform(civilizations, regions.begin(), [&](uint32_t civilization) { return rules.civilizations[civilization].region; });
 		match.second_map = std::make_shared<const formats::SecondMap>(load_second_map(data.game_directory, settings.second_map));
-		match.scenario = make_second_scenario(data, rules, *match.second_map, regions, settings.epoch, settings.map.seed, settings.has_territories);
+		match.scenario = make_second_scenario(data, rules, *match.second_map, regions, settings.epoch, settings.map.seed, settings.has_territories, settings.keeps_teams_together ? teams : std::vector<uint32_t>());
 	}
 	else
 	{
 		RandomMapSettings map = settings.map;
-		for (const PlayerSettings& player : players) map.teams.push_back(player.team);
+		map.teams = std::move(teams);
+		map.keeps_teams_together = settings.keeps_teams_together;
 		match.scenario = make_random_map(map);
 	}
 	// nature

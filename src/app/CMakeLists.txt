@@ -101,6 +101,7 @@ add_executable(engine
 	power_effects.cpp
 	power_effects.hpp
 	random_map.cpp
+	team_places.cpp
 	random_map.hpp
 	replay_file.cpp
 	replay_file.hpp

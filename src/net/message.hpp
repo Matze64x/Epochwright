@@ -13,8 +13,8 @@
 
 namespace net
 {
-// raise it whenever the messages change
-constexpr uint32_t protocol_version = 4;
+// raise it whenever the messages change, or what the settings of a game mean
+constexpr uint32_t protocol_version = 5;
 constexpr std::size_t max_player_count = 8;
 constexpr std::size_t max_name_size = 24;
 constexpr std::size_t max_chat_size = 200;

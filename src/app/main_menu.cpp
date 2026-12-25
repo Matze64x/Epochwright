@@ -994,6 +994,10 @@ void MainMenu::draw_skirmish()
 	uint32_t opponents = settings.map.player_count - 2;
 	draw_choice("Other players", opponents, max_players - 1, [](uint32_t i) { return std::to_string(i + 1); });
 	settings.map.player_count = opponents + 2;
+	const bool always_together = !is_second && (settings.map.kind == MapKind::Bridge || settings.map.kind == MapKind::River || settings.map.kind == MapKind::TeamIslands);
+	uint32_t is_apart = settings.keeps_teams_together || always_together ? 0 : 1;
+	draw_choice("Teams start", is_apart, always_together ? 1 : 2, [](uint32_t i) { return std::string(i == 0 ? "Close together" : "Anywhere"); });
+	if (!always_together) settings.keeps_teams_together = is_apart == 0;
 	// in the third game, everything belongs to one
 	uint32_t has_civilizations = settings.has_civilizations || is_third ? 1 : 0;
 	if (!is_third) draw_choice("Civilizations", has_civilizations, 2, [&](uint32_t i) { return data.get_text(no_yes_texts[i], i == 0 ? "No" : "Yes"); });

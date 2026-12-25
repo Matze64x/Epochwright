@@ -442,7 +442,7 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	}
 }
 
-// Forests as areas, and everything else as diamonds, as squares are units and buildings.
+// Forests as areas, and everything else as icons, which are pale so that units and buildings stand out.
 std::optional<sim::Resource> Hud::draw_resources(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const
 {
 	constexpr std::array<ImU32, sim::resource_count> colors{IM_COL32(255, 120, 170, 255), IM_COL32(20, 85, 25, 255), IM_COL32(215, 215, 210, 255), IM_COL32(255, 205, 30, 255), IM_COL32(205, 105, 45, 255), IM_COL32(150, 190, 205, 255), IM_COL32(245, 245, 170, 255), IM_COL32(45, 40, 60, 255), IM_COL32(130, 255, 60, 255)};
@@ -481,12 +481,25 @@ std::optional<sim::Resource> Hud::draw_resources(ImDrawList* list, const State& 
 	}
 	list->Flags = flags;
 	const float radius = 3.5f * Ui::get_scale();
+	const ImVec2 icon_size(16.0f * Ui::get_scale(), 10.5f * Ui::get_scale());
+	// what is next to each other gets one icon, or they would hide each other
+	std::vector<std::pair<ImVec2, sim::Resource>> icons;
 	for (const auto& [center, resource] : places)
 	{
+		if (std::ranges::any_of(icons, [&](const auto& other) { return other.second == resource && std::abs(other.first.x - center.x) < icon_size.x && std::abs(other.first.y - center.y) < icon_size.y; })) continue;
+		icons.emplace_back(center, resource);
+	}
+	for (const auto& [center, resource] : icons)
+	{
+		if (std::abs(mouse.x - center.x) <= icon_size.x / 2.0f && std::abs(mouse.y - center.y) <= icon_size.y / 2.0f) hovered = resource;
+		if (const std::optional<UiImage> icon = ui.find_resource_icon(std::size_t(resource)))
+		{
+			list->AddImage(icon->texture, ImVec2(center.x - icon_size.x / 2.0f, center.y - icon_size.y / 2.0f), ImVec2(center.x + icon_size.x / 2.0f, center.y + icon_size.y / 2.0f), icon->first, icon->second, IM_COL32(255, 255, 255, 190));
+			continue;
+		}
 		const auto add_diamond = [&](float r, ImU32 color) { list->AddQuadFilled(ImVec2(center.x, center.y - r), ImVec2(center.x + r, center.y), ImVec2(center.x, center.y + r), ImVec2(center.x - r, center.y), color); };
 		add_diamond(radius + 1.5f * Ui::get_scale(), IM_COL32(0, 0, 0, 200));
 		add_diamond(radius, colors[std::size_t(resource)]);
-		if (std::abs(mouse.x - center.x) + std::abs(mouse.y - center.y) <= 2.0f * radius) hovered = resource;
 	}
 	list->PopClipRect();
 	return hovered;
@@ -574,14 +587,27 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 	{
 		const int columns = std::max(int(size.x / (icon_size + 8.0f * scale)), 1);
 		const int max_count = columns * 3;
-		for (int i = 0; i < std::min(int(state.selection.size()), max_count); i++)
+		// what is equal is shown once, always in the same order
+		std::map<uint32_t, std::vector<sim::EntityId>> types;
+		for (const sim::EntityId id : state.selection) types[entities[id].type].push_back(id);
+		int i = 0;
+		for (const auto& [type_index, members] : types)
 		{
-			const sim::EntityId id = state.selection[std::size_t(i)];
-			const sim::Entity& entity = entities[id];
+			if (i == max_count) break;
+			const sim::Entity& entity = entities[members[0]];
+			uint64_t hit_points = 0;
+			for (const sim::EntityId id : members) hit_points += entities[id].hit_points;
+			const uint64_t max_hit_points = std::max<uint64_t>(uint64_t(state.world.get_type(entity).hit_points) * members.size(), 1);
 			ImGui::SetCursorScreenPos(ImVec2(position.x + float(i % columns) * (icon_size + 8.0f * scale), position.y + float(i / columns) * (icon_size + 8.0f * scale)));
 			const ImVec2 corner = ImGui::GetCursorScreenPos();
-			if (draw_icon_button(std::format("unit{}", id).c_str(), find_type_icon(entity.type, get_epoch(state, entity)), get_type_name(entity.type), icon_size, true)) actions.selected_entities = {id};
-			draw_bar(list, ImVec2(corner.x + 2.0f, corner.y + icon_size - 7.0f * scale), ImVec2(icon_size - 4.0f, 5.0f * scale), float(entity.hit_points) / float(std::max(state.world.get_type(entity).hit_points, 1u)), IM_COL32(70, 200, 60, 255));
+			if (draw_icon_button(std::format("type{}", type_index).c_str(), find_type_icon(type_index, get_epoch(state, entity)), std::format("{} {}{}", members.size(), get_type_name(type_index), types.size() > 1 ? "\nClick to select only these" : ""), icon_size, true)) actions.selected_entities = members;
+			const std::string count = std::format("{}", members.size());
+			const ImVec2 count_size = ImGui::CalcTextSize(count.c_str());
+			const ImVec2 count_end(corner.x + icon_size - 2.0f, corner.y + 3.0f * scale + count_size.y);
+			list->AddRectFilled(ImVec2(count_end.x - count_size.x - 8.0f * scale, corner.y + 2.0f), count_end, IM_COL32(18, 14, 10, 225), 4.0f * scale);
+			list->AddText(ImVec2(count_end.x - count_size.x - 4.0f * scale, corner.y + 2.0f), text_color, count.c_str());
+			draw_bar(list, ImVec2(corner.x + 2.0f, corner.y + icon_size - 7.0f * scale), ImVec2(icon_size - 4.0f, 5.0f * scale), float(hit_points) / float(max_hit_points), IM_COL32(70, 200, 60, 255));
+			i++;
 		}
 		return;
 	}

@@ -61,6 +61,15 @@ struct Options
 	std::optional<uint32_t> frame_limit;
 	// written from the last frame before quitting, so it needs a frame limit
 	std::optional<std::string> screenshot_path;
+	// to try out how a crash is reported
+	enum class CrashKind
+	{
+		Error,
+		Graphics,
+		Memory,
+		Abort
+	};
+	std::optional<CrashKind> crash_kind;
 };
 
 extern const char* const usage;

@@ -32,8 +32,8 @@ public:
 		bool changes_folder = false;
 	};
 
-	// the updates if this program gets any; the message tells what went wrong
-	StartMenu(const UiFonts& fonts, OptionsWindow& options, Updates* updates, Installations installations, std::string message);
+	// the updates if this program gets any; the message tells what went wrong, and the report is of the last time
+	StartMenu(const UiFonts& fonts, OptionsWindow& options, Updates* updates, Installations installations, std::string message, std::optional<std::filesystem::path> crash_report);
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D) const override { return {}; }
@@ -50,6 +50,7 @@ private:
 	Updates* updates;
 	Installations installations;
 	std::string message;
+	std::optional<std::filesystem::path> crash_report;
 	std::optional<Choice> result;
 	bool is_closing = false;
 

@@ -6,9 +6,11 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "render/frame_markers.hpp"
 #include "render/model_renderer.hpp"
 #include "render/outline_renderer.hpp"
 #include "render/particle_renderer.hpp"
@@ -40,6 +42,18 @@ struct View
 	bool has_shadows = false;
 };
 
+// The driver has given up on the GPU. Nothing can be drawn anymore, but the renderer can still be destroyed.
+class GraphicsLost : public std::runtime_error
+{
+public:
+	explicit GraphicsLost(std::string new_details) : std::runtime_error("The graphics driver has stopped working"), details(std::move(new_details)) {}
+	// what is known about it, for a report
+	const std::string& get_details() const { return details; }
+
+private:
+	std::string details;
+};
+
 // Owns the window and draws the frames into it.
 class Renderer
 {
@@ -49,7 +63,7 @@ public:
 	Renderer(const Renderer&) = delete;
 	Renderer& operator=(const Renderer&) = delete;
 
-	// Draws and presents one frame; draw_ui adds to the debug window, which may be hidden, and can open other ones. Returns false if there was nothing to draw into, such as while the window is minimized or its size changes.
+	// Draws and presents one frame; draw_ui adds to the debug window, which may be hidden, and can open other ones. Returns false if there was nothing to draw into, such as while the window is minimized or its size changes. Throws GraphicsLost.
 	bool draw_frame(const View& view, const std::function<void()>& draw_ui, bool show_debug_window);
 	// returns what ModelInstance::model_index refers to
 	uint32_t add_model(const ModelAsset& asset);
@@ -80,6 +94,8 @@ public:
 	// whether there are at most as many frames as the display shows
 	void set_frame_limit(bool is_limited);
 	std::string get_gpu_name() const;
+	// name, driver and what is drawn with, for a report
+	std::string describe_graphics();
 	// a part of the processor, which is much slower than a graphics card
 	bool has_integrated_gpu() const;
 	vk::Extent2D get_resolution();
@@ -97,6 +113,7 @@ private:
 	ParticleRenderer particle_renderer;
 	ShadowMap shadow_map;
 	OutlineRenderer outline_renderer;
+	FrameMarkers markers;
 	vkte::Engine engine;
 	std::array<FrameResources, vkte::frames_in_flight> frames;
 	// per swapchain image, since presenting uses them until the image is acquired again
@@ -112,6 +129,13 @@ private:
 	vkte::PresentSettings present_settings;
 	std::optional<std::filesystem::path> screenshot_path;
 
+	// how much the latest frame had to draw
+	std::string workload;
+
+	bool draw(const View& view, const std::function<void()>& draw_ui, bool show_debug_window);
+	std::string describe_loss();
+	// a lost device does nothing anymore either
+	void wait_idle();
 	bool resize();
 	void destroy_sampled_images();
 	// as large as the window; the GPU must not use the old ones anymore

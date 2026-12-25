@@ -92,6 +92,7 @@ public:
 	const std::string& get_match_name() const { return match.name; }
 	// for a player who leaves; not after the end, nor games with others
 	bool is_worth_saving() const;
+	uint64_t get_tick_count() const { return game.get_world().get_tick_count(); }
 	sim::Replay get_replay() const { return game.get_replay(); }
 	// the player wants to continue this one instead, once
 	std::optional<std::filesystem::path> take_saved_game() { return std::exchange(chosen_game, std::nullopt); }

@@ -17,6 +17,8 @@ add_executable(engine
 	civilizations.cpp
 	civilizations.hpp
 	console.cpp
+	crash_report.cpp
+	crash_report.hpp
 	console.hpp
 	display.cpp
 	display.hpp
@@ -136,6 +138,7 @@ if (WIN32)
 	set_target_properties(engine PROPERTIES WIN32_EXECUTABLE ON)
 	if (MSVC)
 		target_link_options(engine PRIVATE /ENTRY:mainCRTStartup)
+		target_link_libraries(engine PRIVATE dbghelp)
 	endif()
 endif()
 if (MSVC)

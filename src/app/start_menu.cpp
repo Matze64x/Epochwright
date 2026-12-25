@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "app/crash_report.hpp"
 #include "app/product.hpp"
 
 namespace app
@@ -24,7 +25,7 @@ void draw_card(ImVec2 position, ImVec2 end, bool is_hovered)
 }
 } // namespace
 
-StartMenu::StartMenu(const UiFonts& fonts, OptionsWindow& options, Updates* updates, Installations installations, std::string message) : fonts(fonts), options(options), updates(updates), installations(std::move(installations)), message(std::move(message))
+StartMenu::StartMenu(const UiFonts& fonts, OptionsWindow& options, Updates* updates, Installations installations, std::string message, std::optional<std::filesystem::path> crash_report) : fonts(fonts), options(options), updates(updates), installations(std::move(installations)), message(std::move(message)), crash_report(std::move(crash_report))
 {}
 
 void StartMenu::handle_input(const vkte::EventHandler& event_handler, float)
@@ -130,6 +131,13 @@ void StartMenu::draw_overlay()
 	draw_game(Game::Second, "Empire Earth II", "In development: skirmishes and campaigns", installations.second, width);
 	draw_game(Game::Third, "Empire Earth III", "In development: skirmishes", installations.third, width);
 	if (updates) draw_updates();
+	if (crash_report)
+	{
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextColored(ImVec4(1.0f, 0.59f, 0.47f, 1.0f), "The program crashed the last time. A report helps to find the cause.");
+		ImGui::SameLine(0.0f, 20.0f * scale);
+		if (ImGui::Button("Show the report")) open_directory(*crash_report);
+	}
 	if (!message.empty())
 	{
 		ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 150, 120, 255));

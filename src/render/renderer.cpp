@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstddef>
+#include <format>
 #include <fstream>
 #include <stdexcept>
 
@@ -35,6 +36,7 @@ vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 	engine_settings.features.swapchain = true;
 	engine_settings.features.khronos_validation = settings.validation;
 	engine_settings.features.synchronization_validation = settings.validation;
+	engine_settings.features.device_features.fault_diagnostics = true;
 	engine_settings.features.device_selection.mode = vkte::DeviceSelection::Mode::Automatic;
 	engine_settings.features.device_selection.preferred_name = settings.gpu_name;
 	return engine_settings;
@@ -60,11 +62,13 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 	frame_settings.depth_format = engine.get_swapchain().get_depth_format();
 	engine.construct_components(frame_settings);
 	outline_renderer.resize(engine.get_memory_manager(), engine.get_swapchain().get_extent());
+	markers.construct(engine);
 }
 
 Renderer::~Renderer()
 {
-	engine.wait_idle();
+	wait_idle();
+	markers.destruct(engine);
 	destroy_sampled_images();
 	clear_ui_textures();
 	engine.destruct_components();
@@ -100,7 +104,7 @@ uint64_t Renderer::add_ui_texture(const formats::PixelImage& image)
 
 void Renderer::clear_ui_textures()
 {
-	engine.wait_idle();
+	wait_idle();
 	for (const uint64_t id : ui_texture_ids) ImGui_ImplVulkan_RemoveTexture(VkDescriptorSet(id));
 	for (const vkte::ImageHandle& texture : ui_textures) engine.get_memory_manager().destroy(texture);
 	ui_texture_ids.clear();
@@ -122,7 +126,45 @@ void Renderer::update_terrain(const formats::TerrainMap& map)
 	terrain_renderer.update_heights(engine.get_memory_manager(), map);
 }
 
+void Renderer::wait_idle()
+{
+	try
+	{
+		engine.wait_idle();
+	}
+	catch (const vk::DeviceLostError&)
+	{
+		// the next frame tells
+	}
+}
+
+std::string Renderer::describe_graphics()
+{
+	const vk::PhysicalDeviceProperties properties = engine.get_physical_device_properties();
+	const vk::Extent2D extent = engine.get_swapchain().get_extent();
+	return std::format("GPU: {}, vendor 0x{:04x}, device 0x{:04x}, driver 0x{:08x}, Vulkan {}.{}.{}\nPicture: {} x {}, {} samples, shadows {}\n", properties.deviceName.data(), properties.vendorID, properties.deviceID, properties.driverVersion, VK_API_VERSION_MAJOR(properties.apiVersion), VK_API_VERSION_MINOR(properties.apiVersion), VK_API_VERSION_PATCH(properties.apiVersion), extent.width, extent.height, uint32_t(sample_count), has_shadows ? "on" : "off");
+}
+
+std::string Renderer::describe_loss()
+{
+	const std::string fault = engine.describe_device_fault();
+	return "Driver: " + (fault.empty() ? "tells nothing\n" : fault) + markers.describe(engine) + workload;
+}
+
 bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui, bool show_debug_window)
+{
+	workload = std::format("Latest frame: {} models, {} particles, {} cells with brightness, {} with roads\n", view.model.instances.size(), view.particles.size(), view.terrain.brightness.size(), view.terrain.roads.size());
+	try
+	{
+		return draw(view, draw_ui, show_debug_window);
+	}
+	catch (const vk::DeviceLostError&)
+	{
+		throw GraphicsLost(describe_loss());
+	}
+}
+
+bool Renderer::draw(const View& view, const std::function<void()>& draw_ui, bool show_debug_window)
 {
 	if (resize_requested && !resize()) return false;
 
@@ -131,6 +173,7 @@ bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui
 	particle_renderer.reserve(engine.get_memory_manager(), engine.get_current_frame(), view.particles.size());
 	terrain_renderer.reserve_brightness(engine.get_memory_manager(), engine.get_current_frame(), std::max(view.terrain.brightness.size(), view.terrain.roads.size()) + view.terrain.roads.size());
 	engine.begin_frame();
+	markers.begin_frame(engine);
 	const std::optional<uint32_t> image_idx = acquire_image(frame);
 	if (!image_idx)
 	{
@@ -285,12 +328,14 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	const vkte::BufferHandle shadow_buffer = shadow_map.get_buffer(engine);
 	if (view.has_shadows && has_shadows)
 	{
+		markers.mark(engine, cb, FrameStep::Shadows);
 		shadow_map.begin(memory_manager, cb);
 		model_renderer.draw_shadows(engine, memory_manager, cb, view.model, shadow_map.get_view_projection(), shadow_buffer);
 		shadow_map.end(memory_manager, cb);
 	}
 
 	const std::optional<TileGrid>& hidden_tiles = model_renderer.get_hidden_tiles();
+	if (hidden_tiles) markers.mark(engine, cb, FrameStep::OutlineMask);
 	if (hidden_tiles) outline_renderer.draw_mask(memory_manager, cb, [&] { model_renderer.draw_buildings(engine, memory_manager, cb, view.model); }, [&] { model_renderer.draw_unit_mask(engine, memory_manager, cb, view.model); });
 
 	vkte::perform_image_layout_transition(cb, vkte::ImageTransitionDescription{
@@ -362,9 +407,13 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 	// flipped, so that the second clip space coordinate points up
 	cb.setViewportWithCount(vk::Viewport(0.0f, float(resolution.height), float(resolution.width), -float(resolution.height), 0.0f, 1.0f));
 	cb.setScissorWithCount(vk::Rect2D(vk::Offset2D(0, 0), resolution));
+	markers.mark(engine, cb, FrameStep::Models);
 	model_renderer.draw(engine, memory_manager, cb, view.model, shadow_buffer, sample_count);
+	markers.mark(engine, cb, FrameStep::Terrain);
 	terrain_renderer.draw(engine, memory_manager, cb, view.terrain, shadow_buffer, sample_count);
+	markers.mark(engine, cb, FrameStep::Submerged);
 	model_renderer.draw_submerged(engine, memory_manager, cb, view.model, shadow_buffer, sample_count);
+	markers.mark(engine, cb, FrameStep::Particles);
 	particle_renderer.draw(engine, memory_manager, cb, view.model.view_projection, view.particles, sample_count);
 	if (has_samples)
 	{
@@ -387,6 +436,7 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 		depth_attachment.imageView = swapchain.get_depth_view();
 		cb.beginRendering(rendering_info);
 	}
+	markers.mark(engine, cb, FrameStep::Interface);
 	if (hidden_tiles) outline_renderer.draw(engine, cb, *hidden_tiles);
 	// ImGui skips windows that are fully transparent, along with their input
 	ImGui::GetStyle().Alpha = show_debug_window ? 1.0f : 0.0f;
@@ -424,6 +474,7 @@ void Renderer::record(vk::CommandBuffer cb, uint32_t image_idx, const View& view
 		to_present.src_access = vk::AccessFlagBits2::eNone;
 	}
 	vkte::perform_image_layout_transition(cb, to_present);
+	markers.mark(engine, cb, FrameStep::End);
 }
 
 void Renderer::present(uint32_t image_idx)

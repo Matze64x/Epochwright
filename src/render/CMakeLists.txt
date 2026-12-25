@@ -1,4 +1,6 @@
 add_library(render STATIC
+	frame_markers.cpp
+	frame_markers.hpp
 	model_renderer.cpp
 	model_renderer.hpp
 	multisampling.hpp

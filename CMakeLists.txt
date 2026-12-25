@@ -61,6 +61,9 @@ if (MSVC)
 	target_compile_options(engine_options INTERFACE /W4 /permissive- /utf-8)
 	# relinking incrementally after a library changed often fails with LNK1235
 	target_link_options(engine_options INTERFACE /INCREMENTAL:NO)
+	# The names of functions for crash reports, in a file of their own that isn't part of the packages. ccache can't work with /Zi.
+	target_compile_options(engine_options INTERFACE $<$<CONFIG:Release>:/Z7>)
+	target_link_options(engine_options INTERFACE $<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF> $<$<CONFIG:Release>:/PDBALTPATH:%_PDB%>)
 else()
 	target_compile_options(engine_options INTERFACE -Wall -Wextra -Wpedantic -Wconversion)
 	# constructor parameters may be named like the members they initialize, which only GCC would warn about

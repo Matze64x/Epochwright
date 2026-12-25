@@ -37,6 +37,7 @@ const char* const usage =
 	"  --validation         enable the Vulkan validation layer\n"
 	"  --frames <count>     quit after <count> frames\n"
 	"  --screenshot <file>  write the last frame as a PPM image; needs --frames\n"
+	"  --crash <kind>       crash after a second, to try out the report: error, graphics, memory or abort\n"
 	"  --help               show this text\n";
 
 namespace
@@ -65,7 +66,7 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 		else if (name == "--choose-game") options.chooses_game = true;
 		else if (name == "--host") options.hosts = true;
 		else if (name == "--local") options.is_local = true;
-		else if (name == "--game" || name == "--second-game" || name == "--third-game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--continue" || name == "--check-replay" || name == "--gpu" || name == "--join" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot")
+		else if (name == "--game" || name == "--second-game" || name == "--third-game" || name == "--model" || name == "--map" || name == "--distance" || name == "--look-at" || name == "--record" || name == "--replay" || name == "--continue" || name == "--check-replay" || name == "--gpu" || name == "--join" || name == "--user-data" || name == "--update-url" || name == "--window" || name == "--input" || name == "--simulate" || name == "--speed" || name == "--frames" || name == "--screenshot" || name == "--crash")
 		{
 			if (++i == arguments.size()) return std::unexpected(std::string(name) + " needs a value");
 			const std::string_view value = arguments[i];
@@ -84,6 +85,13 @@ std::expected<Options, std::string> parse_options(std::span<const char* const> a
 			else if (name == "--user-data") options.user_directory = value;
 			else if (name == "--update-url") options.update_url = value;
 			else if (name == "--screenshot") options.screenshot_path = value;
+			else if (name == "--crash")
+			{
+				constexpr std::array<std::string_view, 4> kinds{"error", "graphics", "memory", "abort"};
+				const auto kind = std::ranges::find(kinds, value);
+				if (kind == kinds.end()) return std::unexpected("--crash needs error, graphics, memory or abort, not \"" + std::string(value) + "\"");
+				options.crash_kind = Options::CrashKind(kind - kinds.begin());
+			}
 			else if (name == "--distance")
 			{
 				options.map_distance = parse_float(value);

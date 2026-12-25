@@ -1,6 +1,7 @@
 #include "app/hud.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -391,6 +392,7 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	list->AddImageQuad(map_image.texture, ImVec2(position.x, end.y), end, ImVec2(end.x, position.y), position, to_uv({0.0f, 0.0f}), to_uv({1.0f, 0.0f}), to_uv({1.0f, 1.0f}), to_uv({0.0f, 1.0f}));
 	if (state.world.has_territories()) draw_territories(list, state, position, size);
 	if (state.fog.is_enabled()) draw_fog(list, state, position, size);
+	const std::optional<sim::Resource> resource = draw_resources(list, state, position, size);
 	const float dot = std::max(size.y / map_extent.y * 0.8f, 1.5f);
 	for (sim::EntityId id = 0; id < state.world.get_entities().size(); id++)
 	{
@@ -406,6 +408,21 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 		const float part = state.seconds - std::floor(state.seconds);
 		list->AddCircle(to_screen(mark), (4.0f + 14.0f * part) * Ui::get_scale(), IM_COL32(255, 230, 90, int(255.0f * (1.0f - part))), 0, 2.5f * Ui::get_scale());
 	}
+	for (const glm::vec2 attack : state.attacks)
+	{
+		const float scale = Ui::get_scale();
+		const float part = state.seconds - std::floor(state.seconds);
+		const float radius = 7.0f * scale;
+		// all of it stays on the map
+		ImVec2 center = to_screen(attack);
+		center = ImVec2(std::clamp(center.x, position.x + radius, end.x - radius), std::clamp(center.y, position.y + radius, end.y - radius));
+		list->AddCircle(center, radius + 12.0f * part * scale, IM_COL32(255, 60, 40, int(255.0f * (1.0f - part))), 0, 2.5f * scale);
+		list->AddCircleFilled(center, radius, IM_COL32(200, 20, 15, 255));
+		list->AddCircle(center, radius, IM_COL32(255, 255, 255, 255), 0, 1.5f * scale);
+		// an exclamation mark
+		list->AddRectFilled(ImVec2(center.x - scale, center.y - 4.5f * scale), ImVec2(center.x + scale, center.y + 1.0f * scale), IM_COL32(255, 255, 255, 255));
+		list->AddRectFilled(ImVec2(center.x - scale, center.y + 2.5f * scale), ImVec2(center.x + scale, center.y + 4.5f * scale), IM_COL32(255, 255, 255, 255));
+	}
 	std::array<ImVec2, 4> corners;
 	for (std::size_t i = 0; i < corners.size(); i++) corners[i] = to_screen(state.visible_ground[i]);
 	list->AddPolyline(corners.data(), int(corners.size()), IM_COL32(255, 255, 255, 230), ImDrawFlags_Closed, 1.5f);
@@ -417,6 +434,62 @@ void Hud::draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& ac
 	const glm::vec2 cell = from_map(glm::clamp(glm::vec2((mouse.x - position.x) / size.x, (end.y - mouse.y) / size.y), 0.0f, 1.0f));
 	if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) actions.camera_target = cell;
 	if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) actions.order_target = cell;
+	if (ImGui::IsItemHovered() && !ImGui::IsItemActive() && resource)
+	{
+		std::string name = resource_names[std::size_t(*resource)];
+		name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
+		ImGui::SetTooltip("%s", name.c_str());
+	}
+}
+
+// Forests as areas, and everything else as diamonds, as squares are units and buildings.
+std::optional<sim::Resource> Hud::draw_resources(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const
+{
+	constexpr std::array<ImU32, sim::resource_count> colors{IM_COL32(255, 120, 170, 255), IM_COL32(20, 85, 25, 255), IM_COL32(215, 215, 210, 255), IM_COL32(255, 205, 30, 255), IM_COL32(205, 105, 45, 255), IM_COL32(150, 190, 205, 255), IM_COL32(245, 245, 170, 255), IM_COL32(45, 40, 60, 255), IM_COL32(130, 255, 60, 255)};
+	const auto to_screen = [&](glm::vec2 cell)
+	{
+		const glm::vec2 part = to_map(cell);
+		return ImVec2(position.x + part.x * size.x, position.y + (1.0f - part.y) * size.y);
+	};
+	std::vector<bool> forests(std::size_t(map_size) * map_size);
+	std::vector<std::pair<ImVec2, sim::Resource>> places;
+	const std::span<const sim::Entity> entities = state.world.get_entities();
+	for (sim::EntityId id = 0; id < entities.size(); id++)
+	{
+		const sim::Entity& entity = entities[id];
+		if (entity.player != 0 || !entity.is_on_map() || !state.fog.is_visible(id)) continue;
+		const std::optional<sim::Resource> resource = state.world.get_type(entity).resource;
+		if (!resource || rules.rules.is_unused[std::size_t(*resource)]) continue;
+		const glm::vec2 cell = to_vec2(entity.position);
+		if (*resource != sim::Resource::Wood) places.emplace_back(to_screen(cell), *resource);
+		else if (cell.x >= 0.0f && cell.y >= 0.0f && uint32_t(cell.x) < map_size && uint32_t(cell.y) < map_size) forests[std::size_t(cell.y) * map_size + std::size_t(cell.x)] = true;
+	}
+	const ImVec2 mouse = ImGui::GetIO().MousePos;
+	std::optional<sim::Resource> hovered;
+	const ImDrawListFlags flags = list->Flags;
+	list->PushClipRect(position, ImVec2(position.x + size.x, position.y + size.y), true);
+	// smooth edges would show as lines between the strips
+	list->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+	for (uint32_t y = 0; y < map_size; y++)
+	{
+		for (uint32_t x = 0; x < map_size; x++)
+		{
+			const uint32_t start = x;
+			while (x < map_size && forests[std::size_t(y) * map_size + x]) x++;
+			if (x > start) list->AddQuadFilled(to_screen({start, y}), to_screen({x, y}), to_screen({x, y + 1}), to_screen({start, y + 1}), colors[std::size_t(sim::Resource::Wood)]);
+		}
+	}
+	list->Flags = flags;
+	const float radius = 3.5f * Ui::get_scale();
+	for (const auto& [center, resource] : places)
+	{
+		const auto add_diamond = [&](float r, ImU32 color) { list->AddQuadFilled(ImVec2(center.x, center.y - r), ImVec2(center.x + r, center.y), ImVec2(center.x, center.y + r), ImVec2(center.x - r, center.y), color); };
+		add_diamond(radius + 1.5f * Ui::get_scale(), IM_COL32(0, 0, 0, 200));
+		add_diamond(radius, colors[std::size_t(resource)]);
+		if (std::abs(mouse.x - center.x) + std::abs(mouse.y - center.y) <= 2.0f * radius) hovered = resource;
+	}
+	list->PopClipRect();
+	return hovered;
 }
 
 // In the color of their owners, whom everybody knows.

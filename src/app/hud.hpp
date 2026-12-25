@@ -56,6 +56,8 @@ public:
 		const std::map<sim::EntityId, std::string>* names = nullptr;
 		// places that are to be noticed on the small map, in cells
 		std::span<const glm::vec2> marks{};
+		// where the player is under attack, in cells
+		std::span<const glm::vec2> attacks{};
 		float seconds = 0.0f;
 		// of the keys from 0
 		std::span<const std::vector<sim::EntityId>> groups{};
@@ -137,6 +139,8 @@ private:
 	bool draw_text_button(const char* label, ImVec2 position, const char* description);
 	void draw_map(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	void draw_territories(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
+	// returns the one at the mouse
+	std::optional<sim::Resource> draw_resources(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_fog(ImDrawList* list, const State& state, ImVec2 position, ImVec2 size) const;
 	void draw_selection(const State& state, ImVec2 position, ImVec2 size, Actions& actions);
 	// behavior and orders in the first row, and improvements in the last one

@@ -2581,7 +2581,9 @@ void GameView::draw_overlay()
 	{
 		for (const MissionScreen::Flare& flare : mission->get_flares()) marks.push_back(flare.position);
 	}
-	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations, .colors = match.colors, .names = mission ? &mission->get_names() : nullptr, .marks = marks, .seconds = elapsed_seconds, .groups = groups, .formation = formation, .target_order = target_order, .ignores_keys = is_menu_open || is_watching() || building_tech.has_value() || is_choosing_ability_target};
+	std::vector<glm::vec2> attacks;
+	for (const GameSounds::Attack& attack : sounds.get_attacks()) attacks.push_back(attack.position);
+	Hud::State state{.world = get_world(), .fog = fog, .player = get_player(), .selection = selection, .visible_ground = {}, .speed = speed, .is_paused = is_paused, .civilizations = match.civilizations, .colors = match.colors, .names = mission ? &mission->get_names() : nullptr, .marks = marks, .attacks = attacks, .seconds = elapsed_seconds, .groups = groups, .formation = formation, .target_order = target_order, .ignores_keys = is_menu_open || is_watching() || building_tech.has_value() || is_choosing_ability_target};
 	const std::array<glm::vec2, 4> corners{glm::vec2(0.0f, 0.0f), glm::vec2(size.x, 0.0f), size, glm::vec2(0.0f, size.y)};
 	for (std::size_t i = 0; i < corners.size(); i++) state.visible_ground[i] = find_ground(corners[i]).value_or(glm::vec2(0.0f));
 	Hud::Actions actions = hud.draw(state);

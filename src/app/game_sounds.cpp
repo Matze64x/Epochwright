@@ -20,6 +20,9 @@ constexpr std::string_view second_fanfare = "ui_techtree_advanceEpoch";
 constexpr std::string_view second_alarm = "feedback_under_attack";
 
 constexpr uint64_t ticks_between_work_sounds = 24;
+// how long an attack is shown after the last hit, and how far away another one counts as a new one, in cells
+constexpr uint64_t ticks_of_attack = 8 * sim::ticks_per_second;
+constexpr float attack_radius = 12.0f;
 constexpr uint64_t ticks_between_alarms = 30 * sim::ticks_per_second;
 // what is this many times as far away as the camera can't be heard
 constexpr float hearing_range = 1.3f;
@@ -55,11 +58,20 @@ void GameSounds::remember(const sim::World& world)
 	for (const sim::Entity& entity : world.get_entities()) known.push_back({.hit_points = entity.hit_points, .ticks_until_attack = entity.ticks_until_attack, .is_alive = entity.is_on_map()});
 }
 
+void GameSounds::add_attack(glm::vec2 position, uint64_t tick)
+{
+	const auto known_attack = std::ranges::find_if(attacks, [&](const Attack& attack) { return glm::distance(attack.position, position) < attack_radius; });
+	if (known_attack == attacks.end()) attacks.push_back({.position = position, .last_tick = tick});
+	else known_attack->last_tick = tick;
+}
+
 void GameSounds::update(const sim::World& world, const Listener& listener, const std::vector<bool>& visible_entities)
 {
 	const std::span<const sim::Entity> entities = world.get_entities();
 	bool is_attacked = false;
 	fighting *= fighting_kept_per_tick;
+	std::erase_if(attacks, [&](const Attack& attack) { return world.get_tick_count() > attack.last_tick + ticks_of_attack; });
+	if (known_player != listener.player) attacks.clear();
 	for (std::size_t i = 0; i < entities.size(); i++)
 	{
 		const sim::Entity& entity = entities[i];
@@ -76,6 +88,7 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 		{
 			is_attacked = entity.is_alive || is_attacked;
 			fighting += 1.0f;
+			add_attack({to_float(entity.position.x), to_float(entity.position.y)}, world.get_tick_count());
 		}
 		if (is_own && entity.ticks_until_attack > known[i].ticks_until_attack) fighting += 1.0f;
 		if (!visible_entities[i]) continue;
@@ -138,6 +151,7 @@ void GameSounds::update(const sim::World& world, const Listener& listener, const
 void GameSounds::skip_to(const sim::World& world)
 {
 	remember(world);
+	attacks.clear();
 	next_alarm_tick = world.get_tick_count();
 	known_player.reset();
 }

@@ -189,6 +189,8 @@ struct Entity
 	// in Rules::techs, the first one is being worked on
 	std::vector<uint32_t> queue;
 	uint32_t queue_ticks = 0;
+	// how many it needs, 0 before its first tick; if that changes on the way, what is done stays the same part of it
+	uint32_t total_queue_ticks = 0;
 	std::optional<Vec2> rally_point;
 	std::optional<EntityId> rally_target;
 

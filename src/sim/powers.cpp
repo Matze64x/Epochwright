@@ -186,7 +186,7 @@ void World::use_power(EntityId id, uint32_t index, Vec2 target)
 			Entity& entity = entities[other];
 			if (!entity.is_alive || entity.player != player || entity.queue.empty() || get_length(entity.position - place) > power.radius + Fixed::from_ratio(get_type(entity).size, 2)) continue;
 			const Tech& tech = rules.techs[entity.queue[0]];
-			if (tech.type) entity.queue_ticks = std::max(entity.queue_ticks, get_ticks(player, tech, entity.type));
+			if (tech.type) entity.queue_ticks = entity.total_queue_ticks = get_ticks(player, tech, entity.type);
 		}
 		break;
 	case Power::Kind::Sabotage:

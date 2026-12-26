@@ -693,7 +693,7 @@ void Hud::draw_selection(const State& state, ImVec2 position, ImVec2 size, Actio
 		if (draw_icon_button(std::format("queue{}", i).c_str(), find_icon(entity.queue[i], get_epoch(state, entity)), get_tech_name(entity.queue[i]) + (is_upgrade(entity.queue[i]) ? " (upgrade)" : "") + "\nClick to cancel it", queue_icon, true) && entity.player == state.player) actions.commands.push_back(sim::CancelCommand{.player = state.player, .building = state.selection[0], .index = uint32_t(i), .tech = entity.queue[i]});
 		if (is_upgrade(entity.queue[i])) draw_upgrade_arrow(ImVec2(position.x + float(i) * (queue_icon + 5.0f * scale), queue_y), queue_icon);
 	}
-	draw_bar(list, ImVec2(position.x, queue_y + queue_icon + 6.0f * scale), ImVec2(size.x * 0.7f, 10.0f * scale), float(entity.queue_ticks) / float(std::max(state.world.get_ticks(entity.player, rules.rules.techs[entity.queue[0]], entity.type), 1u)), IM_COL32(230, 180, 60, 255));
+	draw_bar(list, ImVec2(position.x, queue_y + queue_icon + 6.0f * scale), ImVec2(size.x * 0.7f, 10.0f * scale), float(entity.queue_ticks) / float(std::max(entity.total_queue_ticks, 1u)), IM_COL32(230, 180, 60, 255));
 }
 
 void Hud::draw_commands(const State& state, ImVec2 position, ImVec2 size, Actions& actions)

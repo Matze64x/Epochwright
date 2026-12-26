@@ -1138,6 +1138,7 @@ uint64_t World::get_hash() const
 		hash.add(entity.queue.size());
 		for (const uint32_t tech : entity.queue) hash.add(tech);
 		hash.add(entity.queue_ticks);
+		hash.add(entity.total_queue_ticks);
 		add_optional(entity.rally_point);
 		if (entity.rally_target) hash.add(*entity.rally_target);
 		hash.add(entity.carrier ? uint64_t(*entity.carrier) + 1 : 0);

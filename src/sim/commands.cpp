@@ -473,7 +473,7 @@ void World::execute(const AbilityCommand& command)
 			entity.ability_ticks = 180 * ticks_per_second;
 			break;
 		case Ability::Hurry:
-			entity.queue_ticks = get_ticks(command.player, rules.techs[entity.queue.front()], entity.type);
+			entity.queue_ticks = entity.total_queue_ticks = get_ticks(command.player, rules.techs[entity.queue.front()], entity.type);
 			entity.ability_ticks = 30 * ticks_per_second;
 			break;
 		case Ability::DropTroops:

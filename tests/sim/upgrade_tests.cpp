@@ -261,6 +261,33 @@ TEST_CASE("research can make something cheaper and faster to train")
 	CHECK(world.get_ticks(2, training) == 20);
 }
 
+TEST_CASE("faster training only counts from when it is known")
+{
+	sim::Setup setup = make_game(0);
+	setup.rules.research.push_back({.types = {{clubman, {.time_reduction = 50}}}});
+	setup.rules.techs.push_back({.type = std::nullopt, .costs = {}, .ticks = 1, .first_epoch = 1, .last_epoch = 9, .producers = {barracks}, .research = 0});
+	const uint32_t research = uint32_t(setup.rules.techs.size() - 1);
+	setup.rules.techs[train_clubman].ticks = 200;
+	setup.players[1].allowed_techs.insert(research);
+	const EntityId training = add_entity(setup, barracks, at(10, 10), 1);
+	const EntityId researching = add_entity(setup, barracks, at(20, 10), 1);
+	World world(setup);
+	const auto get_part = [&] { return 100 * world.get_entities()[training].queue_ticks / world.get_entities()[training].total_queue_ticks; };
+	run(world, {sim::TrainCommand{.player = 1, .building = training, .tech = train_clubman}}, 100);
+	const uint32_t before = get_part();
+	CHECK(before >= 49);
+	CHECK(before <= 50);
+	run(world, {sim::TrainCommand{.player = 1, .building = researching, .tech = research}}, 3);
+	REQUIRE(world.get_entities()[training].total_queue_ticks == 100);
+	CHECK(get_part() >= before);
+	CHECK(get_part() <= before + 4);
+	// the other half takes half as long
+	run(world, {}, 40);
+	CHECK(world.get_entities()[training].queue.size() == 1);
+	run(world, {}, 15);
+	CHECK(world.get_entities()[training].queue.empty());
+}
+
 TEST_CASE("players can have to do the research of the epoch that they start in")
 {
 	for (const bool has_to : {false, true})

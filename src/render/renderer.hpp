@@ -63,7 +63,7 @@ public:
 	Renderer(const Renderer&) = delete;
 	Renderer& operator=(const Renderer&) = delete;
 
-	// Draws and presents one frame; draw_ui adds to the debug window, which may be hidden, and can open other ones. Returns false if there was nothing to draw into, such as while the window is minimized or its size changes. Throws GraphicsLost.
+	// Draws and presents one frame; draw_ui adds to the debug window, which may be hidden, and can open other ones. Returns false if there was nothing to draw into, such as while the window is minimized or its size changes. Throws GraphicsLost, like everything that sends something to the GPU.
 	bool draw_frame(const View& view, const std::function<void()>& draw_ui, bool show_debug_window);
 	// returns what ModelInstance::model_index refers to
 	uint32_t add_model(const ModelAsset& asset);
@@ -134,6 +134,19 @@ private:
 
 	bool draw(const View& view, const std::function<void()>& draw_ui, bool show_debug_window);
 	std::string describe_loss();
+	// what is sent to the GPU between frames, which can find out as well that it is lost
+	template<class Function>
+	auto send(const Function& function)
+	{
+		try
+		{
+			return function();
+		}
+		catch (const vk::DeviceLostError&)
+		{
+			throw GraphicsLost(describe_loss());
+		}
+	}
 	// a lost device does nothing anymore either
 	void wait_idle();
 	bool resize();

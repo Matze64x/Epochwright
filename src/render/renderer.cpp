@@ -76,7 +76,7 @@ Renderer::~Renderer()
 
 uint32_t Renderer::add_model(const ModelAsset& asset)
 {
-	return model_renderer.add_model(engine.get_memory_manager(), asset);
+	return send([&] { return model_renderer.add_model(engine.get_memory_manager(), asset); });
 }
 
 void Renderer::clear_models()
@@ -86,7 +86,7 @@ void Renderer::clear_models()
 
 uint32_t Renderer::add_particle_image(const formats::PixelImage& image)
 {
-	return particle_renderer.add_image(engine.get_memory_manager(), image);
+	return send([&] { return particle_renderer.add_image(engine.get_memory_manager(), image); });
 }
 
 void Renderer::clear_particle_images()
@@ -96,7 +96,7 @@ void Renderer::clear_particle_images()
 
 uint64_t Renderer::add_ui_texture(const formats::PixelImage& image)
 {
-	ui_textures.push_back(add_texture(engine.get_memory_manager(), "ui texture", image));
+	ui_textures.push_back(send([&] { return add_texture(engine.get_memory_manager(), "ui texture", image); }));
 	const vkte::Image& texture = engine.get_memory_manager().get_image(ui_textures.back());
 	ui_texture_ids.push_back(uint64_t(ImGui_ImplVulkan_AddTexture(texture.get_sampler(), texture.get_view(), VkImageLayout(texture.get_layout()))));
 	return ui_texture_ids.back();
@@ -113,7 +113,7 @@ void Renderer::clear_ui_textures()
 
 void Renderer::set_terrain(const TerrainAsset& asset)
 {
-	terrain_renderer.set_terrain(engine.get_memory_manager(), asset);
+	send([&] { terrain_renderer.set_terrain(engine.get_memory_manager(), asset); });
 }
 
 void Renderer::remove_terrain()
@@ -123,7 +123,7 @@ void Renderer::remove_terrain()
 
 void Renderer::update_terrain(const formats::TerrainMap& map)
 {
-	terrain_renderer.update_heights(engine.get_memory_manager(), map);
+	send([&] { terrain_renderer.update_heights(engine.get_memory_manager(), map); });
 }
 
 void Renderer::wait_idle()
@@ -209,7 +209,7 @@ bool Renderer::draw(const View& view, const std::function<void()>& draw_ui, bool
 void Renderer::set_shadow_resolution(uint32_t resolution)
 {
 	has_shadows = resolution > 0;
-	if (has_shadows) shadow_map.set_resolution(engine.get_memory_manager(), resolution);
+	if (has_shadows) send([&] { shadow_map.set_resolution(engine.get_memory_manager(), resolution); });
 }
 
 uint32_t Renderer::get_max_sample_count() const

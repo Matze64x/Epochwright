@@ -297,13 +297,26 @@ std::unique_ptr<render::Renderer> make_renderer(const app::Options& options, con
 	}
 }
 
+// what goes on in a new window after the graphics were lost
+struct Session
+{
+	std::optional<app::InputScript> input_script;
+	bool show_debug_ui = false;
+	uint32_t drawn_frames = 0;
+	uint32_t next_test_crash = 60;
+	// when the graphics were lost, and what the player is told if they don't come back
+	std::vector<std::chrono::steady_clock::time_point> losses;
+	bool has_lost_graphics = false;
+	std::string loss_message;
+	std::optional<std::filesystem::path> loss_report;
+};
+
 // The window with what happens in every frame, whatever it shows.
 class Shell
 {
 public:
-	Shell(const app::Options& options, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys) : options(options), renderer(renderer), display(display), keys(keys), gpu_name(renderer.get_gpu_name())
+	Shell(const app::Options& options, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, Session& session) : session(session), options(options), renderer(renderer), display(display), keys(keys), gpu_name(renderer.get_gpu_name())
 	{
-		if (options.input_path) input_script.emplace(*options.input_path);
 		SDL_AddEventWatch(&Shell::watch, this);
 	}
 	~Shell() { SDL_RemoveEventWatch(&Shell::watch, this); }
@@ -315,7 +328,7 @@ public:
 	{
 		event_handler.begin_frame();
 		keys.begin_frame();
-		if (input_script) input_script->play(drawn_frames, [&](const std::string& path) { renderer.request_screenshot(path); });
+		if (session.input_script) session.input_script->play(session.drawn_frames, [&](const std::string& path) { renderer.request_screenshot(path); });
 		SDL_Event event;
 		// some events only return when the player lets go of the window
 		polling_viewer = &viewer;
@@ -330,14 +343,18 @@ public:
 			if (!keys.dispatch_event(event)) event_handler.dispatch_event(event);
 		}
 		if (keys.was_pressed(app::KeyAction::Fullscreen)) display.toggle_fullscreen();
-		if (keys.was_pressed(app::KeyAction::DebugWindow)) show_debug_ui = !show_debug_ui;
+		if (keys.was_pressed(app::KeyAction::DebugWindow)) session.show_debug_ui = !session.show_debug_ui;
 		const std::chrono::steady_clock::time_point time = std::chrono::steady_clock::now();
 		viewer.handle_input(event_handler, std::chrono::duration<float>(time - last_time).count());
 		last_time = time;
-		if (options.crash_kind && drawn_frames == crash_frame) crash(*options.crash_kind);
+		if (options.crash_kind && session.drawn_frames == session.next_test_crash)
+		{
+			session.next_test_crash *= 2;
+			crash(*options.crash_kind);
+		}
 		if (viewer.is_done()) return true;
 
-		if (options.screenshot_path && drawn_frames + 1 == *options.frame_limit) renderer.request_screenshot(*options.screenshot_path);
+		if (options.screenshot_path && session.drawn_frames + 1 == *options.frame_limit) renderer.request_screenshot(*options.screenshot_path);
 		const auto draw_ui = [&]
 		{
 			const vk::Extent2D resolution = renderer.get_resolution();
@@ -350,14 +367,16 @@ public:
 		};
 		// it has no size to draw into
 		if (is_minimized) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		else if (renderer.draw_frame(viewer.get_view(renderer.get_resolution()), draw_ui, show_debug_ui)) drawn_frames++;
+		else if (renderer.draw_frame(viewer.get_view(renderer.get_resolution()), draw_ui, session.show_debug_ui)) session.drawn_frames++;
 		// nothing paces the loop while there is nothing to draw into
 		else std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		return !options.frame_limit || drawn_frames < *options.frame_limit;
+		return !options.frame_limit || session.drawn_frames < *options.frame_limit;
 	}
 
 	// the time since the last frame doesn't count, such as after loading
 	void restart_time() { last_time = std::chrono::steady_clock::now(); }
+
+	Session& session;
 
 private:
 	// While the window is moved or resized, SDL only calls this, many times a second and within SDL_PollEvent().
@@ -372,7 +391,6 @@ private:
 	}
 
 	// to try out what the program does then
-	static constexpr uint32_t crash_frame = 60;
 	static void crash(app::Options::CrashKind kind)
 	{
 		using Kind = app::Options::CrashKind;
@@ -391,10 +409,7 @@ private:
 	std::string gpu_name;
 	// needs the renderer's UI, which gets the events first
 	vkte::EventHandler event_handler;
-	std::optional<app::InputScript> input_script;
-	bool show_debug_ui = false;
 	bool is_minimized = false;
-	uint32_t drawn_frames = 0;
 	std::chrono::steady_clock::time_point last_time = std::chrono::steady_clock::now();
 };
 
@@ -409,12 +424,78 @@ private:
 	std::optional<std::filesystem::path> report;
 };
 
+// everything that is lost when the driver gives up on the GPU
+struct Graphics
+{
+	std::unique_ptr<render::Renderer> renderer;
+	app::Display display;
+	Shell shell;
+	app::UiFonts fonts;
+
+	Graphics(const app::Options& options, std::unique_ptr<render::Renderer> new_renderer, const app::GraphicsSettings& settings, app::KeyBindings& keys, Session& session, std::optional<SDL_Point> position = std::nullopt) : renderer(std::move(new_renderer)), display(*renderer, settings, position), shell(options, *renderer, display, keys, session), fonts(app::UiFonts::load())
+	{
+		app::set_crash_context("Graphics", "\n" + renderer->describe_graphics());
+		spdlog::info("{}", renderer->describe_graphics());
+	}
+};
+
+// Replaces what was lost. The driver may need a moment until it works again, in which the others in a game hear that this one is still there.
+void restart_graphics(const app::Options& options, std::unique_ptr<Graphics>& graphics, app::KeyBindings& keys, Session& session, app::NetGame* net_game)
+{
+	constexpr int max_attempts = 10;
+	const app::GraphicsSettings settings = graphics->display.get_settings();
+	const SDL_Point position = graphics->display.get_position();
+	graphics.reset();
+	for (int attempt = 1; attempt <= max_attempts; attempt++)
+	{
+		if (net_game) net_game->update();
+		try
+		{
+			graphics = std::make_unique<Graphics>(options, make_renderer(options, settings), settings, keys, session, position);
+			spdlog::info("The graphics work again");
+			return;
+		}
+		catch (const std::exception& e)
+		{
+			spdlog::error("Attempt {}: {}", attempt, e.what());
+			// also the window that is left of it
+			SDL_Quit();
+		}
+		for (int i = 0; i < 20; i++)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			if (net_game) net_game->update();
+		}
+	}
+	throw Crash(session.loss_message, session.loss_report);
+}
+
+enum class FrameResult
+{
+	Shown,
+	// the program should end
+	Ended,
+	// they have to be started again
+	LostGraphics
+};
+
+// Something is wrong if it happens again and again, so the program gives up then.
+bool can_restart_graphics(Session& session)
+{
+	constexpr std::size_t max_losses = 3;
+	constexpr std::chrono::minutes window(5);
+	const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+	std::erase_if(session.losses, [&](std::chrono::steady_clock::time_point time) { return now - time > window; });
+	session.losses.push_back(now);
+	return session.losses.size() <= max_losses;
+}
+
 // Shell::show(), but an error leaves a report and the game that is played, if any
-bool show_frame(const app::Options& options, Shell& shell, app::Viewer& viewer, const app::GameView* game)
+FrameResult show_frame(const app::Options& options, Shell& shell, app::Viewer& viewer, const app::GameView* game)
 {
 	try
 	{
-		return shell.show(viewer);
+		return shell.show(viewer) ? FrameResult::Shown : FrameResult::Ended;
 	}
 	catch (const std::exception& e)
 	{
@@ -432,6 +513,12 @@ bool show_frame(const app::Options& options, Shell& shell, app::Viewer& viewer, 
 		}
 		const std::optional<std::filesystem::path> report = app::write_crash_report(e, details, replay ? &*replay : nullptr);
 		if (report) message += "\n\nA report that helps to find the cause is in " + report->string();
+		if (loss && can_restart_graphics(shell.session))
+		{
+			shell.session.loss_message = message;
+			shell.session.loss_report = report;
+			return FrameResult::LostGraphics;
+		}
 		throw Crash(message, report);
 	}
 }
@@ -446,6 +533,8 @@ struct Continuation
 	std::optional<std::filesystem::path> saved_game;
 	// the name of its match
 	std::optional<std::string> mission;
+	// what was played when the graphics were lost
+	std::optional<app::GameView::Interrupted> interrupted;
 	// what went wrong
 	std::string message;
 };
@@ -454,6 +543,8 @@ struct PlayResult
 {
 	bool wants_start_menu = false;
 	std::optional<Continuation> continuation;
+	// the continuation is for the same game with new ones
+	bool has_lost_graphics = false;
 };
 
 // none after the last one
@@ -487,8 +578,12 @@ void take_settings(app::Settings& settings, const app::Options& options, const a
 }
 
 // the menu and the games that are started from it, or what the options tell
-PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, render::Renderer& renderer, app::Display& display, app::KeyBindings& keys, app::Preferences& preferences, const app::UiFonts& fonts, Shell& shell, const app::Updates* updates, std::unique_ptr<app::NetGame>& net_game, bool is_first, const Continuation& continuation)
+PlayResult play(const app::Options& options, const app::GameData& data, const app::GameRules& rules, Graphics& graphics, app::KeyBindings& keys, app::Preferences& preferences, const app::Updates* updates, std::unique_ptr<app::NetGame>& net_game, bool is_first, Continuation continuation)
 {
+	render::Renderer& renderer = *graphics.renderer;
+	app::Display& display = graphics.display;
+	Shell& shell = graphics.shell;
+	const app::UiFonts& fonts = graphics.fonts;
 	app::Ui ui(data, renderer, fonts, keys);
 	// before the settings are read, which are saved again at the end
 	get_player_key(options);
@@ -559,7 +654,19 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		viewer = std::move(new_menu);
 	};
 	const bool starts_with_menu = (options.map_name.empty() || options.hosts) && options.model_name.empty();
-	if (!options.map_name.empty() && !options.hosts)
+	if (continuation.interrupted)
+	{
+		app::GameView::Interrupted& interrupted = *continuation.interrupted;
+		const std::string match_name = interrupted.match ? interrupted.match->name : interrupted.start.saved_game->map_name;
+		const app::GameRules& match_rules = get_rules(match_name);
+		app::Match match = interrupted.match ? *std::move(interrupted.match) : app::make_match(data, match_rules, match_name);
+		interrupted.start.campaign_files = find_files(match_name);
+		std::unique_ptr<app::GameView> game = std::make_unique<app::GameView>(renderer, ui, options_window, sound_player, music_box, match_rules, std::move(match), std::move(interrupted.start), std::move(interrupted.kept));
+		game->tell("The graphics driver had stopped working, so the graphics were started again");
+		game_view = game.get();
+		viewer = std::move(game);
+	}
+	else if (!options.map_name.empty() && !options.hosts)
 	{
 		const app::GameRules& match_rules = get_rules(options.map_name);
 		app::Match match = app::make_match(data, match_rules, options.map_name);
@@ -593,8 +700,17 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 	};
 	std::string saved_address = settings.host_address;
 	PlayResult result;
-	while (show_frame(options, shell, *viewer, game_view))
+	while (true)
 	{
+		const FrameResult frame = show_frame(options, shell, *viewer, game_view);
+		if (frame == FrameResult::Ended) break;
+		if (frame == FrameResult::LostGraphics)
+		{
+			result.has_lost_graphics = true;
+			result.continuation = Continuation{.version = data.version, .skirmish_settings = skirmish_settings, .shows_skirmish = net_game != nullptr};
+			if (game_view) result.continuation->interrupted = game_view->interrupt();
+			break;
+		}
 		if (game_view)
 		{
 			const uint64_t seconds = game_view->get_tick_count() / uint64_t(sim::ticks_per_second);
@@ -703,7 +819,7 @@ PlayResult play(const app::Options& options, const app::GameData& data, const ap
 		shell.restart_time();
 	}
 	// the window was closed, as otherwise there is a menu now
-	if (!viewer->is_done()) keep_game();
+	if (!result.has_lost_graphics && !viewer->is_done()) keep_game();
 	// a resolution that is only tried out isn't kept
 	options_window.close();
 	app::Settings new_settings = settings;
@@ -750,17 +866,33 @@ void show_second_game(const std::filesystem::path& directory, const app::Options
 }
 
 // Shows the start menu until a game is chosen that has a folder, and asks for that if needed. None to quit. The message is what went wrong before.
-std::optional<app::Game> choose_game(const app::Options& options, GameDirectories& directories, app::Display& display, app::KeyBindings& keys, app::Preferences& preferences, const app::UiFonts& fonts, Shell& shell, app::Updates* updates, std::string message, std::optional<std::filesystem::path> crash_report)
+std::optional<app::Game> choose_game(const app::Options& options, GameDirectories& directories, std::unique_ptr<Graphics>& graphics, app::KeyBindings& keys, app::Preferences& preferences, app::Updates* updates, std::string message, std::optional<std::filesystem::path> crash_report)
 {
 	std::optional<app::Game> game;
 	bool has_ended = false;
 	const std::optional<std::filesystem::path>& first_directory = directories[std::size_t(app::Game::First)];
+	const auto show_until_done = [&](app::Viewer& viewer)
+	{
+		FrameResult frame = FrameResult::Shown;
+		while (!viewer.is_done() && frame == FrameResult::Shown) frame = show_frame(options, graphics->shell, viewer, nullptr);
+		has_ended = frame == FrameResult::Ended;
+		graphics->shell.session.has_lost_graphics = frame == FrameResult::LostGraphics;
+		return frame != FrameResult::LostGraphics;
+	};
 	while (!game && !has_ended)
 	{
+		if (graphics->shell.session.has_lost_graphics)
+		{
+			Session& session = graphics->shell.session;
+			session.has_lost_graphics = false;
+			restart_graphics(options, graphics, keys, session, nullptr);
+		}
+		app::Display& display = graphics->display;
+		const app::UiFonts& fonts = graphics->fonts;
 		const bool has_expansion = first_directory && app::find_expansion(*first_directory);
 		app::OptionsWindow options_window(fonts, display, keys, preferences, has_expansion);
 		app::StartMenu menu(fonts, options_window, updates, {.first = first_directory, .has_expansion = has_expansion, .second = directories[std::size_t(app::Game::Second)], .third = directories[std::size_t(app::Game::Third)]}, std::exchange(message, {}), std::exchange(crash_report, std::nullopt));
-		while (!menu.is_done() && !has_ended) has_ended = !show_frame(options, shell, menu, nullptr);
+		if (!show_until_done(menu)) continue;
 		options_window.close();
 		const std::optional<app::StartMenu::Choice> choice = menu.get_result();
 		if (!choice) break;
@@ -771,7 +903,7 @@ std::optional<app::Game> choose_game(const app::Options& options, GameDirectorie
 		}
 		std::optional<std::filesystem::path>& directory = directories[std::size_t(choice->game)];
 		app::SetupScreen setup(fonts, choice->game, directory, "");
-		while (!setup.is_done() && !has_ended) has_ended = !show_frame(options, shell, setup, nullptr);
+		if (!show_until_done(setup)) continue;
 		if (!setup.get_result()) continue;
 		// somebody who has looked for a game that wasn't there wants to play it
 		if (!directory) game = choice->game;
@@ -782,7 +914,7 @@ std::optional<app::Game> choose_game(const app::Options& options, GameDirectorie
 	}
 	const app::Settings settings = app::load_settings(get_settings_path(options));
 	app::Settings new_settings = settings;
-	take_settings(new_settings, options, display, keys, preferences, updates);
+	take_settings(new_settings, options, graphics->display, keys, preferences, updates);
 	if (new_settings != settings) save_settings(new_settings, options);
 	return game;
 }
@@ -791,24 +923,22 @@ void run(const app::Options& options, app::Updates* updates)
 {
 	if (options.input_path) app::InputScript::prepare();
 	const app::Settings settings = load_graphics_settings(options);
-	app::GraphicsSettings graphics = settings.graphics;
-	const std::unique_ptr<render::Renderer> renderer = make_renderer(options, graphics);
+	app::GraphicsSettings graphics_settings = settings.graphics;
+	std::unique_ptr<render::Renderer> renderer = make_renderer(options, graphics_settings);
 	// those that are a part of the processor can't do as much, until the player wants it
-	if (uses_graphics_settings(options) && !settings.has_own_graphics && renderer->has_integrated_gpu()) graphics.shadows = app::ShadowQuality::Low;
-	app::Display display(*renderer, graphics);
-	app::set_crash_context("Graphics", "\n" + renderer->describe_graphics());
-	spdlog::info("{}", renderer->describe_graphics());
+	if (uses_graphics_settings(options) && !settings.has_own_graphics && renderer->has_integrated_gpu()) graphics_settings.shadows = app::ShadowQuality::Low;
 	app::KeyBindings keys(uses_own_keys(options) ? app::load_settings(get_settings_path(options)).keys : app::get_usual_keys());
 	app::Preferences preferences = app::load_settings(get_settings_path(options)).preferences;
-	Shell shell(options, *renderer, display, keys);
-	const app::UiFonts fonts = app::UiFonts::load();
+	Session session;
+	if (options.input_path) session.input_script.emplace(*options.input_path);
+	std::unique_ptr<Graphics> graphics = std::make_unique<Graphics>(options, std::move(renderer), graphics_settings, keys, session);
 
 	// it doesn't need the first game
 	const bool plays_sequel = is_sequel(app::get_version(options.map_name));
 	const std::optional<std::string>& sequel_directory = options.third_game_directory ? options.third_game_directory : options.second_game_directory;
 	if (sequel_directory && (!options.model_name.empty() || (!options.map_name.empty() && !plays_sequel)))
 	{
-		show_second_game(*sequel_directory, options, *renderer, fonts, shell);
+		show_second_game(*sequel_directory, options, *graphics->renderer, graphics->fonts, graphics->shell);
 		return;
 	}
 
@@ -833,21 +963,24 @@ void run(const app::Options& options, app::Updates* updates)
 	bool is_first = true;
 	const formats::GameVersion chosen_version = options.third_game_directory ? formats::GameVersion::Third : options.second_game_directory ? formats::GameVersion::Second : formats::GameVersion::Original;
 	Continuation continuation{.version = options.map_name.empty() ? chosen_version : app::get_version(options.map_name)};
+	LoadedGame loaded;
+	// it is still there after the graphics were lost
+	bool is_loaded = false;
 	while (true)
 	{
 		if (std::exchange(chooses, false))
 		{
-			const std::optional<app::Game> game = choose_game(options, directories, display, keys, preferences, fonts, shell, updates, std::exchange(message, {}), app::take_untold_crash(get_crash_directory(options)));
+			const std::optional<app::Game> game = choose_game(options, directories, graphics, keys, preferences, updates, std::exchange(message, {}), app::take_untold_crash(get_crash_directory(options)));
 			if (!game) return;
 			if (*game != app::Game::First) continuation = Continuation{.version = *game == app::Game::Second ? formats::GameVersion::Second : formats::GameVersion::Third};
 		}
 		const app::Game game = get_game(continuation.version);
 		std::optional<std::filesystem::path>& directory = directories[std::size_t(game)];
-		LoadedGame loaded;
 		try
 		{
+			if (!is_loaded) loaded = LoadedGame();
 			if (!directory) throw std::runtime_error("It was not found");
-			loaded = load_game(*directory, continuation.version);
+			if (!std::exchange(is_loaded, false)) loaded = load_game(*directory, continuation.version);
 		}
 		catch (const std::exception& e)
 		{
@@ -870,11 +1003,18 @@ void run(const app::Options& options, app::Updates* updates)
 			continue;
 		}
 		spdlog::info("{} is in {}", get_game_name(game), loaded.get_data().game_directory.string());
-		PlayResult result = play(options, loaded.get_data(), loaded.get_rules(), *renderer, display, keys, preferences, fonts, shell, updates, net_game, std::exchange(is_first, false), continuation);
+		PlayResult result = play(options, loaded.get_data(), loaded.get_rules(), *graphics, keys, preferences, updates, net_game, std::exchange(is_first, false), std::move(continuation));
+		if (result.has_lost_graphics)
+		{
+			restart_graphics(options, graphics, keys, session, net_game.get());
+			is_loaded = true;
+			continuation = *std::move(result.continuation);
+			continue;
+		}
 		if (!result.wants_start_menu && !result.continuation) return;
-		renderer->clear_models();
-		renderer->remove_terrain();
-		renderer->clear_ui_textures();
+		graphics->renderer->clear_models();
+		graphics->renderer->remove_terrain();
+		graphics->renderer->clear_ui_textures();
 		chooses = result.wants_start_menu;
 		continuation = result.continuation ? *std::move(result.continuation) : Continuation();
 	}

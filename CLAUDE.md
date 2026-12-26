@@ -136,6 +136,8 @@ for as long as the window isn't visible, which freezes the whole process.
 
 A crash leaves a directory in `crashes` of the user's data (`crash_report`): a text, the log, a minidump and the game. When the graphics driver gives up,
 `Renderer::draw_frame` throws `GraphicsLost` with what the driver tells and how far the GPU got (`FrameMarkers`, only on AMD). `--crash error|graphics|memory|abort` tries it out.
+After `GraphicsLost`, `restart_graphics` in `main.cpp` makes a new window with everything in `Graphics`, and the match goes on in a new `GameView` with what `GameView::interrupt` keeps (missions are played again up to there). So what must survive belongs into `GameView::Kept`
+or `Session`. The program only gives up at the fourth loss within five minutes; `--crash graphics` provokes one at the frames 60, 120, 240 and 480.
 The names of functions for a released version are in the artifact `symbols-<version>` of its workflow run, for 90 days;
 `scripts/read_crash.ps1 <directory of the report>` downloads them and shows the report with functions and lines.
 

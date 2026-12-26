@@ -69,7 +69,37 @@ public:
 		NetGame* net = nullptr;
 	};
 
-	GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start);
+	// What goes on in a view with other graphics after the old ones were lost. Everything else is found anew.
+	struct Kept
+	{
+		std::unique_ptr<sim::Recorder> game;
+		FogOfWar fog;
+		RtsCamera camera;
+		std::vector<sim::EntityId> selection;
+		std::array<std::vector<sim::EntityId>, group_count> groups;
+		std::map<sim::EntityId, glm::vec2> formation_directions;
+		std::vector<sim::Command> pending_commands;
+		std::size_t next_replay_tick;
+		std::vector<std::string> player_names;
+		std::vector<sim::PlayerId> crown_holders;
+		int speed;
+		bool is_paused;
+		bool is_net_game;
+		net::Pacer pacer;
+		float tick_seconds;
+		bool is_result_hidden;
+		bool is_end_known;
+	};
+	struct Interrupted
+	{
+		// without the files of a campaign
+		Start start;
+		// Of the kept game. A mission is played again up to here instead, as a saved game, since its view has a state of its own.
+		std::optional<Match> match;
+		std::unique_ptr<Kept> kept;
+	};
+
+	GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start, std::unique_ptr<Kept> kept = nullptr);
 	~GameView() override;
 
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
@@ -92,8 +122,10 @@ public:
 	const std::string& get_match_name() const { return match.name; }
 	// for a player who leaves; not after the end, nor games with others
 	bool is_worth_saving() const;
-	uint64_t get_tick_count() const { return game.get_world().get_tick_count(); }
-	sim::Replay get_replay() const { return game.get_replay(); }
+	uint64_t get_tick_count() const { return game->get_world().get_tick_count(); }
+	sim::Replay get_replay() const { return game->get_replay(); }
+	// everything that goes on in another view; this one can only be destroyed afterwards
+	Interrupted interrupt();
 	// the player wants to continue this one instead, once
 	std::optional<std::filesystem::path> take_saved_game() { return std::exchange(chosen_game, std::nullopt); }
 
@@ -117,7 +149,8 @@ private:
 	// only in the second game
 	std::optional<SecondTerrain> second_terrain;
 	RtsCamera camera;
-	sim::Recorder game;
+	// none after interrupt()
+	std::unique_ptr<sim::Recorder> game;
 	ModelLibrary models;
 	BattleEffects effects;
 	Hud hud;
@@ -280,7 +313,7 @@ private:
 	std::vector<bool> leveled_entities;
 	std::vector<bool> leveled_corners;
 
-	const sim::World& get_world() const { return game.get_world(); }
+	const sim::World& get_world() const { return game->get_world(); }
 	// whose commands the input gives
 	sim::PlayerId get_player() const;
 	bool can_command() const;
@@ -386,6 +419,7 @@ private:
 	static std::pair<uint32_t, float> get_gate_look(sim::Vec2 facing, bool is_tower);
 	void run_ticks(float seconds);
 	void run_net_ticks(float seconds);
+	void take_over(Kept kept);
 	// Runs what has happened meanwhile as fast as possible, without showing it. Returns whether there is something left.
 	bool catch_up();
 	void run_tick(std::vector<sim::Command> commands);

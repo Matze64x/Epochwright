@@ -230,7 +230,7 @@ std::optional<glm::vec2> to_window(const glm::mat4& view_projection, glm::vec3 p
 } // namespace
 
 // the map's first corner touches the side of the square that it is stored in
-GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start) :
+GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, SoundPlayer& sound_player, MusicBox& music_box, const GameRules& rules, Match new_match, Start new_start, std::unique_ptr<Kept> kept) :
 	renderer(renderer),
 	ui(ui),
 	keys(ui.get_keys()),
@@ -240,9 +240,9 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	terrain(match.scenario.terrain),
 	second_terrain(match.second_map ? std::optional(make_second_terrain(*ui.get_data().second_game, *match.second_map)) : std::nullopt),
 	camera(glm::vec2(terrain.is_upright ? 0.0f : float(terrain.height), 0.0f), glm::vec2(terrain.width, terrain.height), terrain.is_upright ? glm::vec2(1.0f, 0.0f) : glm::vec2(1.0f, 1.0f)),
-	game(make_setup(match, rules), match.name),
+	game(kept ? std::move(kept->game) : std::make_unique<sim::Recorder>(make_setup(match, rules), match.name)),
 	models(ui.get_data(), renderer),
-	effects(ui.get_data(), rules, models, renderer, game.get_world()),
+	effects(ui.get_data(), rules, models, renderer, game->get_world()),
 	hud(ui, rules, terrain, second_terrain ? get_ground_colors(second_terrain->ground) : std::vector<glm::vec3>(), renderer),
 	cheats(ui, rules),
 	diplomacy(ui),
@@ -250,10 +250,10 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 	fog(terrain.size, match.human.value_or(0), match.human && start.has_fog, match.human.has_value()),
 	sound_player(sound_player),
 	music_box(music_box),
-	sounds(sound_player, ui.get_data(), game.get_world(), match.second_map ? find_background_sound(match.second_map->climate) : std::string_view()),
+	sounds(sound_player, ui.get_data(), game->get_world(), match.second_map ? find_background_sound(match.second_map->climate) : std::string_view()),
 	speed(start.speed),
 	net(start.net),
-	is_net_game(start.net != nullptr),
+	is_net_game(kept ? kept->is_net_game : start.net != nullptr),
 	chat(ui),
 	pacer(seconds_per_tick),
 	formation(ui.get_formation()),
@@ -305,25 +305,67 @@ GameView::GameView(render::Renderer& renderer, Ui& ui, OptionsWindow& options, S
 			fog.explore(home->position, explored_radius);
 		}
 	}
-	if (start.saved_game) resume(*start.saved_game);
+	if (kept) take_over(std::move(*kept));
+	else if (start.saved_game) resume(*start.saved_game);
 	if (start.distance) camera.set_distance(*start.distance);
 	if (start.target) camera.look_at(*start.target);
 	fog.update(get_world());
 	fog.animate(1.0f);
 	update_instances(0.0f);
-	if (net) net->set_loaded(get_world().get_hash());
+	if (net && !kept) net->set_loaded(get_world().get_hash());
+}
+
+void GameView::take_over(Kept kept)
+{
+	fog = std::move(kept.fog);
+	camera = kept.camera;
+	selection = std::move(kept.selection);
+	groups = std::move(kept.groups);
+	formation_directions = std::move(kept.formation_directions);
+	pending_commands = std::move(kept.pending_commands);
+	next_replay_tick = kept.next_replay_tick;
+	player_names = std::move(kept.player_names);
+	crown_holders = std::move(kept.crown_holders);
+	speed = kept.speed;
+	is_paused = kept.is_paused;
+	pacer = kept.pacer;
+	tick_seconds = kept.tick_seconds;
+	is_result_hidden = kept.is_result_hidden;
+	is_end_known = kept.is_end_known;
+}
+
+GameView::Interrupted GameView::interrupt()
+{
+	Interrupted interrupted{.start = std::move(start), .match = std::nullopt, .kept = nullptr};
+	// only this view would write it otherwise
+	start.record_path.reset();
+	interrupted.start.campaign_files.reset();
+	interrupted.start.distance.reset();
+	interrupted.start.target.reset();
+	interrupted.start.saved_game.reset();
+	interrupted.start.net = net;
+	if (mission)
+	{
+		interrupted.start.saved_game = game->get_replay();
+		game.reset();
+		return interrupted;
+	}
+	interrupted.match = std::move(match);
+	interrupted.kept = std::make_unique<Kept>(Kept{.game = std::move(game), .fog = std::move(fog), .camera = camera, .selection = std::move(selection), .groups = std::move(groups), .formation_directions = std::move(formation_directions), .pending_commands = std::move(pending_commands), .next_replay_tick = next_replay_tick, .player_names = std::move(player_names), .crown_holders = std::move(crown_holders), .speed = speed, .is_paused = is_paused, .is_net_game = is_net_game, .pacer = pacer, .tick_seconds = tick_seconds, .is_result_hidden = is_result_hidden, .is_end_known = is_end_known});
+	return interrupted;
 }
 
 GameView::~GameView()
 {
 	keep_mouse(false);
 	music_box.set_mood(music::Mood::Calm);
+	if (!game) return;
 	// for whoever wonders about a game that stuttered
 	if (is_net_game) spdlog::info("Multiplayer: {} ticks, {} gaps, {:.2f} s at most", get_world().get_tick_count(), pacer.get_gap_count(), pacer.get_longest_gap());
 	if (!start.record_path) return;
 	try
 	{
-		save_replay(game.get_replay(), *start.record_path);
+		save_replay(game->get_replay(), *start.record_path);
 	}
 	catch (const std::exception& e)
 	{
@@ -1419,7 +1461,7 @@ void GameView::resume(const sim::Replay& saved_game)
 		for (ai::ComputerPlayer& computer : match.computers) computer.play(get_world());
 		std::vector<sim::Command> commands;
 		if (next_tick < saved_game.ticks.size() && saved_game.ticks[next_tick].index == i) commands = saved_game.ticks[next_tick++].commands;
-		game.tick(std::move(commands));
+		game->tick(std::move(commands));
 		check();
 		update_mission(false);
 		if (i % ticks_between_fog_updates == 0) fog.update(get_world());
@@ -1433,7 +1475,7 @@ void GameView::draw_saved_games()
 	const SavedGames::Result result = saved_games.draw();
 	if (result.is_saving)
 	{
-		saved_games.write_game(game.get_replay());
+		saved_games.write_game(game->get_replay());
 		if (!saved_games.is_open())
 		{
 			show_message("The game is saved");
@@ -1556,7 +1598,7 @@ void GameView::run_net_ticks(float seconds)
 			const std::filesystem::path path = start.save_directory.parent_path() / "difference.rep";
 			try
 			{
-				save_replay(game.get_replay(), path.string());
+				save_replay(game->get_replay(), path.string());
 				spdlog::error("The game of somebody differs. The replay is in {}", path.string());
 			}
 			catch (const std::exception& e)
@@ -1574,7 +1616,7 @@ void GameView::run_net_ticks(float seconds)
 			std::ranges::move(take_computer_commands(), std::back_inserter(commands));
 			net->send_tick(commands);
 			run_tick(std::move(commands));
-			net->report(get_world().get_tick_count(), [&] { return game.get_hash(); });
+			net->report(get_world().get_tick_count(), [&] { return game->get_hash(); });
 		}
 		return;
 	}
@@ -1595,7 +1637,7 @@ void GameView::run_net_ticks(float seconds)
 			return;
 		}
 		run_tick(std::move(*commands));
-		net->report(get_world().get_tick_count(), [&] { return game.get_hash(); });
+		net->report(get_world().get_tick_count(), [&] { return game->get_hash(); });
 	}
 }
 
@@ -1611,8 +1653,8 @@ bool GameView::catch_up()
 	const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::milliseconds(80);
 	while (net->get_waiting_tick_count() > ticks_left * std::size_t(speed) && std::chrono::steady_clock::now() < end)
 	{
-		game.tick(*net->take_tick());
-		net->report(get_world().get_tick_count(), [&] { return game.get_hash(); });
+		game->tick(*net->take_tick());
+		net->report(get_world().get_tick_count(), [&] { return game->get_hash(); });
 		if (get_world().get_tick_count() % ticks_between_fog_updates == 0) fog.update(get_world());
 	}
 	fog.update(get_world());
@@ -1667,7 +1709,7 @@ void GameView::run_ticks(float seconds)
 
 void GameView::run_tick(std::vector<sim::Command> commands)
 {
-	game.tick(std::move(commands));
+	game->tick(std::move(commands));
 	update_mission(!is_skipping);
 	if (get_world().get_tick_count() % ticks_between_fog_updates == 0 || get_world().get_entities().size() != fog.get_visible_entities().size()) fog.update(get_world());
 	effects.update(get_world(), fog, drawn_entities, [&](glm::vec2 position) { return std::max(get_height(position), 0.0f); });

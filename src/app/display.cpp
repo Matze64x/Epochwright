@@ -23,14 +23,23 @@ bool fits(ScreenSize size, ScreenSize available)
 }
 } // namespace
 
-Display::Display(render::Renderer& renderer, const GraphicsSettings& settings) : renderer(renderer), settings(settings)
+Display::Display(render::Renderer& renderer, const GraphicsSettings& settings, std::optional<SDL_Point> position) : renderer(renderer), settings(settings)
 {
 	int count = 0;
 	SDL_Window** const windows = SDL_GetWindows(&count);
 	if (count > 0) window = windows[0];
 	SDL_free(windows);
+	// the full screen is the one that it is on
+	if (position) SDL_SetWindowPosition(window, position->x, position->y);
 	apply_rendering();
 	if (settings.is_fullscreen) apply_window();
+}
+
+SDL_Point Display::get_position() const
+{
+	SDL_Point position{};
+	SDL_GetWindowPosition(window, &position.x, &position.y);
+	return position;
 }
 
 GraphicsSettings Display::get_settings() const

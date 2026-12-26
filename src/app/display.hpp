@@ -1,7 +1,9 @@
 #pragma once
 
+#include <optional>
 #include <vector>
 
+#include <SDL3/SDL_rect.h>
 #include <SDL3/SDL_video.h>
 
 #include "app/settings.hpp"
@@ -14,7 +16,9 @@ class Display
 {
 public:
 	// the window and the renderer already have these
-	Display(render::Renderer& renderer, const GraphicsSettings& settings);
+	Display(render::Renderer& renderer, const GraphicsSettings& settings, std::optional<SDL_Point> position = std::nullopt);
+	// where the window is on the screens
+	SDL_Point get_position() const;
 
 	// with what the player changed without the options, such as the size of the window
 	GraphicsSettings get_settings() const;

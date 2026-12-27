@@ -7,6 +7,7 @@
 #include <string>
 
 #include "app/key_bindings.hpp"
+#include "render/frame_rate.hpp"
 #include "sim/command.hpp"
 
 namespace app
@@ -36,8 +37,12 @@ struct GraphicsSettings
 	ShadowQuality shadows = ShadowQuality::High;
 	// per pixel, to smooth edges; 1 for none
 	uint32_t sample_count = 4;
-	// to what the display can show
-	bool limits_frame_rate = true;
+	// with VSync, Wayland waits for as long as the window can't be seen, also while something is loaded
+#ifdef _WIN32
+	render::FrameRate frame_rate = render::FrameRate::VSync;
+#else
+	render::FrameRate frame_rate = render::FrameRate::Display;
+#endif
 
 	bool operator==(const GraphicsSettings&) const = default;
 };

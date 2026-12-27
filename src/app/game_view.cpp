@@ -1539,6 +1539,12 @@ void GameView::keep_going(float seconds)
 	run_net_ticks(seconds);
 }
 
+void GameView::go_on_unseen(float seconds)
+{
+	run_ticks(seconds);
+	sound_player.update();
+}
+
 bool GameView::is_worth_saving() const
 {
 	constexpr uint64_t min_ticks = 30 * uint64_t(sim::ticks_per_second);

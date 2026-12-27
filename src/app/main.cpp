@@ -326,6 +326,17 @@ public:
 	// one frame, unless the viewer is done; returns false if the program should end
 	bool show(app::Viewer& viewer)
 	{
+		// some systems don't show anything while the window can't be seen, but the game goes on
+		if (!renderer.wait_until_ready(max_frame_time))
+		{
+			// they stay there until they can be answered
+			SDL_PumpEvents();
+			if (SDL_HasEvent(SDL_EVENT_QUIT) || SDL_HasEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED)) return false;
+			const std::chrono::steady_clock::time_point time = std::chrono::steady_clock::now();
+			viewer.go_on_unseen(std::chrono::duration<float>(time - last_time).count());
+			last_time = time;
+			return true;
+		}
 		event_handler.begin_frame();
 		keys.begin_frame();
 		if (session.input_script) session.input_script->play(session.drawn_frames, [&](const std::string& path) { renderer.request_screenshot(path); });
@@ -379,6 +390,9 @@ public:
 	Session& session;
 
 private:
+	// one tick of the game
+	static constexpr std::chrono::milliseconds max_frame_time{50};
+
 	// While the window is moved or resized, SDL only calls this, many times a second and within SDL_PollEvent().
 	static bool SDLCALL watch(void* shell, SDL_Event* event)
 	{

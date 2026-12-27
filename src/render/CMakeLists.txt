@@ -1,6 +1,9 @@
 add_library(render STATIC
+	background_task.cpp
+	background_task.hpp
 	frame_markers.cpp
 	frame_markers.hpp
+	frame_rate.hpp
 	model_renderer.cpp
 	model_renderer.hpp
 	multisampling.hpp

@@ -105,6 +105,7 @@ public:
 	void handle_input(const vkte::EventHandler& event_handler, float seconds) override;
 	render::View get_view(vk::Extent2D resolution) const override;
 	void keep_going(float seconds) override;
+	void go_on_unseen(float seconds) override;
 	void draw_debug_ui() override;
 	void draw_overlay() override;
 	bool is_done() const override { return is_closing; }

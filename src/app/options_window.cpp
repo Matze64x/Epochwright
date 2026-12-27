@@ -268,9 +268,9 @@ void OptionsWindow::draw_graphics(float field_x, float field_width)
 		new_settings.sample_count = 1u << samples;
 	}
 
-	std::size_t frame_rate = settings.limits_frame_rate ? 0 : 1;
-	has_changed |= draw_choice("Frame rate", frame_rate, {"Same as the display", "Unlimited"}, field_x, field_width);
-	new_settings.limits_frame_rate = frame_rate == 0;
+	std::size_t frame_rate = std::size_t(settings.frame_rate);
+	has_changed |= draw_choice("Frame rate", frame_rate, {"VSync", "Same as the display", "Unlimited"}, field_x, field_width);
+	new_settings.frame_rate = render::FrameRate(frame_rate);
 	if (has_changed) display.apply(new_settings);
 }
 

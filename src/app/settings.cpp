@@ -29,13 +29,15 @@ constexpr std::string_view shadows_prefix = "shadows=";
 constexpr std::string_view title_prefix = "title=";
 constexpr std::string_view edges_prefix = "move_at_edges=";
 constexpr std::string_view antialiasing_prefix = "antialiasing=";
-constexpr std::string_view frame_limit_prefix = "frame_limit=";
+constexpr std::string_view frame_rate_prefix = "frame_rate=";
 // spacing, shape and whether they stay together, as numbers
 constexpr std::string_view formation_prefix = "formation=";
 // followed by KeyActionInfo::id; the value is one key or two of them
 constexpr std::string_view key_prefix = "key_";
 // by ShadowQuality
 constexpr std::array<std::string_view, 3> shadow_names{"off", "low", "high"};
+// by render::FrameRate
+constexpr std::array<std::string_view, 3> frame_rate_names{"vsync", "display", "unlimited"};
 
 // stays the same if the text isn't a number
 void read_volume(std::string_view text, float& volume)
@@ -119,7 +121,11 @@ Settings load_settings(const std::filesystem::path& path)
 		else if (line.starts_with(fullscreen_prefix)) settings.graphics.is_fullscreen = line.substr(fullscreen_prefix.size()) == "on";
 		else if (line.starts_with(window_size_prefix)) settings.graphics.window_size = read_size(std::string_view(line).substr(window_size_prefix.size())).value_or(settings.graphics.window_size);
 		else if (line.starts_with(fullscreen_size_prefix)) settings.graphics.fullscreen_size = read_size(std::string_view(line).substr(fullscreen_size_prefix.size()));
-		else if (line.starts_with(frame_limit_prefix)) settings.graphics.limits_frame_rate = line.substr(frame_limit_prefix.size()) != "off";
+		else if (line.starts_with(frame_rate_prefix))
+		{
+			const auto name = std::ranges::find(frame_rate_names, std::string_view(line).substr(frame_rate_prefix.size()));
+			if (name != frame_rate_names.end()) settings.graphics.frame_rate = render::FrameRate(name - frame_rate_names.begin());
+		}
 		else if (line.starts_with(antialiasing_prefix))
 		{
 			constexpr std::array<uint32_t, 4> counts{1, 2, 4, 8};
@@ -159,7 +165,7 @@ void save_settings(const Settings& settings, const std::filesystem::path& path)
 	file << fullscreen_prefix << (graphics.is_fullscreen ? "on" : "off") << '\n' << window_size_prefix << graphics.window_size.width << 'x' << graphics.window_size.height << '\n';
 	if (graphics.fullscreen_size) file << fullscreen_size_prefix << graphics.fullscreen_size->width << 'x' << graphics.fullscreen_size->height << '\n';
 	if (settings.has_own_graphics) file << shadows_prefix << shadow_names[std::size_t(graphics.shadows)] << '\n';
-	file << antialiasing_prefix << graphics.sample_count << '\n' << frame_limit_prefix << (graphics.limits_frame_rate ? "on" : "off") << '\n';
+	file << antialiasing_prefix << graphics.sample_count << '\n' << frame_rate_prefix << frame_rate_names[std::size_t(graphics.frame_rate)] << '\n';
 	file << formation_prefix << uint32_t(settings.formation.spacing) << ',' << uint32_t(settings.formation.shape) << ',' << uint32_t(settings.formation.keeps_pace) << '\n';
 	// only what the player has changed
 	for (std::size_t i = 0; i < key_action_count; i++)

@@ -22,8 +22,18 @@ namespace
 {
 constexpr std::array<float, 4> background_color{0.0f, 0.0f, 0.0f, 1.0f};
 
-// FIFO would block for as long as the window isn't visible on Wayland, and the whole game with it
-constexpr vkte::PresentSettings usual_present_settings{.mode = vk::PresentModeKHR::eMailbox, .limit_to_refresh_rate = true};
+// always limited, as thousands of pictures of a simple menu would only heat up the GPU
+constexpr float max_frame_rate = 1000.0f;
+
+vkte::PresentSettings to_present_settings(FrameRate frame_rate)
+{
+	switch (frame_rate)
+	{
+	case FrameRate::VSync: return {.mode = vk::PresentModeKHR::eFifo, .limit_fifo = true, .max_frame_rate = max_frame_rate};
+	case FrameRate::Unlimited: return {.mode = vk::PresentModeKHR::eMailbox, .fallback_mode = vk::PresentModeKHR::eImmediate, .max_frame_rate = max_frame_rate};
+	default: return {.mode = vk::PresentModeKHR::eMailbox, .limit_to_refresh_rate = true, .limit_fifo = true, .max_frame_rate = max_frame_rate};
+	}
+}
 
 vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 {
@@ -32,7 +42,7 @@ vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 	engine_settings.window_title = settings.window_title;
 	engine_settings.window_width = settings.window_width;
 	engine_settings.window_height = settings.window_height;
-	engine_settings.present_settings = usual_present_settings;
+	engine_settings.present_settings = to_present_settings(FrameRate::Display);
 	engine_settings.features.swapchain = true;
 	engine_settings.features.khronos_validation = settings.validation;
 	engine_settings.features.synchronization_validation = settings.validation;
@@ -43,7 +53,7 @@ vkte::EngineSettings to_engine_settings(const RendererSettings& settings)
 }
 } // namespace
 
-Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings(settings)), present_settings(usual_present_settings)
+Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings(settings))
 {
 	for (FrameResources& frame : frames)
 	{
@@ -67,6 +77,16 @@ Renderer::Renderer(const RendererSettings& settings) : engine(to_engine_settings
 
 Renderer::~Renderer()
 {
+	try
+	{
+		presenting.wait();
+		release_acquired_image();
+	}
+	catch (const std::exception& e)
+	{
+		// there is nothing left to show it in
+		spdlog::warn("Nothing can be presented anymore: {}", e.what());
+	}
 	wait_idle();
 	markers.destruct(engine);
 	destroy_sampled_images();
@@ -130,6 +150,7 @@ void Renderer::wait_idle()
 {
 	try
 	{
+		presenting.wait();
 		engine.wait_idle();
 	}
 	catch (const vk::DeviceLostError&)
@@ -148,7 +169,7 @@ std::string Renderer::describe_graphics()
 std::string Renderer::describe_loss()
 {
 	const std::string fault = engine.describe_device_fault();
-	return "Driver: " + (fault.empty() ? "tells nothing\n" : fault) + markers.describe(engine) + workload;
+	return "Driver: " + (fault.empty() ? "tells nothing\n" : fault) + markers.describe(engine) + workload + "Presented with " + vk::to_string(engine.get_swapchain().get_present_mode()) + "\n";
 }
 
 bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui, bool show_debug_window)
@@ -166,7 +187,20 @@ bool Renderer::draw_frame(const View& view, const std::function<void()>& draw_ui
 
 bool Renderer::draw(const View& view, const std::function<void()>& draw_ui, bool show_debug_window)
 {
-	if (resize_requested && !resize()) return false;
+	presenting.wait();
+	if (resize_requested)
+	{
+		release_acquired_image();
+		if (!resize()) return false;
+	}
+	if (!acquired_image)
+	{
+		start_presenting(std::nullopt);
+		if (!presenting.wait_for(std::chrono::milliseconds(50))) return false;
+		presenting.wait();
+		if (!acquired_image) return false;
+	}
+	const uint32_t image_idx = *acquired_image;
 
 	const FrameResources& frame = frames[engine.get_current_frame()];
 	model_renderer.reserve_instances(engine.get_memory_manager(), engine.get_current_frame(), view.model.instances.size());
@@ -174,27 +208,20 @@ bool Renderer::draw(const View& view, const std::function<void()>& draw_ui, bool
 	terrain_renderer.reserve_brightness(engine.get_memory_manager(), engine.get_current_frame(), std::max(view.terrain.brightness.size(), view.terrain.roads.size()) + view.terrain.roads.size());
 	engine.begin_frame();
 	markers.begin_frame(engine);
-	const std::optional<uint32_t> image_idx = acquire_image(frame);
-	if (!image_idx)
-	{
-		engine.end_frame();
-		return false;
-	}
 
 	std::optional<vkte::ResourceHandle> screenshot_buffer;
 	if (screenshot_path) screenshot_buffer = create_screenshot_buffer();
 
 	vkte::Command& command = engine.get_command();
 	const vk::CommandBuffer cb = command.begin(frame.command_buffer);
-	record(cb, *image_idx, view, draw_ui, show_debug_window, screenshot_buffer);
+	record(cb, image_idx, view, draw_ui, show_debug_window, screenshot_buffer);
 	cb.end();
 
 	const vk::SemaphoreSubmitInfo wait_info(engine.get(frame.image_available), 0, vk::PipelineStageFlagBits2::eColorAttachmentOutput);
-	const vk::SemaphoreSubmitInfo signal_info(engine.get(render_finished[*image_idx]), 0, vk::PipelineStageFlagBits2::eAllCommands);
+	const vk::SemaphoreSubmitInfo signal_info(engine.get(render_finished[image_idx]), 0, vk::PipelineStageFlagBits2::eAllCommands);
 	const vk::CommandBufferSubmitInfo command_buffer_info(cb);
 	command.submit_graphics(vk::SubmitInfo2({}, wait_info, command_buffer_info, signal_info));
-	present(*image_idx);
-
+	acquired_image.reset();
 	if (screenshot_buffer)
 	{
 		engine.wait_idle();
@@ -203,6 +230,7 @@ bool Renderer::draw(const View& view, const std::function<void()>& draw_ui, bool
 		screenshot_path.reset();
 	}
 	engine.end_frame();
+	start_presenting(image_idx);
 	return true;
 }
 
@@ -259,10 +287,10 @@ void Renderer::create_sampled_images()
 	sampled_depth = engine.get_storage().add_image("sampled depth", settings);
 }
 
-void Renderer::set_frame_limit(bool is_limited)
+void Renderer::set_frame_rate(FrameRate new_frame_rate)
 {
-	if (is_limited == present_settings.limit_to_refresh_rate) return;
-	present_settings.limit_to_refresh_rate = is_limited;
+	if (new_frame_rate == frame_rate) return;
+	frame_rate = new_frame_rate;
 	resize_requested = true;
 }
 
@@ -287,11 +315,12 @@ bool Renderer::resize()
 	const vk::Extent2D window_size = engine.get_window().get_pixel_size();
 	if (window_size.width == 0 || window_size.height == 0) return false;
 	engine.wait_idle();
-	if (!engine.resize(present_settings)) return false;
+	if (!engine.resize(to_present_settings(frame_rate))) return false;
 	ensure_render_finished_semaphores();
 	create_sampled_images();
 	outline_renderer.resize(engine.get_memory_manager(), engine.get_swapchain().get_extent());
 	resize_requested = false;
+	spdlog::info("Presented with {}", vk::to_string(engine.get_swapchain().get_present_mode()));
 	return true;
 }
 
@@ -300,7 +329,28 @@ void Renderer::ensure_render_finished_semaphores()
 	while (render_finished.size() < engine.get_swapchain().get_image_count()) render_finished.push_back(engine.add_semaphore());
 }
 
-std::optional<uint32_t> Renderer::acquire_image(const FrameResources& frame)
+void Renderer::start_presenting(std::optional<uint32_t> image_idx)
+{
+	presenting.start([this, image_idx]
+	{
+		if (image_idx) present(*image_idx);
+		if (resize_requested) return;
+		engine.wait_for_frame();
+		acquire_image(frames[engine.get_current_frame()]);
+	});
+}
+
+void Renderer::release_acquired_image()
+{
+	if (!acquired_image) return;
+	acquired_image.reset();
+	// its semaphore has to be waited for before it can be used again
+	const vk::SemaphoreSubmitInfo wait_info(engine.get(frames[engine.get_current_frame()].image_available), 0, vk::PipelineStageFlagBits2::eAllCommands);
+	engine.get_command().submit_graphics(vk::SubmitInfo2({}, wait_info, {}, {}));
+	engine.wait_idle();
+}
+
+void Renderer::acquire_image(const FrameResources& frame)
 {
 	try
 	{
@@ -308,12 +358,11 @@ std::optional<uint32_t> Renderer::acquire_image(const FrameResources& frame)
 		// still usable, and its semaphore will be signaled, so this frame has to be drawn
 		if (image_idx.result == vk::Result::eSuboptimalKHR) resize_requested = true;
 		else if (image_idx.result != vk::Result::eSuccess) throw std::runtime_error("Failed to acquire a swapchain image: " + vk::to_string(image_idx.result));
-		return image_idx.value;
+		acquired_image = image_idx.value;
 	}
 	catch (const vk::OutOfDateKHRError&)
 	{
 		resize_requested = true;
-		return std::nullopt;
 	}
 }
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -10,7 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "render/background_task.hpp"
 #include "render/frame_markers.hpp"
+#include "render/frame_rate.hpp"
 #include "render/model_renderer.hpp"
 #include "render/outline_renderer.hpp"
 #include "render/particle_renderer.hpp"
@@ -54,7 +58,8 @@ private:
 	std::string details;
 };
 
-// Owns the window and draws the frames into it.
+// Owns the window and draws the frames into it. What the display makes it wait for happens in a thread of its own: everything here waits for
+// that, but wait_until_ready() tells whether it would, so that a game can go on even if its window isn't shown.
 class Renderer
 {
 public:
@@ -91,8 +96,9 @@ public:
 	// how many samples of a pixel are drawn, to smooth edges: a power of two, or 1 for none; at most what the GPU can do
 	void set_sample_count(uint32_t count);
 	uint32_t get_max_sample_count() const;
-	// whether there are at most as many frames as the display shows
-	void set_frame_limit(bool is_limited);
+	void set_frame_rate(FrameRate new_frame_rate);
+	// Returns false if the previous frame still isn't shown after that time.
+	bool wait_until_ready(std::chrono::milliseconds time) { return presenting.wait_for(time); }
 	std::string get_gpu_name() const;
 	// name, driver and what is drawn with, for a report
 	std::string describe_graphics();
@@ -120,17 +126,22 @@ private:
 	std::vector<vkte::SemaphoreHandle> render_finished;
 	std::vector<vkte::ImageHandle> ui_textures;
 	std::vector<uint64_t> ui_texture_ids;
-	bool resize_requested = false;
+	// also set while presenting
+	std::atomic<bool> resize_requested = false;
 	bool has_shadows = true;
 	vk::SampleCountFlagBits sample_count = vk::SampleCountFlagBits::e1;
 	// only with several samples: what the world is drawn into before it gets into the window
 	vkte::ResourceHandle sampled_color;
 	vkte::ResourceHandle sampled_depth;
-	vkte::PresentSettings present_settings;
+	FrameRate frame_rate = FrameRate::Display;
+	// what the next frame is drawn into, once it is there
+	std::optional<uint32_t> acquired_image;
 	std::optional<std::filesystem::path> screenshot_path;
 
 	// how much the latest frame had to draw
 	std::string workload;
+	// last, so that nothing it uses is gone before it is done
+	BackgroundTask presenting;
 
 	bool draw(const View& view, const std::function<void()>& draw_ui, bool show_debug_window);
 	std::string describe_loss();
@@ -140,6 +151,7 @@ private:
 	{
 		try
 		{
+			presenting.wait();
 			return function();
 		}
 		catch (const vk::DeviceLostError&)
@@ -154,7 +166,11 @@ private:
 	// as large as the window; the GPU must not use the old ones anymore
 	void create_sampled_images();
 	void ensure_render_finished_semaphores();
-	std::optional<uint32_t> acquire_image(const FrameResources& frame);
+	// Presents an image, if there is one, and gets the next one. Then nothing here may be used until that is done.
+	void start_presenting(std::optional<uint32_t> image_idx);
+	void acquire_image(const FrameResources& frame);
+	// if it can't be drawn into anymore
+	void release_acquired_image();
 	void record(vk::CommandBuffer cb, uint32_t image_idx, const View& view, const std::function<void()>& draw_ui, bool show_debug_window, const std::optional<vkte::ResourceHandle>& screenshot_buffer);
 	void present(uint32_t image_idx);
 	vkte::ResourceHandle create_screenshot_buffer();

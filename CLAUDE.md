@@ -131,8 +131,10 @@ interface; add `--mute`, and `--user-data <directory>` to stay out of the user's
 the program needs at runtime has to be installed there, licenses of new libraries included. An installed program finds its shaders
 in `shaders` next to it, one that was only built uses those in its build directory. Never change `AppId`, by which updates are recognized.
 
-Always run the app with a timeout (`timeout -k 5 40 ...`). Present with mailbox, not FIFO: on Wayland a FIFO present blocks
-for as long as the window isn't visible, which freezes the whole process.
+Always run the app with a timeout (`timeout -k 5 40 ...`). On Wayland, a FIFO present blocks for as long as the window isn't visible, so Linux
+presents with mailbox by default and Windows with FIFO (VSync). Presenting and waiting for the next image happen in a thread of their own (`BackgroundTask` in
+`Renderer`), and nothing else may use the engine meanwhile: what is new in `Renderer` and uses the GPU calls `presenting.wait()` first. While it takes longer
+than a tick, `Shell::show` only calls `Viewer::go_on_unseen`, which keeps the game running. Never present without a limit; vkte limits to 1000 per second at most.
 
 A crash leaves a directory in `crashes` of the user's data (`crash_report`): a text, the log, a minidump and the game. When the graphics driver gives up,
 `Renderer::draw_frame` throws `GraphicsLost` with what the driver tells and how far the GPU got (`FrameMarkers`, only on AMD). `--crash error|graphics|memory|abort` tries it out.
